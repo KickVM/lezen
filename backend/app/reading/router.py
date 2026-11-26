@@ -52,6 +52,7 @@ ERRORS = {
     "cursor": "De ophaalpositie was ongeldig en is hersteld.",
 }
 MAX_SOURCES = 100
+IMAGE_MAX_BYTES = 5_000_000
 FOR_YOU_WINDOW = timedelta(hours=72)
 LIST_WINDOW = timedelta(days=30)
 REFRESH_PAUSE = timedelta(seconds=20)
@@ -555,6 +556,11 @@ def group_output(articles, lead, ranking=None):
                         "url": article.url,
                     }
                 )
+    cover = (
+        f"/api/reading/articles/{lead.id}/images/cover"
+        if image_url(lead.image_url, lead.url)
+        else None
+    )
     return {
         "id": lead.id,
         "version": lead.version,
@@ -562,7 +568,7 @@ def group_output(articles, lead, ranking=None):
         "title": lead.title,
         "summary": lead.summary,
         "url": lead.url,
-        "image_url": lead.image_url,
+        "image_url": cover,
         "author": lead.author,
         "section": lead.section,
         "source_id": lead.source_id,
@@ -926,7 +932,7 @@ def article_image(
     if not url:
         raise HTTPException(404, "Deze afbeelding is niet gevonden.")
     try:
-        page = net.download(url, accept="image/*", limit=2_000_000, https_only=True)
+        page = net.download(url, accept="image/*", limit=IMAGE_MAX_BYTES, https_only=True)
         with Image.open(
             BytesIO(page.body or b""), formats=["JPEG", "PNG", "WEBP", "AVIF", "GIF"]
         ) as pic:

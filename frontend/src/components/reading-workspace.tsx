@@ -422,17 +422,7 @@ function StoryCard({
       className={`reading-card ${story.read && view !== "read" ? "is-read" : ""}`.trim()}
       aria-labelledby={titleId}
     >
-      {story.image_url && (
-        // External newspaper images; no referrer is sent to the newspaper.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          className="reading-thumb"
-          src={story.image_url}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-        />
-      )}
+      {story.image_url && <CardThumb src={story.image_url} />}
       <div className="reading-card-body">
         <p className="reading-meta">
           <span className="reading-source">{sourceLine(story)}</span>
@@ -616,6 +606,7 @@ function ArticleReader({
           <>
             <p className="reading-meta">
               <strong>{article.source_name}</strong>
+              {article.section && <span>{article.section}</span>}
               {article.author && <span>{article.author}</span>}
               <time dateTime={article.published_at}>{ago(article.published_at)}</time>
               {article.body.minutes && <span>{article.body.minutes} min leestijd</span>}
@@ -641,7 +632,7 @@ function ArticleReader({
               )}
             </div>
             {article.image_url && !article.body.blocks?.some((block) => block.type === "img" && block.src === article.image_url) && (
-              <ArticleImage src={article.image_url} />
+              <ArticleImage src={article.image_url} cover />
             )}
             <div className="reading-article-text">
               {article.body.blocks ? (
@@ -667,12 +658,44 @@ function mergeBody(current: ReadingArticle | null, result: ReadingArticle): Read
   return { ...current, body: result.body, image_url: result.image_url, author: result.author };
 }
 
-function ArticleImage({ src, caption }: { src: string; caption?: string }) {
-  if (!src.startsWith("/api/reading/articles/")) return null;
+function CardThumb({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
   return (
-    <figure>
+    // Images run through Lezen's proxy or public URL without sending a referrer.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      className="reading-thumb"
+      src={src}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function ArticleImage({
+  src,
+  caption,
+  cover = false,
+}: {
+  src: string;
+  caption?: string;
+  cover?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (!src.startsWith("/api/reading/articles/") || failed) return null;
+  return (
+    <figure className={cover ? "reading-article-cover" : undefined}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="" referrerPolicy="no-referrer" loading="lazy" />
+      <img
+        src={src}
+        alt=""
+        referrerPolicy="no-referrer"
+        loading={cover ? "eager" : "lazy"}
+        onError={() => setFailed(true)}
+      />
       {caption && <figcaption>{caption}</figcaption>}
     </figure>
   );
