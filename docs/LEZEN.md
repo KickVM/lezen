@@ -1,0 +1,163 @@
+# Lezen: al je kranten op één plek
+
+**Lezen** voegt de artikelen van je kranten, nieuwssites (inclusief NOS Teletekst) en
+nieuwsbrieven samen in één lijst en zet de interessantste artikelen bovenaan. Open een
+artikel om het in Lezen te lezen. Als de krant geen toegang geeft, zie je de intro, de
+reden en een link naar het artikel.
+
+## Account en toegang
+
+Lezen heeft geen openbare registratie. Accounts worden beheerd via de backend-CLI:
+
+```bash
+python -m app.cli create-user --email lezer@voorbeeld.nl --name "Voorbeeld" --password "<wachtwoord>"
+python -m app.cli reset-password --email lezer@voorbeeld.nl --password "<nieuw-wachtwoord>"
+python -m app.cli list-users
+python -m app.cli delete-user --email lezer@voorbeeld.nl
+```
+
+Authenticatie werkt met Argon2id-wachtwoordhashes, een `HttpOnly`-sessiecookie,
+`Origin`-controle op mutaties en rate limiting op inloggen en wijzigingen. Via
+**Instellingen › Account** kun je je wachtwoord wijzigen, een privacy-export in JSON
+downloaden of uitloggen.
+
+## Kranten kiezen
+
+Ga naar **Instellingen** (of *Meer › Instellingen* op de hoofdpagina).
+
+- **Kranten toevoegen**: vaste catalogus met gecontroleerde openbare feeds:
+  - *Betaalde abonnementen* (“Ik heb een abonnement” staat standaard aan): Financial Times,
+    Het Financieele Dagblad (FD), Follow the Money, de Volkskrant (ook Nieuws & achtergrond,
+    Opinie en Economie) en AD.
+  - *Gratis*: AT5, NOS (ook Binnenland, Buitenland, Economie en Politiek), NOS Teletekst,
+    RTV Utrecht, NU.nl en AI Report.
+- **NOS Teletekst** heeft geen RSS. Lezen gebruikt de openbare paginagegevens van nos.nl
+  (`teletekst-data.nos.nl/json/<pagina>`): de koppen van pagina 101 met hun nieuwspagina,
+  de volledige kop en de eerste regels als intro. *Openen op de site* gaat naar
+  `nos.nl/teletekst`. Omdat een paginanummer later een ander verhaal krijgt, telt de kop
+  mee in de identiteit van een Teletekst-artikel.
+- **Eigen feed of site**: plak het adres van een RSS- of Atom-feed, of van de website. Lezen
+  zoekt dan de feed die de site aankondigt (`<link rel="alternate">`).
+- **Nieuwsbrieven uit je mail**: koppel onder **Instellingen › Mailboxen voor nieuwsbrieven**
+  een IMAP-mailbox (alleen-lezen via SSL/TLS, bijvoorbeeld met een app-wachtwoord). Geef
+  daarna bij *Nieuwsbrieven uit je mail* de afzender (`ochtend@krant.nl`) of het domein
+  (`@krant.nl`) op en kies de mailbox. Lezen haalt uitsluitend artikellinks naar de site
+  van de krant op.
+- Per bron: **naam**, **aan/uit**, een **sectie** (anders uit de feed) en
+  **Ik heb een abonnement**. Artikelen uit je abonnementen tellen zwaarder mee en openen
+  standaard bij die krant als meerdere kranten hetzelfde verhaal brengen.
+
+## Inloggen bij een krant
+
+- Vouw een betaalde krant uit in **Instellingen**. Kies **Login instellen** en vul het
+  e-mailadres en wachtwoord van je eigen abonnement in. De Volkskrant en AD gebruiken
+  dezelfde DPG-login. Gratis bronnen hebben geen login nodig.
+- Met **Inloggen testen** zie je of de krant de login accepteert. Bij een captcha,
+  tweestapsverificatie of botcontrole zie je **Extra controle nodig** en open je het
+  artikel op de krantensite. Lezen omzeilt geen captcha's of botcontroles; de intro en link
+  blijven altijd beschikbaar.
+- Lezen bewaart krantenlogins, sessiecookies, IMAP-wachtwoorden en artikeltekst
+  eigenaargebonden en versleuteld met AES-GCM. Een verlopen sessie wordt zo nodig vernieuwd.
+  **Login verwijderen** wist de login en cookies. De privacy-export vermeldt per uitgever
+  alleen dat een login is ingesteld en bevat nooit wachtwoorden, cookies of versleutelde
+  artikeltekst.
+
+## Nieuwsbrieven en afbeeldingen
+
+- Mail blijft **alleen-lezen** (IMAP `EXAMINE`): niets wordt gemarkeerd, verplaatst of
+  verwijderd. Lezen volgt geen kliklinks in nieuwsbrieven (dan zou de krant een klik
+  registreren); een link telt alleen als hij naar de site van de krant wijst of dat adres
+  zichtbaar meedraagt. Persoonlijke parameters in nieuwsbrieflinks worden weggelaten.
+- Afbeeldingen in de leesweergave lopen via de Lezen-backend zonder krantenlogins of
+  sessiecookies mee te sturen.
+
+## Ophalen en geplande taak
+
+- De geplande taak (`python -m app.cli run-jobs`) haalt elke bron op die langer dan 25
+  minuten niet is opgehaald. Laat de taak elk half uur draaien voor verse koppen.
+- **Nu verversen** op de pagina haalt alle bronnen direct op (niet vaker dan eens per 20
+  seconden).
+- De geplande taak vult de top 30 van **Voor jou** en bewaarde artikelen aan met volledige
+  tekst (maximaal 60 artikelen per run en maximaal 6 per domein). Open een artikel, kies
+  **Later lezen** of gebruik **Volledige tekst ophalen** om tussendoor tekst op te halen.
+- Lezen gebruikt `ETag`/`Last-Modified`, wacht maximaal 10 seconden per site, haalt
+  hooguit 3 MB per feed op en volgt hooguit 4 doorverwijzingen. Alleen `http`/`https` naar
+  openbare adressen op poort 80/443 (en voor IMAP alleen openbare IP-adressen): interne en
+  lokale netwerken (`127.0.0.1`, `10.x`, `192.168.x`, `localhost`) worden geweigerd.
+- **Dubbel**: hetzelfde adres (zonder `utm_`- en andere trackingparameters, met of zonder
+  `www.`) wordt één artikel. Verhalen over hetzelfde nieuws bij verschillende kranten worden
+  op titel herkend en als één verhaal met meerdere bronnen getoond.
+- Artikelen en hun tekst worden na **30 dagen** opgeruimd. Artikelen bij **Later lezen**
+  blijven staan, ook als je de bron verwijdert.
+
+## Voor jou: waarom staat iets bovenaan?
+
+Er draait geen taalmodel op de server; de volgorde is een uitlegbare optelsom die met de tijd
+afneemt (halveert na ongeveer 18 uur, bij achtergrondstukken na 36 uur). Elk artikel toont
+kort waarom het hoog staat:
+
+| Reden | Wanneer |
+| --- | --- |
+| *Bij 4 kranten* | Meerdere bronnen brengen hetzelfde verhaal |
+| *Past bij: AI, economie* | Je eigen interesses komen voor in titel, intro, sectie of onderwerpen |
+| *Van een bron die je vaak leest* / *Je leest vaak over …* | Geleerd uit wat je opent en bewaart |
+| *Bovenaan bij NRC* | Bij de eerste drie artikelen van een feed |
+| *Achtergrond of analyse* | Opinie, analyse, interview, verdieping en dergelijke secties |
+| *Uit je abonnement* | De bron heeft *Ik heb een abonnement* |
+| *Net verschenen* | Minder dan twee uur oud |
+
+**Leren**: openen, *Later lezen* en *Markeer gelezen* tellen positief mee voor de bron, de
+sectie en de onderwerpen van het artikel; verbergen licht negatief. **Minder hiervan** kiest
+de krant, de sectie of het onderwerp, verlaagt dat flink en verbergt het verhaal. Onder
+**Wat Lezen heeft geleerd** in Instellingen zie je de sterkste voorkeuren en kun je ze
+één voor één of allemaal vergeten.
+
+**Interesses en Liever niet**: in Instellingen vul je onderwerpen in die hoger moeten
+(bijvoorbeeld *AI*, *klimaat*) en onderwerpen die uit Voor jou moeten verdwijnen
+(bijvoorbeeld *voetbal*). Korte woorden matchen als heel woord, langere ook als begin van een
+woord (*econom* vindt *economische*).
+
+## Weergaven, thema en PWA
+
+- **Voor jou** (gerangschikt, ongelezen, laatste drie dagen), **Nieuwste**, **Per krant**,
+  **Later lezen** en **Gelezen**. Tabblad, zoekterm en gekozen krant staan in de URL.
+- **Zoeken** ondersteunt woorden in titel, intro, krant, sectie of auteur, en een datum of
+  periode (`23-11-2026`, `nov 2026`) op de publicatiedatum.
+- Licht, donker en systeemthema; bruikbaar op desktop en telefoon, volledig met het
+  toetsenbord te bedienen en installeerbaar als PWA (de service worker cached geen `/api/`-antwoorden).
+
+## Deployment (Docker Compose en Railway)
+
+### Lokaal met Docker Compose
+
+1. Kopieer `.env.example` naar `.env` en vul minimaal `POSTGRES_PASSWORD`, `SECRET_KEY` en
+   `READING_ENCRYPTION_KEY` in.
+2. Start de stack:
+   ```bash
+   docker compose up --build
+   ```
+3. Maak je account aan in de draaiende backend-container:
+   ```bash
+   docker compose exec backend python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer" --password "<wachtwoord>"
+   ```
+4. Open `http://localhost:3000`.
+
+### Productie op Railway
+
+- **PostgreSQL**: Railway Postgres-service.
+- **Backend** (`backend/railway.toml`, private service zonder publiek domein):
+  - `DATABASE_URL` gekoppeld aan Postgres.
+  - `SECRET_KEY` en `READING_ENCRYPTION_KEY` (32 bytes URL-veilige base64).
+  - `ALLOWED_ORIGINS` op het publieke domein van de frontend (bijv. `https://lezen.voorbeeld.nl`).
+  - `COOKIE_SECURE=true`, `ENVIRONMENT=production`.
+  - Geplande taak (Railway Cron op dezelfde backend-image, elke 30 min): `python -m app.cli run-jobs`.
+- **Frontend** (`frontend/railway.toml`, publieke service):
+  - `BACKEND_INTERNAL_URL` naar de private Railway-URL van de backend (bijv. `http://backend.railway.internal:8000`).
+
+## Voor ontwikkelaars
+
+- Backend: `backend/app/` (`core/`, `users/`, `auth/`, `mail/`, `reading/`, `cli.py`, `main.py`).
+- Migraties: `backend/alembic/versions/0001_initial.py` (één Alembic-head).
+- Frontend: `frontend/src/` (`app/`, `components/`, `lib/`).
+- Voeg alleen feeds aan de catalogus toe die de uitgever openbaar aanbiedt en die je zelf
+  hebt opgehaald.

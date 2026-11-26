@@ -11,12 +11,20 @@ Lezen is een zelfstandige Nederlandstalige nieuws- en leesapp (kranten, nieuwssi
 
 ## Architectuur en uitgangspunten
 
-- **Stack**: Next.js App Router (TypeScript) frontend, FastAPI + SQLAlchemy + PostgreSQL + Alembic backend, klaar voor Docker Compose lokaal en Railway in productie (publieke frontend, private backend, PostgreSQL).
-- **Overgehevelde basis**: in `seed/` staat de werkende Lezen-module uit BONK (`backend/app/reading/`, `backend/tests/test_reading*.py`, `frontend/src/components/reading-*.tsx`, `frontend/src/lib/reading.ts`, `frontend/src/app/reading.css`, `frontend/tests/reading.test.mjs`, `docs/LEZEN.md`). Verplaats en sluit deze aan op een zelfstandige app-structuur; verwijder `seed/` zodra alles is overgezet en getest.
+- **Stack**: Next.js App Router (TypeScript, standalone output + `/api`-proxy) frontend in `frontend/`, FastAPI + SQLAlchemy + PostgreSQL + Alembic backend in `backend/`, klaar voor Docker Compose (`docker-compose.yml`) lokaal en Railway (`backend/railway.toml`, `frontend/railway.toml`) in productie (publieke frontend, private backend, PostgreSQL).
+- **Modules (backend)**:
+  - `app/core/`: instellingen (`config.py`), database (`database.py`), schemas, HTTP-helpers (`http.py`), rate limiting (`rate_limit.py`), slim zoeken (`search_query.py`) en job-registratie (`jobs.py`).
+  - `app/users/` & `app/auth/`: `User`, `UserSession`, `AuditLog`, Argon2id-wachtwoorden, `HttpOnly`-sessiecookies, `Origin`-controle, wachtwoord wijzigen en privacy-export (`privacy.py`). Geen openbare registratie; accountbeheer via `python -m app.cli`.
+  - `app/mail/`: zelfstandige alleen-lezen IMAP-koppeling (`EXAMINE` + `BODY.PEEK[]`) met SSRF-controle op publieke IP's en versleutelde wachtwoordopslag.
+  - `app/reading/`: feeds, NOS Teletekst, nieuwsbrieven, verhaalclustering, uitlegbare rangschikking, volledige tekst, krantenlogins en afbeeldingen-proxy.
+  - `app/cli.py`: accountbeheer (`create-user`, `reset-password`, `list-users`, `delete-user`) en geplande taak (`run-jobs`).
+- **Modules (frontend)**:
+  - `src/app/`: routes (`/`, `/inloggen`, `/instellingen`, redirects `/lezen` en `/instellingen/lezen`), PWA-manifest (`manifest.ts`), licht/donker/systeemthema (`globals.css`, `reading.css`).
+  - `src/components/`: leeswerkruimte (`reading-workspace.tsx`), bronnen/interesses (`reading-settings.tsx`), IMAP-mailboxbeheer (`mailbox-settings.tsx`), account & privacy-export (`account-settings.tsx`), app-shell en toegankelijke UI-componenten.
+  - `public/sw.js`: service worker die nooit `/api/`-antwoorden cachet.
 - **Veiligheid en privacy**:
-  - Eigen authenticatie (Argon2id-wachtwoorden, HttpOnly-sessiecookies, Origin-controle, rate limiting, geen openbare registratie).
-  - Veilige downloads via `net.py` (gecontroleerde publieke IP's, http/https, poort 80/443, byte- en redirectlimieten).
-  - Versleutelde krantenlogins, cookies en artikeltekst eigenaargebonden opslaan; stoppen bij captcha, tweestapsverificatie en botcontroles; nooit inloggegevens of cookies in API-antwoorden, logs of privacy-export.
+  - Veilige downloads via `net.py` (gecontroleerde publieke IP's, http/https, poort 80/443, byte- en redirectlimieten) en publieke-IP-controle voor IMAP in `mail/imap.py`.
+  - Versleutelde krantenlogins, cookies, IMAP-wachtwoorden en artikeltekst eigenaargebonden opslaan; stoppen bij captcha, tweestapsverificatie en botcontroles; nooit inloggegevens of cookies in API-antwoorden, logs of privacy-export.
   - Geen kliklinks uit nieuwsbrieven volgen; alleen gecontroleerde openbare feeds in de catalogus.
 - **UI**: Nederlandstalige labels, themawaarden voor licht en donker, desktop- én telefoonweergave, toetsenbordtoegankelijk.
 
@@ -24,5 +32,5 @@ Lezen is een zelfstandige Nederlandstalige nieuws- en leesapp (kranten, nieuwssi
 
 - Werk op een eigen branch `<assistent>/<omschrijving>-<jjjj-mm-dd>`, controleer `git status` en `origin/main` vooraf en merge afgerond werk na volledige lokale controles naar `main`.
 - GitHub Actions blijft uit tenzij de eigenaar daarom vraagt. Draai alle controles lokaal (`ruff`, `pytest`, `eslint`, `tsc`, `npm test`, `next build`).
-- Migraties: één bestand per wijziging, oplopend genummerd (`0001_...`), altijd één Alembic-head.
+- Migraties: één bestand per wijziging, oplopend genummerd (`0001_...`), altijd één Alembic-head (`0001_initial`).
 - Houd dit bestand actueel bij nieuwe modules of gewijzigde afspraken.

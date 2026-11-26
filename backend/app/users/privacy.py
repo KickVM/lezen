@@ -1,0 +1,115 @@
+"""Privacy export for an owner: never exposes passwords, cookies or sealed ciphertext."""
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.database import aware, utcnow
+from app.mail.models import MailAccount
+from app.reading.models import ReadingArticle, ReadingLogin, ReadingProfile, ReadingSource
+from app.users.models import User
+
+
+def privacy_export(db: Session, user_id: str) -> dict:
+    user = db.get(User, user_id)
+    sources = db.scalars(
+        select(ReadingSource)
+        .where(ReadingSource.user_id == user_id)
+        .order_by(ReadingSource.created_at, ReadingSource.id)
+    ).all()
+    articles = db.scalars(
+        select(ReadingArticle)
+        .where(ReadingArticle.user_id == user_id)
+        .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
+    ).all()
+    profiles = db.scalars(
+        select(ReadingProfile).where(ReadingProfile.user_id == user_id)
+    ).all()
+    logins = db.scalars(
+        select(ReadingLogin)
+        .where(ReadingLogin.user_id == user_id)
+        .order_by(ReadingLogin.publisher)
+    ).all()
+    mail_accounts = db.scalars(
+        select(MailAccount)
+        .where(MailAccount.user_id == user_id)
+        .order_by(MailAccount.created_at, MailAccount.id)
+    ).all()
+
+    return {
+        "exported_at": utcnow().isoformat(),
+        "user": (
+            {
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "created_at": aware(user.created_at).isoformat() if user.created_at else None,
+            }
+            if user
+            else None
+        ),
+        "mail_accounts": [
+            {
+                "id": account.id,
+                "name": account.name,
+                "email": account.email,
+                "provider": account.provider,
+                "imap_host": account.imap_host,
+                "imap_port": account.imap_port,
+                "folder": account.folder,
+                "use_ssl": account.use_ssl,
+                "status": account.status,
+            }
+            for account in mail_accounts
+        ],
+        "reading_sources": [
+            {
+                "id": row.id,
+                "kind": row.kind,
+                "name": row.name,
+                "catalog_key": row.catalog_key,
+                "feed_url": row.feed_url,
+                "site_url": row.site_url,
+                "section": row.section,
+                "subscribed": row.subscribed,
+                "enabled": row.enabled,
+                "sender": row.sender,
+                "link_domain": row.link_domain,
+                "created_at": aware(row.created_at).isoformat() if row.created_at else None,
+            }
+            for row in sources
+        ],
+        "reading_profiles": [
+            {
+                "id": row.id,
+                "interests": list(row.interests or []),
+                "muted": list(row.muted or []),
+                "weights": dict(row.weights or {}),
+                "updated_at": aware(row.updated_at).isoformat() if row.updated_at else None,
+            }
+            for row in profiles
+        ],
+        "reading_articles": [
+            {
+                "id": row.id,
+                "source_id": row.source_id,
+                "source_name": row.source_name,
+                "url": row.url,
+                "title": row.title,
+                "summary": row.summary,
+                "author": row.author,
+                "section": row.section,
+                "topics": list(row.topics or []),
+                "published_at": aware(row.published_at).isoformat() if row.published_at else None,
+                "opened_at": aware(row.opened_at).isoformat() if row.opened_at else None,
+                "saved_at": aware(row.saved_at).isoformat() if row.saved_at else None,
+                "read_at": aware(row.read_at).isoformat() if row.read_at else None,
+                "hidden_at": aware(row.hidden_at).isoformat() if row.hidden_at else None,
+                "body_status": row.body_status,
+            }
+            for row in articles
+        ],
+        "reading_logins": [
+            {"publisher": row.publisher, "configured": True}
+            for row in logins
+        ],
+    }

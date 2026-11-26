@@ -1,0 +1,853 @@
+"""Lezen, full text: extraction and sanitising, publisher adapters, sealed logins, re-login
+on an expired session, the pace per site, scoping, privacy and cleanup.
+
+Every page, login and address here is made up. No real newspaper is contacted: the network
+is an httpx.MockTransport that plays a fictional version of each publisher's site.
+"""
+
+import base64
+import json
+import logging
+from datetime import timedelta
+from io import BytesIO
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from PIL import Image
+from pydantic import SecretStr
+from sqlalchemy import select, text, update
+
+from app.auth.security import hasher
+from app.core.config import get_settings
+from app.core.database import SessionLocal
+from app.reading import extract, fulltext, net, publishers
+from app.reading.models import ReadingArticle, ReadingLogin, ReadingSource
+from app.reading.store import cleanup
+from app.users.models import User, utcnow
+from app.users.privacy import privacy_export
+
+ORIGIN = {"Origin": "http://localhost:3000"}
+OWNER = "test-owner"
+SECRET = "geheim-wachtwoord-123"
+EMAIL = "lezer@voorbeeld.nl"
+KEY = base64.urlsafe_b64encode(b"k" * 32).decode()
+
+
+def words(count, start="Dit"):
+    return " ".join([start] + ["woord, en nog een zin met inhoud"] * (count // 7))
+
+
+def paragraphs(count=6, size=60):
+    return "".join(f"<p>{words(size, f'Alinea{i}')}.</p>" for i in range(count))
+
+
+@pytest.fixture
+def sealed(monkeypatch):
+    monkeypatch.setattr(get_settings(), "reading_encryption_key", SecretStr(KEY))
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """A fictional internet: register handlers per host and path; requests are recorded."""
+    routes, calls = {}, []
+
+    def handler(request):
+        calls.append(request)
+        key = (request.method, request.url.host, request.url.path)
+        route = routes.get(key) or routes.get((request.method, request.url.host, "*"))
+        if route is None:
+            return httpx.Response(404, text="<html><body>Niet gevonden</body></html>")
+        return route(request) if callable(route) else route
+
+    monkeypatch.setattr(net, "resolve", lambda host, port: {"93.184.215.14"})
+    monkeypatch.setattr(net.Session, "transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(net, "PACER", net.Pacer(interval=0))
+    return routes, calls
+
+
+def html(body, *, html_class="", body_class="", head=""):
+    return (
+        f'<!doctype html><html class="{html_class}"><head>{head}</head>'
+        f'<body class="{body_class}">{body}</body></html>'
+    )
+
+
+def ld(data):
+    return f'<script type="application/ld+json">{json.dumps(data)}</script>'
+
+
+def add_article(db, url, *, source_name="Krant", saved=False, user_id=OWNER, kind="feed"):
+    source = ReadingSource(
+        user_id=user_id,
+        kind=kind,
+        name=source_name,
+        feed_url=f"https://feeds.example.nl/{source_name}",
+        site_url=url,
+        identity_hash=f"{user_id}-{source_name}-{url}",
+        cursor={},
+        last_count=0,
+        version=1,
+    )
+    db.add(source)
+    db.flush()
+    article = ReadingArticle(
+        user_id=user_id,
+        source_id=source.id,
+        source_name=source_name,
+        url=url,
+        url_hash=url,
+        title="Een fictief artikel",
+        summary="De intro uit de feed.",
+        story_key=url,
+        published_at=utcnow() - timedelta(hours=1),
+        saved_at=utcnow() if saved else None,
+        topics=[],
+        also=[],
+        version=1,
+    )
+    db.add(article)
+    db.commit()
+    return article.id, source.id
+
+
+# ---------- Extraction and sanitising ----------
+
+
+def test_extract_keeps_text_and_safe_images_only():
+    page = html(
+        """
+        <header><nav>Menu Home Nieuws</nav></header>
+        <article class="article-body">
+          <h1>Titel komt uit de feed</h1>
+          <p onclick="steal()">Eerste alinea met <b>vet</b> en een
+             <a href="javascript:x()">link</a>,
+             lang genoeg om als echte tekst te tellen in dit verhaal.</p>
+          <script>alert('weg')</script><style>p{color:red}</style>
+          <iframe src="https://tracker.example.com/pixel"></iframe>
+          <img src="https://tracker.example.com/p.gif" width="1" height="1">
+          <figure><img src="//img.example.nl/foto.jpg" alt="alt"><figcaption>Een bijschrift
+            </figcaption></figure>
+          <img src="javascript:alert(1)"><img src="data:image/png;base64,AAAA">
+          <img src="http://img.example.nl/onveilig.jpg">
+          <h2>Tussenkop</h2>
+          <blockquote><p>"Een citaat van iemand", zegt de bron.</p></blockquote>
+          <ol><li>Eerste punt van de lijst</li><li>Tweede punt</li></ol>
+          <div class="share-buttons"><p>Deel dit artikel op sociale media, nu meteen.</p></div>
+          <p>Tweede alinea, ook met genoeg woorden om mee te tellen, zoals het hoort.</p>
+          <h2>Lees ook</h2>
+          <p>Een heel ander artikel dat niet bij dit verhaal hoort maar wel lang is.</p>
+        </article>
+        <footer><p>Copyright en een lange voettekst die niet meetelt.</p></footer>
+        """
+    )
+    found = extract.extract(page, "https://www.example.nl/artikel")
+    kinds = [b["type"] for b in found.blocks]
+    assert kinds == ["p", "img", "h", "quote", "list", "p"]
+    first = found.blocks[0]["text"]
+    assert first.startswith("Eerste alinea met vet en een link,")
+    assert found.blocks[1] == {
+        "type": "img",
+        "src": "https://img.example.nl/foto.jpg",
+        "caption": "Een bijschrift",
+    }
+    assert found.blocks[4] == {
+        "type": "list",
+        "ordered": True,
+        "items": ["Eerste punt van de lijst", "Tweede punt"],
+    }
+    dump = json.dumps(found.blocks)
+    for bad in ("<", "script", "steal", "alert", "javascript", "data:", "tracker", "http://"):
+        assert bad not in dump
+    assert "Lees ook" not in dump and "ander artikel" not in dump and "Deel dit" not in dump
+    assert found.words > 30 and extract.minutes(found.words) == 1
+
+
+def test_extract_uses_structured_body_when_the_page_has_less():
+    body = "Eerste alinea van het stuk.\n\nTweede alinea &amp; meer.\n" + words(120)
+    page = html(
+        "<main><p>Korte teaser.</p></main>",
+        head=ld(
+            {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "NewsArticle",
+                        "articleBody": body,
+                        "isAccessibleForFree": "False",
+                        "hasPart": {
+                            "@type": "WebPageElement",
+                            "isAccessibleForFree": False,
+                            "cssSelector": ".paywall",
+                        },
+                        "author": [{"@type": "Person", "name": "Anna Voorbeeld"}],
+                        "image": {"url": "https://img.example.nl/groot.jpg"},
+                    }
+                ],
+            }
+        ),
+    )
+    found = extract.extract(page, "https://www.example.nl/a")
+    assert [b["text"] for b in found.blocks[:2]] == [
+        "Eerste alinea van het stuk.",
+        "Tweede alinea & meer.",
+    ]
+    assert found.free is False and found.paywall_selectors == [".paywall"]
+    assert found.authors == ["Anna Voorbeeld"] and found.image == "https://img.example.nl/groot.jpg"
+
+
+# ---------- Publisher adapters: teaser or full ----------
+
+
+def page(url, text, status=200):
+    return net.Response(url, status, text, {}, [])
+
+
+def judge(url, text, status=200):
+    adapter = publishers.for_url(url)
+    response = page(url, text, status)
+    return adapter.key, adapter.judge(response, adapter.read(response))
+
+
+def test_adapters_tell_teaser_from_full_text():
+    full = f'<div class="article-content">{paragraphs(8)}</div>'
+    assert judge("https://fd.nl/x/1", html(full, html_class="article no-access upsell-login")) == (
+        "fd",
+        "login",
+    )
+    assert judge("https://fd.nl/x/1", html(full, html_class="article no-access")) == (
+        "fd",
+        "teaser",
+    )
+    assert judge("https://fd.nl/x/1", html(full, html_class="article has-access")) == (
+        "fd",
+        "full",
+    )
+    # Follow the Money sends the text along to visitors; without a member session Lezen
+    # does not take it.
+    ftm = f'<article class="article"><div class="body">{paragraphs(10)}</div></article>'
+    assert judge(
+        "https://www.ftm.nl/artikelen/x", html(ftm, body_class="secondary logged_out not_member")
+    ) == ("ftm", "login")
+    assert judge(
+        "https://www.ftm.nl/artikelen/x", html(ftm, body_class="secondary logged_in member")
+    ) == ("ftm", "full")
+    # DPG: a free article is full without login, a paid one needs the login.
+    dpg = f'<article id="article-content">{paragraphs(6)}</article>'
+    assert judge(
+        "https://www.volkskrant.nl/a~b1/",
+        html(dpg, head=ld({"@type": "NewsArticle", "isAccessibleForFree": True})),
+    ) == ("dpg", "full")
+    assert judge(
+        "https://www.ad.nl/a~b2/",
+        html(
+            dpg + '<button data-button-state="not-logged-in">Bewaar</button>',
+            head=ld({"@type": "NewsArticle", "isAccessibleForFree": False}),
+        ),
+    ) == ("dpg", "login")
+    # Bot checks are reported, never worked around.
+    assert judge(
+        "https://www.ft.com/content/1", "<title>Security Verification</title>", status=403
+    ) == ("ft", "blocked")
+    assert judge("https://nos.nl/artikel/1", html(f"<main>{paragraphs(3)}</main>")) == (
+        "nos",
+        "full",
+    )
+    assert publishers.for_url("https://blog.example.org/x").key == "generic"
+
+
+def test_dpg_privacy_page_is_passed_like_the_page_itself_does(web):
+    routes, calls = web
+    gate = (
+        "https://myprivacy.dpgmedia.nl/consent?siteKey=x&callbackUrl="
+        "https%3A%2F%2Fwww.nu.nl%2Fprivacy-gate%2Faccept%3FredirectUri%3D%252Fa%252F1"
+    )
+    routes[("GET", "www.nu.nl", "/a/1")] = lambda r: (
+        httpx.Response(200, text=html(f"<main>{paragraphs(4)}</main>"))
+        if "authId" in r.headers.get("cookie", "")
+        else httpx.Response(302, headers={"Location": gate})
+    )
+    callback = (
+        "https%3A%2F%2Fwww.nu.nl%2Fprivacy-gate%2Faccept%3FredirectUri%3D%252Fa%252F1"
+        "%26authId%3Dabc"
+    )
+    routes[("GET", "myprivacy.dpgmedia.nl", "/consent")] = httpx.Response(
+        200, text=f"<script>const u = new URL(decodeURIComponent('{callback}'))</script>"
+    )
+    routes[("GET", "www.nu.nl", "/privacy-gate/accept")] = httpx.Response(
+        302, headers={"Location": "/a/1", "Set-Cookie": "authId=abc; Path=/; Domain=nu.nl"}
+    )
+    adapter = publishers.for_url("https://www.nu.nl/a/1")
+    with net.Session() as session:
+        response = adapter.open(session, "https://www.nu.nl/a/1")
+    assert response.status == 200 and adapter.judge(response, adapter.read(response)) == "full"
+    # A forward to another site is refused.
+    routes[("GET", "myprivacy.dpgmedia.nl", "/consent")] = httpx.Response(
+        200, text="<script>decodeURIComponent('https%3A%2F%2Fevil.example.com%2Fsteal')</script>"
+    )
+    routes[("GET", "www.nu.nl", "/b/2")] = httpx.Response(302, headers={"Location": gate})
+    with net.Session() as session, pytest.raises(net.FetchError):
+        adapter.open(session, "https://www.nu.nl/b/2")
+    assert not any(c.url.host == "evil.example.com" for c in calls)
+
+
+# ---------- Logging in ----------
+
+
+def ftm_site(routes, *, password=SECRET, logins=None):
+    form = """<form action="/inloggen" method="post" id="login-form">
+      <input id="username" type="text" inputmode="email" name="_username" value="">
+      <input id="password" type="password" name="_password" value="">
+      <input type="checkbox" name="_remember_me" value="on" checked>
+      <button type="submit">Inloggen</button></form>"""
+    routes[("GET", "www.ftm.nl", "/inloggen")] = httpx.Response(
+        200, text=html(form, body_class="logged_out not_member")
+    )
+
+    def post(request):
+        data = parse_qs(request.content.decode())
+        if logins is not None:
+            logins.append(data.get("_username", [""])[0])
+        if data.get("_password") == [password] and data.get("_remember_me") == ["on"]:
+            return httpx.Response(
+                302, headers={"Location": "/", "Set-Cookie": "ftm_session=lid-123; Path=/"}
+            )
+        return httpx.Response(
+            200,
+            text=html(
+                '<div class="error-message">Onjuiste inloggegevens</div>' + form,
+                body_class="logged_out not_member",
+            ),
+        )
+
+    routes[("POST", "www.ftm.nl", "/inloggen")] = post
+
+    def member(request):
+        cookie = request.headers.get("cookie", "")
+        state = "logged_in member" if "ftm_session=lid-123" in cookie else "logged_out not_member"
+        return state
+
+    routes[("GET", "www.ftm.nl", "/")] = lambda r: httpx.Response(
+        200, text=html("<p>Home</p>", body_class=member(r))
+    )
+    routes[("GET", "www.ftm.nl", "/artikelen/onderzoek")] = lambda r: httpx.Response(
+        200,
+        text=html(
+            f'<article class="article"><div class="body">{paragraphs(8)}</div></article>',
+            body_class=member(r),
+        ),
+    )
+
+
+def test_ftm_form_login_and_wrong_password(web):
+    routes, _ = web
+    ftm_site(routes)
+    adapter = publishers.PUBLISHERS["ftm"]
+    with net.Session() as session:
+        adapter.login(session, EMAIL, SECRET)
+        cookies = session.cookies()
+    assert any(c["name"] == "ftm_session" for c in cookies)
+    with net.Session() as session, pytest.raises(publishers.LoginError) as error:
+        adapter.login(session, EMAIL, "fout")
+    assert error.value.code == "credentials"
+
+
+def test_dpg_reuses_the_shared_login_on_both_newspapers(web):
+    routes, calls = web
+    form = (
+        '<form action="/session" method="post"><input name="email" type="email">'
+        '<input name="password" type="password"></form>'
+    )
+    marker = '<button data-button-state="logged-in">Bewaren</button>'
+    routes[("GET", "www.volkskrant.nl", "/login")] = httpx.Response(
+        302, headers={"Location": "https://login.dpgmedia.nl/signin"}
+    )
+    routes[("GET", "login.dpgmedia.nl", "/signin")] = httpx.Response(200, text=html(form))
+    routes[("POST", "login.dpgmedia.nl", "/session")] = httpx.Response(
+        302,
+        headers={
+            "Location": "https://www.volkskrant.nl/",
+            "Set-Cookie": "dpg=test-sso; Secure; Path=/",
+        },
+    )
+    routes[("GET", "www.volkskrant.nl", "/")] = httpx.Response(200, text=html(marker))
+    routes[("GET", "www.ad.nl", "/login")] = httpx.Response(
+        302, headers={"Location": "https://login.dpgmedia.nl/continue"}
+    )
+
+    def continue_login(request):
+        assert "dpg=test-sso" in request.headers.get("cookie", "")
+        return httpx.Response(302, headers={"Location": "https://www.ad.nl/"})
+
+    routes[("GET", "login.dpgmedia.nl", "/continue")] = continue_login
+    routes[("GET", "www.ad.nl", "/")] = httpx.Response(200, text=html(marker))
+    adapter = publishers.PUBLISHERS["dpg"]
+    with net.Session() as session:
+        adapter.login(session, EMAIL, SECRET)
+    assert [r.url.host for r in calls if r.method == "POST"] == ["login.dpgmedia.nl"]
+
+
+def fd_site(routes, *, extra=""):
+    login_form = (
+        '<form id="loginForm" action="https://login.fdmg.nl/auth/realms/fd/login-actions/'
+        'authenticate?session_code=s1" method="post">'
+        '<input id="username" name="username" type="email" value="">{}</form>'
+    )
+    routes[("GET", "fd.nl", "/login")] = httpx.Response(
+        302,
+        headers={
+            "Location": "https://login.fdmg.nl/auth/realms/fd/protocol/openid-connect/auth?x=1"
+        },
+    )
+    routes[("GET", "login.fdmg.nl", "/auth/realms/fd/protocol/openid-connect/auth")] = (
+        httpx.Response(200, text=html(login_form.format("")))
+    )
+
+    def authenticate(request):
+        data = parse_qs(request.content.decode())
+        if "password" not in data:
+            return httpx.Response(
+                200,
+                text=html(login_form.format('<input name="password" type="password">' + extra)),
+            )
+        return httpx.Response(
+            302, headers={"Location": "https://fd.nl/login/oauth2/code/login?code=c1&state=s"}
+        )
+
+    routes[("POST", "login.fdmg.nl", "/auth/realms/fd/login-actions/authenticate")] = authenticate
+    routes[("GET", "fd.nl", "/login/oauth2/code/login")] = httpx.Response(
+        302, headers={"Location": "/", "Set-Cookie": "SESSION=fd-sessie; Path=/"}
+    )
+    routes[("GET", "fd.nl", "/")] = lambda r: httpx.Response(
+        200,
+        text=html(
+            '<a href="/logout">Uitloggen</a>'
+            if "SESSION=fd-sessie" in r.headers.get("cookie", "")
+            else "<p>Home</p>",
+            html_class="home"
+            if "SESSION=fd-sessie" in r.headers.get("cookie", "")
+            else "home upsell-login",
+        ),
+    )
+
+
+def test_fd_two_step_login_and_extra_checks_are_not_bypassed(web):
+    routes, calls = web
+    fd_site(routes)
+    adapter = publishers.PUBLISHERS["fd"]
+    with net.Session() as session:
+        adapter.login(session, EMAIL, SECRET)
+        assert any(c["name"] == "SESSION" for c in session.cookies())
+    posts = [c for c in calls if c.method == "POST"]
+    assert [sorted(parse_qs(c.content.decode())) for c in posts] == [
+        ["username"],
+        ["password", "username"],
+    ]
+
+    for extra in (
+        '<div class="g-recaptcha" data-sitekey="x"></div>',
+        '<input name="otp" autocomplete="one-time-code">',
+    ):
+        fd_site(routes, extra=extra)
+        calls.clear()
+        with net.Session() as session, pytest.raises(publishers.LoginError) as error:
+            adapter.login(session, EMAIL, SECRET)
+        assert error.value.code == "challenge"
+        assert not any(
+            "password" in parse_qs(c.content.decode()) for c in calls if c.method == "POST"
+        )
+
+
+def test_bot_walls_and_foreign_form_targets(web):
+    routes, calls = web
+    routes[("GET", "www.volkskrant.nl", "/login")] = httpx.Response(
+        406, text="<title>Inlogpoging geblokkeerd</title><div class='bot-manager_wrapper'></div>"
+    )
+    with net.Session() as session, pytest.raises(publishers.LoginError) as error:
+        publishers.PUBLISHERS["dpg"].login(session, EMAIL, SECRET)
+    assert error.value.code == "blocked"
+    routes[("GET", "accounts.ft.com", "/login")] = httpx.Response(
+        200,
+        text=html(
+            '<script src="https://js.hcaptcha.com/1/api.js"></script>'
+            '<form method="POST"><input type="email" name="email"></form>'
+        ),
+    )
+    with net.Session() as session, pytest.raises(publishers.LoginError) as error:
+        publishers.PUBLISHERS["ft"].login(session, EMAIL, SECRET)
+    assert error.value.code == "challenge"
+    # A login form that posts somewhere else never receives the password.
+    routes[("GET", "www.ftm.nl", "/inloggen")] = httpx.Response(
+        200,
+        text=html(
+            '<form action="https://verzamel.example.com/x" method="post">'
+            '<input name="_username" type="email"><input name="_password" type="password"></form>'
+        ),
+    )
+    with net.Session() as session, pytest.raises(publishers.LoginError) as error:
+        publishers.PUBLISHERS["ftm"].login(session, EMAIL, SECRET)
+    assert error.value.code == "changed"
+    assert not any(c.url.host == "verzamel.example.com" for c in calls)
+
+
+def test_post_redirect_does_not_forward_login_data(web):
+    routes, calls = web
+    routes[("POST", "fd.nl", "/login")] = httpx.Response(
+        307, headers={"Location": "https://login.fdmg.nl/ander-formulier"}
+    )
+    with net.Session() as session, pytest.raises(net.FetchError) as error:
+        session.post(
+            "https://fd.nl/login", data={"password": SECRET}, allowed=publishers.Fd().allowed
+        )
+    assert error.value.code == "denied"
+    assert len(calls) == 1
+
+
+def test_pacer_keeps_seconds_between_requests_per_site():
+    clock, slept = [100.0], []
+    pacer = net.Pacer(interval=3.0, clock=lambda: clock[0], sleep=slept.append)
+    pacer.wait("www.volkskrant.nl")
+    pacer.wait("login2.volkskrant.nl")  # same site
+    pacer.wait("nos.nl")  # another site: no wait
+    pacer.wait("www.volkskrant.nl")
+    assert slept == [3.0, 6.0]
+    clock[0] = 120.0
+    pacer.wait("www.volkskrant.nl")
+    assert slept == [3.0, 6.0]
+
+
+# ---------- API: sealed logins, fetching, re-login ----------
+
+
+def test_login_is_sealed_never_returned_and_not_in_export_or_logs(
+    client, login, sealed, web, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    routes, _ = web
+    ftm_site(routes)
+    login()
+    listing = client.get("/api/reading/logins").json()
+    assert listing["configured"] is True
+    assert {"dpg", "fd", "ftm", "ft"} <= {p["publisher"] for p in listing["publishers"]}
+    assert (
+        client.put(
+            "/api/reading/logins/nos", json={"email": EMAIL, "password": SECRET}, headers=ORIGIN
+        ).status_code
+        == 404
+    )
+    saved = client.put(
+        "/api/reading/logins/ftm", json={"email": EMAIL, "password": SECRET}, headers=ORIGIN
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["status_text"] == "Ingesteld"
+    assert "account_hint" not in saved.json()
+    tested = client.post("/api/reading/logins/ftm/test", headers=ORIGIN)
+    assert tested.status_code == 200 and tested.json()["state"] == "ok", tested.text
+    assert tested.json()["status_text"] == "Ingelogd"
+    again = client.post("/api/reading/logins/ftm/test", headers=ORIGIN)
+    assert again.status_code == 429
+    for response in (saved, tested, client.get("/api/reading/logins")):
+        assert SECRET not in response.text and EMAIL not in response.text
+        assert "lid-123" not in response.text
+    with SessionLocal() as db:
+        row = db.scalar(select(ReadingLogin))
+        assert SECRET not in row.credentials_ciphertext and EMAIL not in row.credentials_ciphertext
+        assert row.session_ciphertext and "lid-123" not in row.session_ciphertext
+        export = privacy_export(db, OWNER)
+        dumped = json.dumps(export["reading_logins"], default=str)
+        assert SECRET not in dumped and "ciphertext" not in dumped
+        assert export["reading_logins"] == [{"publisher": "ftm", "configured": True}]
+    assert SECRET not in caplog.text and "lid-123" not in caplog.text
+    # Saving needs the latest version; removing forgets credentials and cookies.
+    version = saved.json()["version"]
+    assert (
+        client.put(
+            "/api/reading/logins/ftm",
+            json={"email": EMAIL, "password": "nieuw"},
+            headers=ORIGIN,
+        ).status_code
+        == 409
+    )
+    assert (
+        client.delete(f"/api/reading/logins/ftm?version={version}", headers=ORIGIN).status_code
+        == 204
+    )
+    with SessionLocal() as db:
+        assert db.scalar(select(ReadingLogin)) is None
+
+
+def test_without_key_no_login_is_stored(client, login, monkeypatch):
+    monkeypatch.setattr(get_settings(), "reading_encryption_key", SecretStr(""))
+    monkeypatch.setattr(get_settings(), "secret_key", SecretStr(""))
+    login()
+    response = client.put(
+        "/api/reading/logins/fd", json={"email": EMAIL, "password": SECRET}, headers=ORIGIN
+    )
+    assert response.status_code == 503
+    assert "niet ingesteld" in response.json()["error"]["message"]
+    assert client.get("/api/reading/logins").json()["configured"] is False
+
+
+def test_fallback_key_stays_readable_after_setting_dedicated_key(monkeypatch):
+    from app.reading.security import SealError, seal, unseal
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "reading_encryption_key", SecretStr(""))
+    monkeypatch.setattr(settings, "secret_key", SecretStr("fictief-testmateriaal-" * 2))
+    value = seal({"password": SECRET}, OWNER, "login:test:credentials")
+    monkeypatch.setattr(settings, "reading_encryption_key", SecretStr(KEY))
+    assert unseal(value, OWNER, "login:test:credentials") == {"password": SECRET}
+    with pytest.raises(SealError):
+        unseal(value, "other-owner", "login:test:credentials")
+
+
+def test_replacing_a_login_while_it_is_tested_keeps_new_credentials(
+    client, login, sealed, monkeypatch
+):
+    login()
+    saved = client.put(
+        "/api/reading/logins/ftm", json={"email": EMAIL, "password": SECRET}, headers=ORIGIN
+    )
+    assert saved.status_code == 200
+
+    def replace_during_network(session, email, password):
+        # The login row must be unlocked while the adapter is contacting the publisher.
+        with SessionLocal() as other:
+            if other.bind.dialect.name == "postgresql":
+                other.execute(text("SET LOCAL lock_timeout = '2s'"))
+            other.execute(update(ReadingLogin).values(version=2, lease_until=None))
+            other.commit()
+
+    monkeypatch.setattr(publishers.PUBLISHERS["ftm"], "login", replace_during_network)
+    tested = client.post("/api/reading/logins/ftm/test", headers=ORIGIN)
+    assert tested.status_code == 409
+    with SessionLocal() as db:
+        row = db.scalar(select(ReadingLogin))
+        assert row.version == 2 and row.session_ciphertext is None and row.status == "new"
+
+
+def test_expired_session_logs_in_again_once_and_text_is_sealed(client, login, sealed, web):
+    routes, calls = web
+    usernames = []
+    ftm_site(routes, logins=usernames)
+    login()
+    client.put("/api/reading/logins/ftm", json={"email": EMAIL, "password": SECRET}, headers=ORIGIN)
+    with SessionLocal() as db:
+        article_id, _ = add_article(db, "https://www.ftm.nl/artikelen/onderzoek", source_name="FTM")
+        row = db.scalar(select(ReadingLogin))
+        # An old session the site no longer accepts.
+        from app.reading.security import seal
+
+        row.session_ciphertext = seal(
+            [{"name": "ftm_session", "value": "verlopen", "domain": "www.ftm.nl", "path": "/"}],
+            OWNER,
+            fulltext.session_context(row),
+        )
+        row.status = "ok"
+        db.commit()
+    response = client.post(
+        f"/api/reading/articles/{article_id}/fulltext", json={"force": True}, headers=ORIGIN
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()["body"]
+    assert body["status"] == "full" and body["blocks"][0]["type"] == "p"
+    assert body["minutes"] >= 1 and body["reason"] is None
+    assert usernames == [EMAIL]  # logged in exactly once
+    with SessionLocal() as db:
+        article = db.get(ReadingArticle, article_id)
+        assert article.body_status == "full" and "Alinea0" not in article.body_ciphertext
+        assert article.body_words > 100
+        row = db.scalar(select(ReadingLogin))
+        assert row.status == "ok" and row.last_success_at is not None
+        cookies = fulltext.unseal(row.session_ciphertext, OWNER, fulltext.session_context(row))
+        assert {"ftm_session": "lid-123"}.items() <= {
+            c["name"]: c["value"] for c in cookies
+        }.items()
+        export = privacy_export(db, OWNER)
+        assert "body_ciphertext" not in export["reading_articles"][0]
+    detail = client.get(f"/api/reading/articles/{article_id}").json()
+    assert detail["body"]["status"] == "full" and detail["full_text"] is True
+
+
+def test_free_source_without_login_and_reasons_for_paid(client, login, sealed, web):
+    routes, _ = web
+    routes[("GET", "nos.nl", "/artikel/1-fictief")] = httpx.Response(
+        200, text=html(f"<main><div class='storyTell'>{paragraphs(5)}</div></main>")
+    )
+    routes[("GET", "fd.nl", "/economie/1/fictief")] = httpx.Response(
+        200,
+        text=html(
+            '<div class="article-content"><h1>Kop</h1></div>',
+            html_class="article no-access upsell-login",
+        ),
+    )
+    login()
+    with SessionLocal() as db:
+        nos_id, _ = add_article(db, "https://nos.nl/artikel/1-fictief", source_name="NOS")
+        fd_id, _ = add_article(db, "https://fd.nl/economie/1/fictief", source_name="FD")
+    nos = client.post(f"/api/reading/articles/{nos_id}/fulltext", json={}, headers=ORIGIN).json()
+    assert nos["body"]["status"] == "full" and nos["body"]["publisher"] == "NOS"
+    fd = client.post(f"/api/reading/articles/{fd_id}/fulltext", json={}, headers=ORIGIN).json()
+    assert fd["body"]["status"] == "login" and fd["body"]["blocks"] is None
+    assert fd["body"]["reason"] == "Niet ingelogd bij FD"
+    assert fd["summary"] == "De intro uit de feed." and fd["url"].startswith("https://fd.nl/")
+    # Without a new login the scheduled run does not try again.
+    with SessionLocal() as db:
+        assert fulltext.candidates(db, utcnow()) == []
+
+
+def test_later_reading_fetches_after_commit_and_serves_a_raster_image(
+    client, login, sealed, web, monkeypatch
+):
+    routes, _ = web
+    routes[("GET", "nos.nl", "/artikel/later")] = httpx.Response(
+        200,
+        text=html(
+            f"<main>{paragraphs(4)}"
+            '<figure><img src="/voorbeeld.png?tracker=1"><figcaption>Bijschrift</figcaption>'
+            "</figure></main>"
+        ),
+    )
+    login()
+    with SessionLocal() as db:
+        article_id, _ = add_article(db, "https://nos.nl/artikel/later", source_name="NOS")
+    address = f"/api/reading/articles/{article_id}"
+    saved = client.post(f"{address}/state", json={"action": "save", "version": 1}, headers=ORIGIN)
+    assert saved.status_code == 200 and saved.json()["saved"]
+    detail = client.get(address).json()
+    [image] = [block for block in detail["body"]["blocks"] if block["type"] == "img"]
+    assert image["src"].startswith(f"{address}/images/") and image["caption"] == "Bijschrift"
+
+    def image_download(url, **options):
+        assert url == "https://nos.nl/voorbeeld.png"
+        assert options["https_only"] and options["limit"] == 2_000_000
+        buffer = BytesIO()
+        Image.new("RGB", (100, 60)).save(buffer, format="PNG")
+        return net.Page(url, buffer.getvalue(), "image/png", None, None)
+
+    monkeypatch.setattr(net, "download", image_download)
+    fetched = client.get(image["src"])
+    assert fetched.status_code == 200 and fetched.headers["content-type"] == "image/png"
+
+
+def test_teletext_fetches_full_text_and_checks_reused_page_identity(client, login, sealed, web):
+    routes, _ = web
+    article_body = words(105)
+    routes[("GET", "teletekst-data.nos.nl", "/json/123")] = httpx.Response(
+        200, json={"content": f"<pre>Een fictief artikel\n{article_body}</pre>"}
+    )
+    routes[("GET", "teletekst-data.nos.nl", "/json/124")] = httpx.Response(
+        200, json={"content": "<pre>Een ander artikel staat nu op deze pagina</pre>"}
+    )
+    login()
+    with SessionLocal() as db:
+        article_id, _ = add_article(db, "https://nos.nl/teletekst#123", kind="teletext")
+        old_id, _ = add_article(db, "https://nos.nl/teletekst#124", kind="teletext")
+        assert fulltext.fetch_now(db, OWNER, article_id) == "full"
+        assert fulltext.body_of(db.get(ReadingArticle, article_id))[0]["text"] == article_body
+        assert fulltext.fetch_now(db, OWNER, old_id) == "missing"
+
+
+def test_scheduled_run_fetches_top_and_saved_with_a_maximum(client, login, sealed, web):
+    routes, calls = web
+    routes[("GET", "nos.nl", "*")] = httpx.Response(200, text=html(f"<main>{paragraphs(4)}</main>"))
+    login()
+    with SessionLocal() as db:
+        ids = [
+            add_article(db, f"https://nos.nl/artikel/{i}", source_name=f"NOS{i}")[0]
+            for i in range(8)
+        ]
+        old_saved, _ = add_article(
+            db, "https://nos.nl/artikel/bewaard", source_name="NOS-b", saved=True
+        )
+        db.execute(
+            update(ReadingArticle)
+            .where(ReadingArticle.id == old_saved)
+            .values(published_at=utcnow() - timedelta(days=10))
+        )
+        db.commit()
+        summary = fulltext.run(db, limit=3)
+        assert summary == {"articles": 3, "full": 3, "failed": 0}
+        done = {
+            a.id
+            for a in db.scalars(select(ReadingArticle).where(ReadingArticle.body_status == "full"))
+        }
+        assert old_saved in done  # saved articles go first
+        summary = fulltext.run(db)
+        assert summary["full"] == 6 and set(ids) | {old_saved} == {
+            a.id
+            for a in db.scalars(select(ReadingArticle).where(ReadingArticle.body_status == "full"))
+        }
+        assert fulltext.run(db)["articles"] == 0  # nothing twice
+
+
+def test_scoping_cleanup_notifications_and_source_removal(client, login, sealed, web):
+    routes, _ = web
+    routes[("GET", "nos.nl", "*")] = httpx.Response(200, text=html(f"<main>{paragraphs(4)}</main>"))
+    login()
+    client.put("/api/reading/logins/fd", json={"email": EMAIL, "password": SECRET}, headers=ORIGIN)
+    with SessionLocal() as db:
+        article_id, _ = add_article(db, "https://nos.nl/artikel/eigen", source_name="NOS")
+        saved_id, _ = add_article(
+            db, "https://nos.nl/artikel/later", source_name="NOS2", saved=True
+        )
+        fulltext.fetch_now(db, OWNER, article_id)
+        fulltext.fetch_now(db, OWNER, saved_id)
+        db.add(
+            User(
+                id="reader-other",
+                email="ander@example.com",
+                name="Ander",
+                password_hash=hasher.hash("another-test-passphrase"),
+            )
+        )
+        db.commit()
+        # Another owner's id does nothing.
+        assert fulltext.fetch_now(db, "reader-other", article_id) is None
+    client.post("/api/auth/logout", headers=ORIGIN)
+    client.cookies.clear()
+    login(email="ander@example.com", password="another-test-passphrase")
+    assert client.get(f"/api/reading/articles/{article_id}").status_code == 404
+    assert (
+        client.post(
+            f"/api/reading/articles/{article_id}/fulltext", json={}, headers=ORIGIN
+        ).status_code
+        == 404
+    )
+    assert all(not p["configured"] for p in client.get("/api/reading/logins").json()["publishers"])
+    assert client.post("/api/reading/logins/fd/test", headers=ORIGIN).status_code == 404
+
+    # A login failing for more than a day becomes a notification.
+    with SessionLocal() as db:
+        row = db.scalar(select(ReadingLogin).where(ReadingLogin.user_id == OWNER))
+        fulltext.record_login(row, "credentials", utcnow() - timedelta(hours=30))
+        db.commit()
+        notes = fulltext.failing_login_alerts(db, OWNER, utcnow())
+        assert len(notes) == 1 and notes[0]["title"] == "Inloggen bij FD lukt al een dag niet"
+        assert notes[0]["url"] == "/instellingen"
+        row.failing_since = utcnow() - timedelta(hours=2)
+        db.commit()
+        assert not fulltext.failing_login_alerts(db, OWNER, utcnow())
+
+        # After 30 days the text goes with the article; saved articles keep theirs.
+        db.execute(
+            update(ReadingArticle).values(
+                published_at=utcnow() - timedelta(days=40), fetched_at=utcnow() - timedelta(days=40)
+            )
+        )
+        db.commit()
+        assert cleanup(db, utcnow()) == 1
+        kept = db.scalar(select(ReadingArticle))
+        assert kept.id == saved_id and fulltext.body_of(kept)
+
+    # Removing the last FD source removes the FD login with its cookies.
+    client.post("/api/auth/logout", headers=ORIGIN)
+    client.cookies.clear()
+    login()
+    source = client.post("/api/reading/sources", json={"catalog_key": "fd"}, headers=ORIGIN).json()
+    removed = client.delete(
+        f"/api/reading/sources/{source['id']}?version={source['version']}", headers=ORIGIN
+    )
+    assert removed.status_code == 204
+    with SessionLocal() as db:
+        assert db.scalar(select(ReadingLogin).where(ReadingLogin.user_id == OWNER)) is None

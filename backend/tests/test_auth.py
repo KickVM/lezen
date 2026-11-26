@@ -1,0 +1,150 @@
+"""Authentication, Origin enforcement, rate limiting, privacy export and CLI tests."""
+
+import json
+
+from sqlalchemy import select
+
+from app import cli
+from app.core.config import get_settings
+from app.core.database import SessionLocal
+from app.users.models import User
+
+ORIGIN = {"Origin": "http://localhost:3000"}
+
+
+def test_health_and_no_public_registration(client):
+    assert client.get("/api/health").json() == {"status": "ok"}
+    assert client.post("/api/auth/register", json={}, headers=ORIGIN).status_code == 404
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_login_origin_check_and_logout(client, login):
+    # Missing or untrusted Origin is refused.
+    no_origin = client.post(
+        "/api/auth/login",
+        json={"email": "eigenaar@voorbeeld.nl", "password": "test-wachtwoord-eigenaar"},
+    )
+    assert no_origin.status_code == 403
+    bad_origin = client.post(
+        "/api/auth/login",
+        json={"email": "eigenaar@voorbeeld.nl", "password": "test-wachtwoord-eigenaar"},
+        headers={"Origin": "https://kwaad.example.com"},
+    )
+    assert bad_origin.status_code == 403
+
+    # Wrong password returns 401.
+    wrong = client.post(
+        "/api/auth/login",
+        json={"email": "eigenaar@voorbeeld.nl", "password": "verkeerd-wachtwoord"},
+        headers=ORIGIN,
+    )
+    assert wrong.status_code == 401
+
+    # Valid login sets HttpOnly cookie and unlocks /me.
+    user = login()
+    assert user["email"] == "eigenaar@voorbeeld.nl"
+    cookie_name = get_settings().cookie_name
+    assert cookie_name in client.cookies
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200 and me.json()["id"] == user["id"]
+
+    # Logout clears session.
+    out = client.post("/api/auth/logout", headers=ORIGIN)
+    assert out.status_code == 204
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_password_change_and_rate_limit(client, login):
+    login()
+    bad = client.post(
+        "/api/auth/password",
+        json={"current_password": "fout", "new_password": "nieuw-lang-wachtwoord-123"},
+        headers=ORIGIN,
+    )
+    assert bad.status_code == 400
+    short = client.post(
+        "/api/auth/password",
+        json={"current_password": "test-wachtwoord-eigenaar", "new_password": "kort"},
+        headers=ORIGIN,
+    )
+    assert short.status_code == 422
+
+    changed = client.post(
+        "/api/auth/password",
+        json={
+            "current_password": "test-wachtwoord-eigenaar",
+            "new_password": "nieuw-lang-wachtwoord-123",
+        },
+        headers=ORIGIN,
+    )
+    assert changed.status_code == 204
+    # Still authenticated on the new session cookie.
+    assert client.get("/api/auth/me").status_code == 200
+    client.post("/api/auth/logout", headers=ORIGIN)
+    client.cookies.clear()
+    login(password="nieuw-lang-wachtwoord-123")
+
+    # Export endpoint returns structured data without password hashes.
+    exported = client.get("/api/auth/export")
+    assert exported.status_code == 200
+    body = exported.json()
+    assert "password_hash" not in json.dumps(body)
+    assert body["user"]["email"] == "eigenaar@voorbeeld.nl"
+
+    # Login rate limit triggers after repeated attempts.
+    client.post("/api/auth/logout", headers=ORIGIN)
+    client.cookies.clear()
+    statuses = []
+    for _ in range(12):
+        resp = client.post(
+            "/api/auth/login",
+            json={"email": "rate@voorbeeld.nl", "password": "fout-wachtwoord-123"},
+            headers=ORIGIN,
+        )
+        statuses.append(resp.status_code)
+    assert 429 in statuses
+
+
+def test_cli_user_management_and_run_jobs(capsys):
+    assert (
+        cli.main(
+            [
+                "create-user",
+                "--email",
+                "nieuw@voorbeeld.nl",
+                "--password",
+                "veilig-wachtwoord-123",
+                "--name",
+                "Nieuwe Lezer",
+            ]
+        )
+        == 0
+    )
+    created = json.loads(capsys.readouterr().out)
+    assert created["email"] == "nieuw@voorbeeld.nl"
+
+    assert cli.main(["list-users"]) == 0
+    users = json.loads(capsys.readouterr().out)
+    assert any(u["email"] == "nieuw@voorbeeld.nl" for u in users)
+
+    assert (
+        cli.main(
+            [
+                "reset-password",
+                "--email",
+                "nieuw@voorbeeld.nl",
+                "--password",
+                "ander-veilig-wachtwoord",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert cli.main(["run-jobs", "--no-bodies"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["sources"] == 0 and summary["articles"] == 0
+
+    assert cli.main(["delete-user", "--email", "nieuw@voorbeeld.nl"]) == 0
+    with SessionLocal() as db:
+        assert db.scalar(select(User).where(User.email == "nieuw@voorbeeld.nl")) is None

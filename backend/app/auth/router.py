@@ -1,0 +1,108 @@
+"""Authentication routes: login, logout, current user, password change, privacy export."""
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import EmailStr, Field, SecretStr
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.auth.security import (
+    clear_session_cookie,
+    create_session,
+    current_user,
+    ensure_origin,
+    hasher,
+    set_session_cookie,
+    token_digest,
+    verify_password,
+)
+from app.core.config import get_settings
+from app.core.database import get_db, utcnow
+from app.core.http import audit, mutations
+from app.core.rate_limit import limit_login
+from app.core.schemas import InputModel
+from app.users.models import User, UserSession
+from app.users.privacy import privacy_export
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class LoginRequest(InputModel):
+    email: EmailStr
+    password: SecretStr = Field(min_length=1, max_length=500)
+
+
+class PasswordChangeRequest(InputModel):
+    current_password: SecretStr = Field(min_length=1, max_length=500)
+    new_password: SecretStr = Field(min_length=10, max_length=500)
+
+
+def user_output(user: User) -> dict:
+    return {"id": user.id, "email": user.email, "name": user.name}
+
+
+@router.post("/login", dependencies=[Depends(ensure_origin)])
+def login(
+    body: LoginRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    email = body.email.strip().lower()
+    limit_login(request, email)
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None or not user.is_active or not verify_password(
+        user.password_hash, body.password.get_secret_value()
+    ):
+        raise HTTPException(status_code=401, detail="E-mailadres of wachtwoord klopt niet.")
+    if hasher.check_needs_rehash(user.password_hash):
+        user.password_hash = hasher.hash(body.password.get_secret_value())
+        user.updated_at = utcnow()
+    token = create_session(db, user)
+    audit(db, user.id, "auth.login")
+    db.commit()
+    set_session_cookie(response, token)
+    return user_output(user)
+
+
+@router.post("/logout", status_code=204, dependencies=[Depends(ensure_origin)])
+def logout(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    settings = get_settings()
+    token = request.cookies.get(settings.cookie_name)
+    if token:
+        db.execute(delete(UserSession).where(UserSession.token_hash == token_digest(token)))
+        db.commit()
+    clear_session_cookie(response)
+    return Response(status_code=204, headers=response.headers)
+
+
+@router.get("/me")
+def me(user: User = Depends(current_user)):
+    return user_output(user)
+
+
+@router.post("/password", status_code=204, dependencies=mutations)
+def change_password(
+    body: PasswordChangeRequest,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(user.password_hash, body.current_password.get_secret_value()):
+        raise HTTPException(status_code=400, detail="Je huidige wachtwoord klopt niet.")
+    user.password_hash = hasher.hash(body.new_password.get_secret_value())
+    user.updated_at = utcnow()
+    db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+    token = create_session(db, user)
+    audit(db, user.id, "auth.password_changed")
+    db.commit()
+    set_session_cookie(response, token)
+    return Response(status_code=204, headers=response.headers)
+
+
+@router.get("/export")
+def export_data(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return privacy_export(db, user.id)
