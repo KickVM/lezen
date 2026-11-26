@@ -1,0 +1,246 @@
+"""Text helpers for Lezen: clean addresses, plain text, title words and story matching."""
+
+import hashlib
+import html
+import re
+import unicodedata
+from html.parser import HTMLParser
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+# Query parameters that only track where a click came from.
+TRACKING = re.compile(
+    r"^(utm_.*|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|mkt_tok|_hsenc|_hsmi|xtor|"
+    r"at_.*|cmpid|ref|referrer|source|src|share|s_cid|ocid|sh|syn-.*|smid|smtyp|"
+    r"partner|campaign|context|traffic_source|ito|wt_mc|wt\..*|dm_i|cid|sc|op|pk_.*|"
+    r"piano.*|vero_.*|ns_.*|_ga|_gl|yclid|igshid|ved|ei|amp)$",
+    re.I,
+)
+STOPWORDS = set(
+    """
+    de het een en in van op te dat die is voor met niet aan als zijn er maar om ook dan
+    naar bij nog wel uit door over tot je ze wat zo kan hij zij we wij jij u hun haar
+    meer al worden wordt werd waren was heeft hebben had moet moeten kunnen zal zullen
+    na of dit deze geen wie waar hoe waarom toch nu weer heel veel zeer onder tegen
+    zonder tussen sinds vanaf per via eens alles iets niets iemand ons onze mijn jouw
+    hier daar wordt toe welke zich jaar jaren dag week maand nieuwe nieuw grote groot
+    the a an and or of to in on for with at by from as is are was were be been has
+    have had it its this that these those not but over after into about up out new
+    says said will would can could may more than his her their they he she we you
+    live update updates video foto fotos podcast column opinie analyse interview
+    """.split()
+)
+GENERIC_PATH = {
+    "nieuws",
+    "news",
+    "artikel",
+    "artikelen",
+    "article",
+    "articles",
+    "l",
+    "a",
+    "p",
+    "content",
+    "story",
+    "stories",
+    "s",
+    "uk",
+    "us",
+    "international",
+    "nl",
+    "en",
+    "www",
+    "amp",
+    "index",
+    "home",
+}
+LONG_SECTIONS = (
+    "opinie",
+    "opinion",
+    "commentisfree",
+    "achtergrond",
+    "analyse",
+    "analysis",
+    "column",
+    "columns",
+    "longread",
+    "long read",
+    "long-read",
+    "interview",
+    "reportage",
+    "essay",
+    "verdieping",
+    "leaders",
+    "briefing",
+    "the long read",
+    "onderzoek",
+    "zaterdag",
+    "weekend",
+    "magazine",
+)
+LONG_PREFIXES = ("analyse", "opinie", "interview", "column", "essay", "reportage", "longread")
+
+
+class _Text(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.hidden = 0
+        self.images = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"script", "style", "noscript", "svg", "figcaption"}:
+            self.hidden += 1
+        if tag == "img":
+            src = dict(attrs).get("src")
+            if src:
+                self.images.append(src)
+        if tag in {"p", "br", "div", "li", "h1", "h2", "h3"}:
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style", "noscript", "svg", "figcaption"} and self.hidden:
+            self.hidden -= 1
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def plain(value, limit=600):
+    """Plain text of a feed field (HTML allowed), cut at a word boundary."""
+    if not value:
+        return "", []
+    parser = _Text()
+    try:
+        parser.feed(str(value))
+        parser.close()
+    except Exception:  # noqa: BLE001  (odd markup: fall back to the raw text)
+        parser.parts = [re.sub(r"<[^>]+>", " ", str(value))]
+    text = re.sub(r"\s+", " ", html.unescape("".join(parser.parts))).strip()
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(",;:.-– ") + "…"
+    return text, parser.images
+
+
+def clean(value, limit):
+    return re.sub(r"\s+", " ", html.unescape(str(value or ""))).strip()[:limit]
+
+
+def safe_link(value):
+    """An http(s) address without credentials, or None."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or len(value) > 2048 or re.search(r"[\x00-\x20\x7f]", value):
+        return None
+    try:
+        parts = urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
+        return None
+    if parts.username or parts.password:
+        return None
+    return value
+
+
+def image_link(value):
+    """Images are shown in the app, so only https (no mixed content, no data: URLs)."""
+    value = safe_link(value)
+    if value and urlsplit(value).scheme.lower() == "https":
+        return value
+    return None
+
+
+def article_url(value, keep_query=True):
+    """The address to open: fragment and tracking parameters removed."""
+    value = safe_link(value)
+    if not value:
+        return None
+    parts = urlsplit(value)
+    query = (
+        urlencode([(k, v) for k, v in parse_qsl(parts.query, True) if not TRACKING.match(k)])
+        if keep_query
+        else ""
+    )
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path or "/", query, ""))
+
+
+def url_key(value):
+    """Same article, same key: host without www., no trailing slash, sorted parameters."""
+    parts = urlsplit(value)
+    host = (parts.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    path = re.sub(r"/+$", "", parts.path) or "/"
+    query = urlencode(sorted(parse_qsl(parts.query, True)))
+    return hashlib.sha256(f"{host}{path}?{query}".encode()).hexdigest()
+
+
+def fold(value):
+    value = unicodedata.normalize("NFKD", str(value or "").lower())
+    return "".join(c for c in value if not unicodedata.combining(c))
+
+
+def words(value):
+    return re.findall(r"[a-z0-9]+", fold(value))
+
+
+def title_tokens(title):
+    """Meaningful words of a title, used to recognise the same story at other sources."""
+    return {w for w in words(title) if w not in STOPWORDS and (len(w) >= 3 or w.isdigit())}
+
+
+def same_story(a, b):
+    """Two titles are about the same story when enough meaningful words overlap."""
+    if not a or not b:
+        return False
+    shared = len(a & b)
+    ratio = shared / min(len(a), len(b))
+    return (shared >= 3 and ratio >= 0.6) or (shared >= 4 and ratio >= 0.5)
+
+
+def section_from_url(url):
+    parts = [p for p in urlsplit(url).path.split("/") if p]
+    for part in parts[:2]:
+        word = part.lower()
+        if word in GENERIC_PATH or not re.fullmatch(r"[a-z][a-z-]{1,40}", word):
+            continue
+        if "-" in word and word.count("-") > 2:
+            continue  # an article slug, not a section
+        return word.replace("-", " ").capitalize()
+    return ""
+
+
+def topics_for(title, categories):
+    """Up to ten lower-case topics: the feed's own categories, then key words of the title."""
+    result = []
+    for value in categories:
+        topic = clean(value, 60).lower()
+        if topic and topic not in result and len(topic) >= 2:
+            result.append(topic)
+        if len(result) >= 6:
+            break
+    for word in words(title):
+        if len(result) >= 10:
+            break
+        if word in STOPWORDS or len(word) < 5 or word.isdigit() or word in result:
+            continue
+        result.append(word)
+    return result
+
+
+def is_long_read(section, categories, title):
+    labels = [fold(section)] + [fold(c) for c in categories[:8]]
+    if any(label.strip() in LONG_SECTIONS for label in labels if label):
+        return True
+    first = fold(title).split(":", 1)
+    return len(first) == 2 and first[0].strip() in LONG_PREFIXES
+
+
+def term_matches(term, haystack):
+    """A user term in folded text: whole words, or a word start for longer terms."""
+    term = fold(term).strip()
+    if not term:
+        return False
+    pattern = r"\b" + re.escape(term) + (r"" if len(term) >= 5 else r"\b")
+    return re.search(pattern, haystack) is not None

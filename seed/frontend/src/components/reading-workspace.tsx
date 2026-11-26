@@ -1,0 +1,739 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useEffectEvent, useState } from "react";
+import {
+  BookmarkCheck,
+  BookmarkPlus,
+  Check,
+  Clock,
+  ExternalLink,
+  Newspaper,
+  RefreshCw,
+  Search,
+  Sparkles,
+  ThumbsDown,
+  Undo2,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import { send } from "@/lib/mail";
+import { useListState, useScrollMemory } from "@/lib/use-list-state";
+import {
+  LESS_TARGETS,
+  READING_VIEWS,
+  ago,
+  applyAction,
+  isReadingView,
+  sourceLine,
+  storyLinks,
+  staysInView,
+  type ArticleBlock,
+  type ReadingArticle,
+  type ReadingSource,
+  type ReadingView,
+  type SourcesOverview,
+  type Story,
+  type StoryAction,
+  type StoryPage,
+} from "@/lib/reading";
+import { PageHeader } from "./ui/page-header";
+import { MoreMenu } from "./ui/more-menu";
+import { EmptyState } from "./ui/empty-state";
+import { InvoiceDialog } from "./invoice-common";
+
+const PAGE = 30;
+const errorText = (e: unknown) =>
+  e instanceof Error ? e.message : "Dit is niet gelukt. Probeer opnieuw.";
+const viewIcons: Record<ReadingView, typeof Sparkles> = {
+  foryou: Sparkles,
+  latest: Clock,
+  sources: Newspaper,
+  saved: BookmarkPlus,
+  read: Check,
+};
+const emptyText: Record<ReadingView, string> = {
+  foryou: "Je bent bij. Nieuwe artikelen verschijnen hier vanzelf.",
+  latest: "Nog geen artikelen opgehaald. Kies Nu verversen.",
+  sources: "Geen artikelen van deze bron in de afgelopen dertig dagen.",
+  saved: "Bewaar artikelen met Later lezen; ze blijven hier staan.",
+  read: "Artikelen die je als gelezen markeert, vind je hier terug.",
+};
+
+function articlesAddress(view: ReadingView, query: string, sourceId: string, offset: number) {
+  const params = new URLSearchParams({ view, limit: String(PAGE), offset: String(offset) });
+  if (query.trim()) params.set("q", query.trim());
+  if (sourceId) params.set("source_id", sourceId);
+  return `/reading/articles?${params}`;
+}
+
+/** Lezen: articles from all newspapers and newsletters, the best ones first. */
+export function ReadingWorkspace() {
+  const [state, , set] = useListState(["tab", "q", "bron"], { tab: "foryou" });
+  const view: ReadingView = isReadingView(state.tab) ? state.tab : "foryou";
+  const query = state.q ?? "";
+  const [search, setSearch] = useState(query);
+  const [data, setData] = useState<StoryPage | null>(null),
+    [sources, setSources] = useState<ReadingSource[]>([]),
+    [loading, setLoading] = useState(true),
+    [more, setMore] = useState(false),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null),
+    [refreshing, setRefreshing] = useState(false),
+    [readerId, setReaderId] = useState<string | null>(null),
+    [reload, setReload] = useState(0);
+  useScrollMemory("lezen", !loading);
+  const feedSources = sources.filter((s) => s.enabled);
+  const sourceId = view === "sources" ? state.bron || feedSources[0]?.id || "" : "";
+  const address = (offset: number) => articlesAddress(view, query, sourceId, offset);
+
+  useEffect(() => {
+    api<SourcesOverview>("/reading/sources")
+      .then((value) => setSources(value.sources))
+      .catch(() => undefined);
+  }, [reload]);
+
+  useEffect(() => {
+    if (view === "sources" && !sourceId) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => setLoading(true), 0);
+    api<StoryPage>(articlesAddress(view, query, sourceId, 0), { signal: controller.signal })
+      .then((value) => {
+        setData(value);
+        setError("");
+        setLoading(false);
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        setError(errorText(e));
+        setLoading(false);
+      });
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [view, query, sourceId, reload]);
+
+  // Typing searches after a short pause; the address keeps the search.
+  useEffect(() => {
+    const timer = setTimeout(() => set("q", search), 300);
+    return () => clearTimeout(timer);
+  }, [search, set]);
+
+  async function loadMore() {
+    if (!data) return;
+    setMore(true);
+    try {
+      const next = await api<StoryPage>(address(data.items.length));
+      setData({
+        ...next,
+        items: [
+          ...data.items,
+          ...next.items.filter((n) => !data.items.some((d) => d.id === n.id)),
+        ],
+      });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setMore(false);
+    }
+  }
+
+  function replace(story: Story) {
+    setData((current) =>
+      current
+        ? {
+            ...current,
+            items: current.items
+              .map((item) => (item.id === story.id ? story : item))
+              .filter((item) => item.id !== story.id || staysInView(item, view)),
+          }
+        : current,
+    );
+  }
+
+  async function act(story: Story, action: StoryAction, undo?: StoryAction, openedArticleId?: string) {
+    setError("");
+    const previous = data;
+    replace(applyAction(story, action));
+    try {
+      const saved = await api<Story>(
+        `/reading/articles/${story.id}/state`,
+        send("POST", action === "open"
+          ? { action, opened_article_id: openedArticleId }
+          : { action, version: story.version }),
+      );
+      replace({ ...saved, score: story.score, reasons: story.reasons });
+      if (!data?.items.some((item) => item.id === story.id)) setReload((r) => r + 1);
+      if (undo)
+        setNotice({
+          text:
+            action === "read"
+              ? "Gemarkeerd als gelezen."
+              : action === "save"
+                ? "Bewaard bij Later lezen."
+                : action === "unsave"
+                  ? "Uit Later lezen gehaald."
+                  : "Bijgewerkt.",
+          undo: () => void act({ ...saved, score: story.score, reasons: story.reasons }, undo),
+        });
+      return saved;
+    } catch (e) {
+      if (action === "open") return; // the article opened anyway
+      setData(previous);
+      setError(errorText(e));
+    }
+  }
+
+  async function less(story: Story, target: (typeof LESS_TARGETS)[number][0]) {
+    setError("");
+    const previous = data;
+    replace(applyAction(story, "hide"));
+    try {
+      await api(
+        `/reading/articles/${story.id}/less`,
+        send("POST", { target, version: story.version }),
+      );
+      const what =
+        target === "source"
+          ? story.source_name
+          : target === "section"
+            ? `de sectie ${story.section}`
+            : `‘${story.topics[0] ?? story.title}’`;
+      setNotice({ text: `Je ziet voortaan minder van ${what}.` });
+      if (!data?.items.some((item) => item.id === story.id)) setReload((r) => r + 1);
+      return true;
+    } catch (e) {
+      setData(previous);
+      setError(errorText(e));
+    }
+  }
+
+  function openReader(story: Story, articleId = story.id) {
+    setError("");
+    setReaderId(articleId);
+  }
+
+  async function refresh() {
+    setRefreshing(true);
+    setError("");
+    setNotice(null);
+    try {
+      const result = await api<{ articles: number; sources: number; failed: number }>(
+        "/reading/refresh",
+        send("POST"),
+      );
+      setNotice({
+        text:
+          (result.articles === 1
+            ? "1 nieuw artikel"
+            : `${result.articles} nieuwe artikelen`) +
+          (result.failed
+            ? ` · ${result.failed} ${result.failed === 1 ? "bron lukte" : "bronnen lukten"} niet`
+            : ""),
+      });
+      setReload((r) => r + 1);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  const items = data?.items ?? [];
+  const noSources = data ? !data.has_sources : !sources.length && !loading;
+  return (
+    <>
+      <PageHeader
+        title="Lezen"
+        description="Artikelen van je kranten en nieuwsbrieven, de interessantste bovenaan."
+        lead={
+          <nav className="desk-navigation" aria-label="Weergaven van Lezen">
+            {READING_VIEWS.map(([id, label]) => {
+              const Icon = viewIcons[id];
+              return (
+                <button
+                  key={id}
+                  aria-current={view === id ? "page" : undefined}
+                  onClick={() => {
+                    set("tab", id);
+                    setNotice(null);
+                  }}
+                >
+                  <Icon size={16} aria-hidden="true" />
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
+        }
+        actions={
+          <>
+            <button
+              className="desk-secondary"
+              onClick={() => void refresh()}
+              disabled={refreshing || noSources}
+            >
+              <RefreshCw size={15} className={refreshing ? "spin" : ""} aria-hidden="true" />
+              {refreshing ? "Verversen…" : "Nu verversen"}
+            </button>
+            <MoreMenu page="lezen" />
+          </>
+        }
+      />
+      <div className="reading-page">
+        <div className="reading-toolbar">
+          <label className="reading-search">
+            <Search size={16} aria-hidden="true" />
+            <span className="sr-only">Zoeken in artikelen</span>
+            <input
+              type="search"
+              value={search}
+              placeholder="Zoek op titel, krant of sectie"
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          {data?.updated_at && (
+            <span className="muted reading-updated">Bijgewerkt {ago(data.updated_at)}</span>
+          )}
+        </div>
+        {view === "sources" && feedSources.length > 0 && (
+          <div className="reading-chips" role="group" aria-label="Kies een bron">
+            {feedSources.map((source) => (
+              <button
+                key={source.id}
+                className="reading-chip"
+                aria-pressed={sourceId === source.id}
+                onClick={() => set("bron", source.id)}
+              >
+                {source.name}
+                {source.last_error && <span className="reading-chip-dot" title={source.last_error} />}
+              </button>
+            ))}
+          </div>
+        )}
+        {error && (
+          <p className="fin-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div aria-live="polite" className="reading-notice-slot">
+          {notice && (
+            <p className="reading-notice" role="status">
+              {notice.text}
+              {notice.undo && (
+                <button
+                  className="reading-link-button"
+                  onClick={() => {
+                    notice.undo?.();
+                    setNotice(null);
+                  }}
+                >
+                  <Undo2 size={14} aria-hidden="true" /> Ongedaan maken
+                </button>
+              )}
+            </p>
+          )}
+        </div>
+        {noSources ? (
+          <EmptyState
+            icon={Newspaper}
+            title="Nog geen kranten gekoppeld"
+            description="Kies je kranten en nieuwsbrieven om artikelen in BONK te lezen."
+            action={
+              <Link className="desk-primary" href="/instellingen/lezen">
+                Kranten kiezen
+              </Link>
+            }
+          />
+        ) : loading && !data ? (
+          <p className="muted" role="status">
+            Artikelen laden…
+          </p>
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={view === "foryou" ? Sparkles : Newspaper}
+            title={query ? "Niets gevonden" : "Geen artikelen"}
+            description={query ? "Probeer een ander woord." : emptyText[view]}
+            compact
+          />
+        ) : (
+          <>
+            <p className="muted reading-count">
+              {data?.total === 1 ? "1 verhaal" : `${data?.total ?? 0} verhalen`}
+              {view === "foryou" && " · gerangschikt op jouw interesses en belang"}
+            </p>
+            <ol className="reading-list" aria-busy={loading}>
+              {items.map((story) => (
+                <li key={story.id}>
+                  <StoryCard
+                    story={story}
+                    view={view}
+                    onOpen={(articleId) => openReader(story, articleId)}
+                    onAction={(action, undo, opened) => void act(story, action, undo, opened)}
+                    onLess={(target) => void less(story, target)}
+                  />
+                </li>
+              ))}
+            </ol>
+            {data && items.length < data.total && (
+              <button
+                className="desk-secondary reading-more"
+                onClick={() => void loadMore()}
+                disabled={more}
+              >
+                {more ? "Laden…" : "Meer artikelen"}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {readerId && (
+        <ArticleReader
+          key={readerId}
+          id={readerId}
+          close={() => setReaderId(null)}
+          error={error}
+          onAction={act}
+          onLess={async (story, target) => {
+            if (await less(story, target)) setReaderId(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function StoryCard({
+  story,
+  view,
+  onOpen,
+  onAction,
+  onLess,
+}: {
+  story: Story;
+  view: ReadingView;
+  onOpen: (articleId?: string) => void;
+  onAction: (action: StoryAction, undo?: StoryAction, openedArticleId?: string) => void;
+  onLess: (target: (typeof LESS_TARGETS)[number][0]) => void;
+}) {
+  const links = storyLinks(story.sources);
+  const [choosing, setChoosing] = useState(false);
+  const titleId = `story-${story.id}`;
+  return (
+    <article
+      className={`reading-card ${story.read && view !== "read" ? "is-read" : ""}`.trim()}
+      aria-labelledby={titleId}
+    >
+      {story.image_url && (
+        // External newspaper images; no referrer is sent to the newspaper.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          className="reading-thumb"
+          src={story.image_url}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+        />
+      )}
+      <div className="reading-card-body">
+        <p className="reading-meta">
+          <span className="reading-source">{sourceLine(story)}</span>
+          <span aria-hidden="true">·</span>
+          <time dateTime={story.published_at}>{ago(story.published_at)}</time>
+          {story.section && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{story.section}</span>
+            </>
+          )}
+        </p>
+        <h3 id={titleId} className="reading-title">
+          <button type="button" aria-haspopup="dialog" onClick={() => onOpen()}>
+            {story.title}
+          </button>
+        </h3>
+        {story.summary && <p className="reading-intro">{story.summary}</p>}
+        {story.reasons.length > 0 && (
+          <ul className="reading-reasons" aria-label="Waarom dit bovenaan staat">
+            {story.reasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        )}
+        <div className="reading-actions">
+          {links.length > 1 ? (
+            <button type="button" className="desk-secondary" aria-haspopup="dialog"
+              onClick={() => setChoosing(true)}>
+              Kies krant <Newspaper size={15} aria-hidden="true" />
+            </button>
+          ) : (
+            <button type="button" className="desk-secondary" aria-haspopup="dialog" onClick={() => onOpen()}>
+              Lezen
+            </button>
+          )}
+          <button
+            className="desk-secondary"
+            aria-pressed={story.saved}
+            aria-label="Later lezen"
+            onClick={() =>
+              story.saved ? onAction("unsave", "save") : onAction("save", "unsave")
+            }
+          >
+            {story.saved ? (
+              <BookmarkCheck size={15} aria-hidden="true" />
+            ) : (
+              <BookmarkPlus size={15} aria-hidden="true" />
+            )}
+            <span className="reading-action-label">
+              {story.saved ? "Bewaard" : "Later lezen"}
+            </span>
+          </button>
+          <button
+            className="desk-secondary"
+            aria-pressed={story.read}
+            aria-label="Gelezen"
+            onClick={() => (story.read ? onAction("unread") : onAction("read", "unread"))}
+          >
+            <Check size={15} aria-hidden="true" />
+            <span className="reading-action-label">
+              {story.read ? "Gelezen" : "Markeer gelezen"}
+            </span>
+          </button>
+          <LessMenu story={story} onLess={onLess} />
+        </div>
+        {choosing && (
+          <InvoiceDialog title="Open bij een krant" close={() => setChoosing(false)}
+            className="reading-choice-dialog">
+            <ul className="reading-choice-list">
+              {links.map((source) => (
+                <li key={source.url}>
+                  <button type="button" onClick={() => {
+                    setChoosing(false);
+                    onOpen(source.article_id);
+                  }}>
+                    {source.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </InvoiceDialog>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function ArticleReader({
+  id,
+  close,
+  error,
+  onAction,
+  onLess,
+}: {
+  id: string;
+  close: () => void;
+  error: string;
+  onAction: (story: Story, action: StoryAction, undo?: StoryAction) => Promise<Story | undefined>;
+  onLess: (story: Story, target: (typeof LESS_TARGETS)[number][0]) => Promise<void>;
+}) {
+  const [article, setArticle] = useState<ReadingArticle | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [problem, setProblem] = useState("");
+  const address = `/reading/articles/${id}`;
+  const recordOpen = useEffectEvent((detail: ReadingArticle) => onAction(detail, "open"));
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const detail = await api<ReadingArticle>(address, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setArticle(detail);
+        if (!detail.opened) {
+          setChanging(true);
+          void recordOpen(detail).then((updated) => {
+            if (updated && !controller.signal.aborted) {
+              setArticle((current) => current && {
+                ...current, opened: updated.opened, version: Math.max(current.version, updated.version),
+              });
+            }
+          }).finally(() => {
+            if (!controller.signal.aborted) setChanging(false);
+          });
+        }
+        if (detail.body.can_fetch) {
+          setFetching(true);
+          const result = await api<ReadingArticle>(`${address}/fulltext`, {
+            ...send("POST", { force: false }),
+            signal: controller.signal,
+          });
+          if (!controller.signal.aborted) setArticle((current) => mergeBody(current, result));
+        }
+      } catch (e) {
+        if (!controller.signal.aborted) setProblem(errorText(e));
+      } finally {
+        if (!controller.signal.aborted) setFetching(false);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [address]);
+
+  async function fetchText() {
+    setFetching(true);
+    setProblem("");
+    try {
+      const result = await api<ReadingArticle>(`${address}/fulltext`, send("POST", { force: true }));
+      setArticle((current) => mergeBody(current, result));
+    } catch (e) {
+      setProblem(errorText(e));
+    } finally {
+      setFetching(false);
+    }
+  }
+
+  async function change(action: StoryAction, undo?: StoryAction) {
+    if (!article) return;
+    setChanging(true);
+    try {
+      const updated = await onAction(article, action, undo);
+      if (updated) setArticle((current) => current && {
+        ...current, saved: updated.saved, read: updated.read, version: updated.version,
+      });
+    } finally {
+      setChanging(false);
+    }
+  }
+
+  return (
+    <InvoiceDialog title={article?.title ?? "Artikel lezen"} close={close} className="reading-article-dialog">
+      <div className="reading-article-content">
+        {(problem || error) && <p role="alert" className="fin-error">{problem || error}</p>}
+        {!article && !problem && <p role="status">Artikel laden…</p>}
+        {article && (
+          <>
+            <p className="reading-meta">
+              <strong>{article.source_name}</strong>
+              {article.author && <span>{article.author}</span>}
+              <time dateTime={article.published_at}>{ago(article.published_at)}</time>
+              {article.body.minutes && <span>{article.body.minutes} min leestijd</span>}
+            </p>
+            <div className="reading-actions">
+              <button type="button" className="desk-secondary" disabled={changing}
+                aria-pressed={article.saved} onClick={() => void change(article.saved ? "unsave" : "save")}>
+                <BookmarkPlus size={15} aria-hidden /> Later lezen
+              </button>
+              <button type="button" className="desk-secondary" disabled={changing}
+                aria-pressed={article.read} onClick={() => void change(article.read ? "unread" : "read")}>
+                <Check size={15} aria-hidden /> Gelezen
+              </button>
+              <LessMenu story={article} disabled={changing} onLess={(target) => void onLess(article, target)} />
+              <a className="desk-secondary" href={article.url} target="_blank" rel="noopener noreferrer">
+                <ExternalLink size={15} aria-hidden /> Openen op de site
+              </a>
+              {article.body.can_fetch && (
+                <button type="button" className="desk-secondary" disabled={fetching}
+                  onClick={() => void fetchText()}>
+                  {fetching ? "Tekst ophalen…" : "Volledige tekst ophalen"}
+                </button>
+              )}
+            </div>
+            {article.image_url && !article.body.blocks?.some((block) => block.type === "img" && block.src === article.image_url) && (
+              <ArticleImage src={article.image_url} />
+            )}
+            <div className="reading-article-text">
+              {article.body.blocks ? (
+                article.body.blocks.map((block, index) => <ReadBlock key={index} block={block} />)
+              ) : (
+                <>
+                  {article.summary && <p>{article.summary}</p>}
+                  <p className="muted" role="status">
+                    {fetching ? "BONK haalt de volledige tekst op…" : article.body.reason ?? "De volledige tekst is nog niet beschikbaar."}
+                  </p>
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </InvoiceDialog>
+  );
+}
+
+function mergeBody(current: ReadingArticle | null, result: ReadingArticle): ReadingArticle {
+  if (!current) return result;
+  return { ...current, body: result.body, image_url: result.image_url, author: result.author };
+}
+
+function ArticleImage({ src, caption }: { src: string; caption?: string }) {
+  if (!src.startsWith("/api/reading/articles/")) return null;
+  return (
+    <figure>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="" referrerPolicy="no-referrer" loading="lazy" />
+      {caption && <figcaption>{caption}</figcaption>}
+    </figure>
+  );
+}
+
+function ReadBlock({ block }: { block: ArticleBlock }) {
+  switch (block.type) {
+    case "h": return <h3>{block.text}</h3>;
+    case "p": return <p>{block.text}</p>;
+    case "quote": return <blockquote>{block.text}</blockquote>;
+    case "img": return <ArticleImage src={block.src} caption={block.caption} />;
+    case "list": {
+      const List = block.ordered ? "ol" : "ul";
+      return <List>{block.items.map((item, index) => <li key={index}>{item}</li>)}</List>;
+    }
+  }
+}
+
+function LessMenu({
+  story,
+  disabled,
+  onLess,
+}: {
+  story: Story;
+  disabled?: boolean;
+  onLess: (target: (typeof LESS_TARGETS)[number][0]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const options = LESS_TARGETS.filter(
+    ([target]) =>
+      (target !== "section" || story.section) &&
+      (target !== "source" || story.source_id) &&
+      (target !== "topic" || story.topics.length),
+  );
+  if (!options.length) return null;
+  return (
+    <>
+      <button type="button" className="desk-secondary" aria-label="Minder hiervan"
+        aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}>
+        <ThumbsDown size={15} aria-hidden="true" />
+        <span className="reading-action-label">Minder hiervan</span>
+      </button>
+      {open && (
+        <InvoiceDialog title="Minder hiervan" close={() => setOpen(false)} className="reading-choice-dialog">
+          <ul className="reading-choice-list">
+            {options.map(([target, label]) => (
+              <li key={target}>
+                <button type="button" onClick={() => {
+                  setOpen(false);
+                  onLess(target);
+                }}>
+                  <span>
+                    {label}
+                    <small>
+                      {target === "source" ? story.source_name : target === "section" ? story.section : story.topics[0]}
+                    </small>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </InvoiceDialog>
+      )}
+    </>
+  );
+}

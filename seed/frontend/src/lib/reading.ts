@@ -1,0 +1,332 @@
+/**
+ * Lezen: types and pure helpers for the article list and the source settings.
+ * Pure, so node tests can check them without a browser.
+ */
+
+export type ReadingView = "foryou" | "latest" | "sources" | "saved" | "read";
+
+export const READING_VIEWS: [ReadingView, string][] = [
+  ["foryou", "Voor jou"],
+  ["latest", "Nieuwste"],
+  ["sources", "Per krant"],
+  ["saved", "Later lezen"],
+  ["read", "Gelezen"],
+];
+
+export type StorySource = {
+  article_id: string;
+  source_id: string | null;
+  name: string;
+  url: string;
+};
+
+export type Story = {
+  id: string;
+  version: number;
+  story_key: string;
+  title: string;
+  summary: string;
+  url: string;
+  image_url: string | null;
+  author: string;
+  section: string;
+  source_id: string | null;
+  source_name: string;
+  published_at: string;
+  long_read: boolean;
+  topics: string[];
+  opened: boolean;
+  saved: boolean;
+  read: boolean;
+  hidden: boolean;
+  sources: StorySource[];
+  score: number | null;
+  reasons: string[];
+};
+
+export type StoryPage = {
+  items: Story[];
+  total: number;
+  offset: number;
+  limit: number;
+  has_sources: boolean;
+  updated_at: string | null;
+};
+
+export type ArticleBlock =
+  | { type: "h" | "p" | "quote"; text: string }
+  | { type: "list"; ordered: boolean; items: string[] }
+  | { type: "img"; src: string; caption: string };
+
+export type ReadingArticle = Story & {
+  body: {
+    status: string | null;
+    blocks: ArticleBlock[] | null;
+    minutes: number | null;
+    reason: string | null;
+    can_fetch: boolean;
+  };
+};
+
+export type NewspaperLogin = {
+  publisher: string;
+  name: string;
+  configured: boolean;
+  version: number | null;
+  state: "none" | "new" | "ok" | "challenge" | "failed" | "free";
+  status_text: string;
+  error: string | null;
+};
+
+/** A story can list the same link under several feeds of one publisher. */
+export function storyLinks(sources: StorySource[]) {
+  const seen = new Set<string>();
+  return sources.filter(({ url }) => {
+    if (!url || seen.has(url)) return false;
+    seen.add(url);
+    return true;
+  });
+}
+
+export type ReadingSource = {
+  id: string;
+  version: number;
+  kind: "feed" | "newsletter" | "teletext";
+  name: string;
+  catalog_key: string | null;
+  login_publisher: string | null;
+  feed_url: string;
+  site_url: string;
+  section: string;
+  subscribed: boolean;
+  enabled: boolean;
+  mail_account_id: string | null;
+  account_email: string | null;
+  sender: string;
+  link_domain: string;
+  last_fetch_at: string | null;
+  last_success_at: string | null;
+  last_error: string | null;
+  last_count: number;
+};
+
+export type CatalogItem = {
+  key: string;
+  publisher: string;
+  name: string;
+  feed_url: string;
+  section: string;
+  site_url: string;
+  /** Default for "Ik heb een abonnement" (the owner's paid subscriptions). */
+  subscribed: boolean;
+  kind: "feed" | "teletext";
+  added: boolean;
+};
+
+export type SourcesOverview = {
+  sources: ReadingSource[];
+  catalog: CatalogItem[];
+  accounts: { id: string; email: string; provider: string; name: string }[];
+  logins: { configured: boolean; publishers: NewspaperLogin[] };
+};
+
+export type Learned = {
+  key: string;
+  kind: "source" | "section" | "topic";
+  label: string;
+  weight: number;
+};
+
+export type ReadingProfile = {
+  version: number | null;
+  interests: string[];
+  muted: string[];
+  learned: Learned[];
+};
+
+export type StoryAction = "open" | "save" | "unsave" | "read" | "unread" | "hide" | "unhide";
+
+export function isReadingView(value: string | undefined): value is ReadingView {
+  return READING_VIEWS.some(([id]) => id === value);
+}
+
+/** "12 min geleden", "3 uur geleden", "gisteren 18:40" or "21 nov". */
+export function ago(value: string, now: Date = new Date()): string {
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return "";
+  const minutes = Math.round((now.getTime() - at.getTime()) / 60000);
+  if (minutes < 1) return "zojuist";
+  if (minutes < 60) return `${minutes} min geleden`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} uur geleden`;
+  const day = (d: Date) =>
+    new Intl.DateTimeFormat("nl-NL", {
+      timeZone: "Europe/Amsterdam",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
+  const yesterday = new Date(now.getTime() - 86400000);
+  if (day(at) === day(yesterday))
+    return (
+      "gisteren " +
+      new Intl.DateTimeFormat("nl-NL", {
+        timeZone: "Europe/Amsterdam",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(at)
+    );
+  return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
+    day: "numeric",
+    month: "short",
+    ...(at.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  }).format(at);
+}
+
+/** "NRC" or "NRC, de Volkskrant en 2 andere". */
+export function sourceLine(story: Pick<Story, "sources" | "source_name">): string {
+  const names = story.sources.map((s) => s.name);
+  if (!names.length) return story.source_name;
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} en ${names[1]}`;
+  const rest = names.length - 2;
+  return `${names[0]}, ${names[1]} en ${rest} andere`;
+}
+
+/** Interests and muted topics: one per line or comma, trimmed, unique (case-insensitive). */
+export function parseTerms(value: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of value.split(/[\n,;]+/)) {
+    const term = part.trim().replace(/\s+/g, " ").slice(0, 60);
+    const key = term.toLocaleLowerCase("nl-NL");
+    if (!term || seen.has(key)) continue;
+    seen.add(key);
+    result.push(term);
+  }
+  return result.slice(0, 40);
+}
+
+/** The catalog grouped by publisher, in catalog order. */
+export function catalogGroups(items: CatalogItem[]): [string, CatalogItem[]][] {
+  const groups = new Map<string, CatalogItem[]>();
+  for (const item of items) {
+    const list = groups.get(item.publisher) ?? [];
+    list.push(item);
+    groups.set(item.publisher, list);
+  }
+  return [...groups.entries()];
+}
+
+/** The state after an action, for an immediate (optimistic) update of the list. */
+export function applyAction(story: Story, action: StoryAction): Story {
+  switch (action) {
+    case "open":
+      return { ...story, opened: true };
+    case "save":
+      return { ...story, saved: true };
+    case "unsave":
+      return { ...story, saved: false };
+    case "read":
+      return { ...story, read: true };
+    case "unread":
+      return { ...story, read: false };
+    case "hide":
+      return { ...story, hidden: true };
+    case "unhide":
+      return { ...story, hidden: false };
+  }
+}
+
+/** Whether a story still belongs in a view after an action. */
+export function staysInView(story: Story, view: ReadingView): boolean {
+  if (story.hidden && view !== "saved" && view !== "read") return false;
+  if (view === "foryou") return !story.read;
+  if (view === "saved") return story.saved;
+  if (view === "read") return story.read;
+  return true;
+}
+
+/** Where the address of an article points to, shown as "nrc.nl". */
+export function siteOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+export const LESS_TARGETS = [
+  ["source", "Minder van deze krant"],
+  ["section", "Minder uit deze sectie"],
+  ["topic", "Minder over dit onderwerp"],
+] as const;
+
+export type SourceGroup = {
+  /** Publisher from the catalog; own feeds and newsletters stand alone under their name. */
+  name: string;
+  sources: ReadingSource[];
+  enabled: number;
+  /** Most recent successful fetch (ISO) across the sections, if any. */
+  lastSuccessAt: string | null;
+  /** Articles the last fetch brought in, summed over the enabled sections. */
+  lastCount: number;
+  errors: number;
+  subscribed: boolean;
+};
+
+export type SourceSections = {
+  subscribed: SourceGroup[];
+  free: SourceGroup[];
+  newsletters: SourceGroup[];
+};
+
+/**
+ * The owner's sources grouped per newspaper/publisher and split in
+ * "Met abonnement", "Gratis" and "Nieuwsbrieven uit je mail". A paper with
+ * several sections becomes one group; it counts as subscribed when any
+ * section is. Order follows the first appearance in `sources`.
+ */
+export function groupSources(sources: ReadingSource[], catalog: CatalogItem[]): SourceSections {
+  const publisherOf = new Map(catalog.map((item) => [item.key, item.publisher]));
+  const groups = new Map<string, SourceGroup>();
+  for (const source of sources) {
+    const newsletter = source.kind === "newsletter";
+    const publisher = (!newsletter && source.catalog_key && publisherOf.get(source.catalog_key)) || "";
+    const name = publisher || source.name;
+    const id = (newsletter ? "n:" : "f:") + name.toLowerCase();
+    let group = groups.get(id);
+    if (!group) {
+      group = {
+        name,
+        sources: [],
+        enabled: 0,
+        lastSuccessAt: null,
+        lastCount: 0,
+        errors: 0,
+        subscribed: false,
+      };
+      groups.set(id, group);
+    }
+    group.sources.push(source);
+    if (source.enabled) {
+      group.enabled += 1;
+      group.lastCount += source.last_count || 0;
+    }
+    if (source.subscribed) group.subscribed = true;
+    if (source.last_error) group.errors += 1;
+    if (
+      source.last_success_at &&
+      (!group.lastSuccessAt || source.last_success_at > group.lastSuccessAt)
+    )
+      group.lastSuccessAt = source.last_success_at;
+  }
+  const result: SourceSections = { subscribed: [], free: [], newsletters: [] };
+  for (const [id, group] of groups) {
+    if (id.startsWith("n:")) result.newsletters.push(group);
+    else if (group.subscribed) result.subscribed.push(group);
+    else result.free.push(group);
+  }
+  return result;
+}
