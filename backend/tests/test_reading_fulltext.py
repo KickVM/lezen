@@ -196,6 +196,89 @@ def test_extract_uses_structured_body_when_the_page_has_less():
     assert found.authors == ["Anna Voorbeeld"] and found.image == "https://img.example.nl/groot.jpg"
 
 
+def test_extract_keeps_picture_sources_captionless_photos_cdn_urls_and_og_image():
+    srcset = (
+        "https://images0.persgroep.net/rcs/abc?w=400&amp;fm=webp 400w, "
+        "https://images0.persgroep.net/rcs/abc?w=1200&amp;fm=webp&amp;utm_source=rss 1200w"
+    )
+    page = html(
+        f"""
+        <article class="article-body">
+          <p>Eerste alinea met voldoende tekst om het artikel duidelijk te herkennen.</p>
+          <figure>
+            <picture>
+              <source type="image/webp" srcset="{srcset}">
+              <img src="https://images0.persgroep.net/rcs/fallback.jpg">
+            </picture>
+          </figure>
+          <p>Tweede alinea met nog meer inhoudelijke tekst over het onderwerp van dit stuk.</p>
+          <img class="avatar" src="https://cdn.example.nl/auteur.jpg">
+          <img src="https://media.beehiiv.com/cdn-cgi/image/width=1024/inline-photo">
+          <img src="https://doubleclick.net/ad.png">
+        </article>
+        """,
+        head='<meta property="og:image" content="https://cdn.example.nl/cover?w=1600&amp;tracker=9">',
+    )
+    found = extract.extract(page, "https://www.volkskrant.nl/nieuws/artikel~b1/")
+    imgs = [b for b in found.blocks if b["type"] == "img"]
+    assert imgs == [
+        {
+            "type": "img",
+            "src": "https://images0.persgroep.net/rcs/abc?w=1200&fm=webp",
+            "caption": "",
+        },
+        {
+            "type": "img",
+            "src": "https://media.beehiiv.com/cdn-cgi/image/width=1024/inline-photo",
+            "caption": "",
+        },
+    ]
+    assert found.image == "https://cdn.example.nl/cover?w=1600"
+
+
+def test_opening_article_proxies_cover_and_inline_cdn_images(
+    client, login, sealed, web, monkeypatch
+):
+    routes, _ = web
+    inline_srcset = "https://cdn.example.nl/foto?w=1200&amp;utm_medium=rss 1200w"
+    routes[("GET", "nos.nl", "/artikel/met-fotos")] = httpx.Response(
+        200,
+        text=html(
+            f"<main>{paragraphs(4)}"
+            "<figure><picture>"
+            f'<source type="image/webp" srcset="{inline_srcset}">'
+            '<img src="https://cdn.example.nl/klein.jpg"></picture>'
+            "<figcaption>Foto bij het artikel</figcaption></figure></main>",
+            head='<meta property="og:image" content="https://cdn.example.nl/hoofdfoto?w=1600">',
+        ),
+    )
+    login()
+    with SessionLocal() as db:
+        article_id, _ = add_article(db, "https://nos.nl/artikel/met-fotos", source_name="NOS")
+    detail = client.post(
+        f"/api/reading/articles/{article_id}/fulltext", json={"force": True}, headers=ORIGIN
+    ).json()
+    assert detail["image_url"] == f"/api/reading/articles/{article_id}/images/cover"
+    imgs = [b for b in detail["body"]["blocks"] if b["type"] == "img"]
+    assert len(imgs) == 1 and imgs[0]["caption"] == "Foto bij het artikel"
+
+    requested = []
+
+    def fake_download(url, **options):
+        requested.append(url)
+        buf = BytesIO()
+        Image.new("RGB", (200, 120)).save(buf, format="PNG")
+        return net.Page(url, buf.getvalue(), "image/png", None, None)
+
+    monkeypatch.setattr(net, "download", fake_download)
+    assert client.get(detail["image_url"]).status_code == 200
+    assert client.get(imgs[0]["src"]).status_code == 200
+    assert requested == [
+        "https://cdn.example.nl/hoofdfoto?w=1600",
+        "https://cdn.example.nl/foto?w=1200",
+    ]
+
+
 # ---------- Publisher adapters: teaser or full ----------
 
 
@@ -720,7 +803,7 @@ def test_later_reading_fetches_after_commit_and_serves_a_raster_image(
 
     def image_download(url, **options):
         assert url == "https://nos.nl/voorbeeld.png"
-        assert options["https_only"] and options["limit"] == 2_000_000
+        assert options["https_only"] and options["limit"] == 5_000_000
         buffer = BytesIO()
         Image.new("RGB", (100, 60)).save(buffer, format="PNG")
         return net.Page(url, buffer.getvalue(), "image/png", None, None)

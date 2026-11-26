@@ -19,16 +19,41 @@ import html as entities
 import json
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 from app.reading import net
+from app.reading import text as reading_text
 
 MAX_HTML = 3_000_000
 MAX_BLOCKS = 400
 MAX_WORDS = 30_000
 MAX_IMAGES = 12
+IMAGE_TRACKING_PARAM = re.compile(r"^(tracker|tracking|cb|cachebust|rand|_)$", re.I)
+TRACKER_HOSTS = (
+    "doubleclick.net",
+    "googlesyndication.com",
+    "google-analytics.com",
+    "googletagmanager.com",
+    "scorecardresearch.com",
+    "facebook.com",
+    "connect.facebook.net",
+    "adnxs.com",
+    "outbrain.com",
+    "taboola.com",
+    "quantserve.com",
+    "criteo.com",
+    "rubiconproject.com",
+)
+TRACKER_SUBDOMAIN = re.compile(
+    r"(^|\.)(tracker|pixel|pixels|beacon|telemetry|analytics|metrics)\.", re.I
+)
+SKIP_IMAGE_PATH = re.compile(r"\.(?:svg|ico)$|/(?:pixel|beacon|spacer|1x1)(?:\.[a-z]+)?$", re.I)
+NON_PHOTO_CLASS = re.compile(
+    r"\b(icon|avatar|logo|badge|emoji|author-?image|author-?photo|profile-?pic|share|social)\b",
+    re.I,
+)
 DROP = {
     "script",
     "style",
@@ -148,50 +173,82 @@ def image_url(value, base):
     except (ValueError, net.FetchError):
         return None
     parts = urlsplit(url)
-    image_path = re.search(r"\.(?:jpe?g|png|webp|avif|gif)$", parts.path, re.I)
-    if parts.scheme != "https" or not image_path:
+    hostname = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not hostname:
         return None
-    hostname = parts.hostname
-    if net.site_of(hostname) not in {
-        net.site_of(urlsplit(base).hostname),
-        "dpgmedia.net",
-        "dpgmedia.nl",
-        "nosc.nl",
-        "ft.com",
-        "ftimg.net",
-    }:
+    if any(hostname == host or hostname.endswith("." + host) for host in TRACKER_HOSTS):
         return None
-    return parts._replace(query="").geturl()
+    if TRACKER_SUBDOMAIN.search(hostname) or SKIP_IMAGE_PATH.search(parts.path or ""):
+        return None
+    # Keep functional image-CDN query parameters (e.g. w, fm, q, sig), strip tracking ones.
+    params = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=False)
+        if not reading_text.TRACKING.match(k) and not IMAGE_TRACKING_PARAM.match(k)
+    ]
+    cleaned_query = urlencode(params, doseq=True)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, cleaned_query, ""))
 
 
-def best_src(img, base):
+def _srcset_candidates(raw):
     candidates = []
-    for attr in ("srcset", "data-srcset"):
-        for part in (img.get(attr) or "").split(","):
-            bits = part.strip().split()
-            if bits:
-                size = 0
-                if len(bits) > 1 and bits[1][:-1].isdigit():
-                    size = int(bits[1][:-1])
-                candidates.append((size, bits[0]))
+    for part in (raw or "").split(","):
+        bits = part.strip().split()
+        if not bits:
+            continue
+        size = 0
+        if len(bits) > 1:
+            descriptor = bits[1].lower()
+            if descriptor.endswith("w") and descriptor[:-1].isdigit():
+                size = int(descriptor[:-1])
+            elif descriptor.endswith("x"):
+                try:
+                    size = int(float(descriptor[:-1]) * 1000)
+                except ValueError:
+                    size = 0
+        candidates.append((size, bits[0]))
+    return candidates
+
+
+def best_src(img, base, picture=None):
+    candidates = []
+    if picture is not None:
+        for source in picture.find_all("source"):
+            mime = (source.get("type") or "").lower()
+            allowed_mimes = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/avif"}
+            if mime and mime not in allowed_mimes:
+                continue
+            for attr in ("srcset", "data-srcset"):
+                candidates.extend(_srcset_candidates(source.get(attr)))
+    if img is not None:
+        for attr in ("srcset", "data-srcset"):
+            candidates.extend(_srcset_candidates(img.get(attr)))
     if candidates:
         candidates.sort(key=lambda c: c[0])
-        found = image_url(candidates[-1][1], base)
-        if found:
-            return found
-    for attr in ("src", "data-src", "data-lazy-src", "data-original"):
-        value = img.get(attr) or ""
-        if value and not value.startswith("data:"):
-            found = image_url(value, base)
+        for _, raw_url in reversed(candidates):
+            found = image_url(raw_url, base)
             if found:
                 return found
+    if img is not None:
+        for attr in ("src", "data-src", "data-lazy-src", "data-original", "data-url"):
+            value = img.get(attr) or ""
+            if value and not value.startswith("data:"):
+                found = image_url(value, base)
+                if found:
+                    return found
     return None
 
 
-def tiny(img):
+def tiny(img, *, has_caption=False):
+    if img is None:
+        return False
     for attr in ("width", "height"):
-        value = str(img.get(attr) or "").strip()
-        if value.isdigit() and int(value) <= 2:
+        value = str(img.get(attr) or "").strip().removesuffix("px")
+        if value.isdigit() and int(value) <= 24:
+            return True
+    if not has_caption:
+        label = " ".join([*(img.get("class") or []), img.get("id") or ""])
+        if label and NON_PHOTO_CLASS.search(label):
             return True
     return False
 
@@ -258,9 +315,22 @@ def structured(soup, base):
         if isinstance(image, list) and image:
             image = image[0]
         if isinstance(image, dict):
-            image = image.get("url")
+            image = image.get("url") or image.get("contentUrl")
         if isinstance(image, str) and not result["image"]:
             result["image"] = image_url(image, base)
+    if not result["image"]:
+        for attr, key in (
+            ("property", "og:image:secure_url"),
+            ("property", "og:image"),
+            ("name", "twitter:image"),
+            ("name", "twitter:image:src"),
+        ):
+            meta = soup.find("meta", attrs={attr: key})
+            content = meta.get("content") if meta else None
+            found = image_url(content, base) if content else None
+            if found:
+                result["image"] = found
+                break
     return result
 
 
@@ -340,18 +410,18 @@ class Builder:
         self.blocks.append({"type": kind, "text": text[:6000]})
         self.words += words_in(text)
 
-    def add_image(self, img, caption=""):
-        if self.images >= MAX_IMAGES or self.full() or tiny(img):
+    def add_image(self, img, caption="", picture=None):
+        has_caption = bool(clean(caption))
+        if self.images >= MAX_IMAGES or self.full() or tiny(img, has_caption=has_caption):
             return
-        src = best_src(img, self.base)
+        src = best_src(img, self.base, picture=picture)
         if not src or src in self.seen_images:
             return
         self.seen_images.add(src)
         self.images += 1
-        caption = clean(caption or img.get("alt") or "")[:500]
-        if not caption:
-            return
-        self.blocks.append({"type": "img", "src": src, "caption": caption})
+        alt = img.get("alt") if img is not None else ""
+        text_caption = clean(caption or alt or "")[:500]
+        self.blocks.append({"type": "img", "src": src, "caption": text_caption})
 
     def walk(self, node):
         for child in list(node.children):
@@ -371,12 +441,16 @@ class Builder:
                     self.blocks.append({"type": "h", "text": text})
                     self.words += words_in(text)
             elif name == "p":
-                img = child.find("img")
+                picture = child.find("picture")
+                img = picture.find("img") if picture is not None else child.find("img")
                 text = text_of(child)
-                if img is not None and len(text) < 3:
-                    self.add_image(img)
-                elif text and link_density(child, text) < 0.6:
-                    self.add_text("p", text)
+                if (img is not None or picture is not None) and len(text) < 3:
+                    self.add_image(img, picture=picture)
+                else:
+                    if text and link_density(child, text) < 0.6:
+                        self.add_text("p", text)
+                    if img is not None or picture is not None:
+                        self.add_image(img, picture=picture)
             elif name == "blockquote":
                 text = text_of(child)
                 if text and len(text) < 3000:
@@ -393,16 +467,15 @@ class Builder:
                     )
                     self.words += sum(words_in(i) for i in items)
             elif name == "figure":
-                img = child.find("img")
+                picture = child.find("picture")
+                img = picture.find("img") if picture is not None else child.find("img")
                 caption = child.find("figcaption")
-                if img is not None:
-                    self.add_image(img, text_of(caption) if caption else "")
+                if img is not None or picture is not None:
+                    self.add_image(img, text_of(caption) if caption else "", picture=picture)
             elif name == "img":
                 self.add_image(child)
             elif name == "picture":
-                img = child.find("img")
-                if img is not None:
-                    self.add_image(img)
+                self.add_image(child.find("img"), picture=child)
             elif name in {"div", "span", "section"} and child.find(BLOCK_TAGS) is None:
                 # A text block without <p> (some sites put the lead in a plain div).
                 text = text_of(child)

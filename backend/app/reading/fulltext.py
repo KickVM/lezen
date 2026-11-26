@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 
 from app.core.database import SessionLocal, utcnow
-from app.reading import net, publishers, teletext
+from app.reading import extract, net, publishers, teletext
 from app.reading.feeds import FeedError
 from app.reading.models import ReadingArticle, ReadingLogin, ReadingSource
 from app.reading.security import SealError, seal, unseal
@@ -392,7 +392,9 @@ def save(db, job, result, now):
     article.body_lease_until = None
     if result.authors and not (article.author or "").strip():
         article.author = ", ".join(result.authors[:3])[:200]
-    if result.image and not article.image_url:
+    if result.image and (
+        not article.image_url or not extract.image_url(article.image_url, article.url)
+    ):
         article.image_url = result.image
     if job.login_lease and login is not None and aware(login.lease_until) == job.login_lease:
         if result.login:
