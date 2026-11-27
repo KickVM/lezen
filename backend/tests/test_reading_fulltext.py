@@ -435,6 +435,56 @@ def test_ftm_form_login_and_wrong_password(web):
     assert error.value.code == "credentials"
 
 
+def test_ftm_alert_danger_wrong_credentials_is_not_changed(web):
+    routes, _ = web
+    ftm_site(routes)
+    routes[("POST", "www.ftm.nl", "/inloggen")] = httpx.Response(
+        302, headers={"Location": "/inloggen"}
+    )
+    routes[("GET", "www.ftm.nl", "/inloggen")] = httpx.Response(
+        200,
+        text=html(
+            '<div class="alert alert-danger">Verkeerd wachtwoord of e-mailadres.</div>'
+            '<form action="/inloggen" method="post"><input type="email" name="_username">'
+            '<input type="password" name="_password"></form>'
+        ),
+    )
+    with net.Session() as session, pytest.raises(publishers.LoginError) as error:
+        publishers.PUBLISHERS["ftm"].login(session, EMAIL, "fout")
+    assert error.value.code == "credentials"
+
+
+@pytest.mark.parametrize(
+    ("user", "classes", "logged", "access"),
+    [
+        ({"loggedIn": True, "isMember": True}, "", True, True),
+        ({"loggedIn": True, "isMember": False}, "", True, False),
+        ({"loggedIn": False, "isMember": False}, "", False, False),
+        (None, "logged_in member", True, True),
+        (None, "logged_out not_member", False, False),
+        (None, "logged_in no-member", True, False),
+    ],
+)
+def test_ftm_user_state_and_css_fallback(user, classes, logged, access):
+    script = f'<script>window.FTM.user = {json.dumps(user)};</script>' if user else ""
+    response = page("https://www.ftm.nl/artikelen/x", html(script, body_class=classes))
+    adapter = publishers.PUBLISHERS["ftm"]
+    assert adapter.logged_in(response) is logged
+    assert adapter.has_access(response) is access
+
+
+def test_dpg_406_bot_manager_is_blocked():
+    response = page(
+        "https://login2.volkskrant.nl/authorize",
+        '<title>Inlogpoging geblokkeerd</title><h1 id="error-page_title" '
+        'class="bot-manager_title">Inlogpoging geblokkeerd</h1>',
+        406,
+    )
+    assert publishers.walled(response)
+    adapter = publishers.PUBLISHERS["dpg"]
+    assert adapter.judge(response, adapter.read(response)) == "blocked"
+
+
 def test_dpg_reuses_the_shared_login_on_both_newspapers(web):
     routes, calls = web
     form = (

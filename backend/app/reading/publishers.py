@@ -18,6 +18,7 @@ What works (checked 23-11-2026 without an account; see docs/LEZEN.md):
 - Financial Times: hCaptcha on the login and a bot check on article pages: ``challenge``.
 """
 
+import json
 import re
 from dataclasses import dataclass
 from urllib.parse import unquote, urljoin, urlsplit
@@ -44,8 +45,9 @@ BOT_WALL = re.compile(
     re.I,
 )
 LOGIN_ERROR = re.compile(
-    r"kc-feedback-text|input-error|alert-error|form-error|error-message|"
-    r"onjuist|ongeldig|klopt niet|niet herkend|incorrect|invalid (e-?mail|password|credentials)",
+    r"kc-feedback-text|input-error|alert-error|alert-danger|form-error|error-message|"
+    r"onjuist|verkeerd(e)?\s+(wachtwoord|e-?mailadres)|login_wrong|ongeldig|klopt niet|"
+    r"niet herkend|incorrect|invalid (e-?mail|password|credentials)",
     re.I,
 )
 EMAIL_NAMES = re.compile(r"e-?mail|user|login|account", re.I)
@@ -304,8 +306,8 @@ class Dpg(Publisher):
     login_url = "https://www.volkskrant.nl/login?redirectUri=/"
     check_url = "https://www.volkskrant.nl/"
     note = (
-        "Eén DPG-login voor de Volkskrant en AD. DPG weigert inloggen buiten een gewone "
-        "browser soms ('Inlogpoging geblokkeerd')."
+        "DPG Media weigert inloggen buiten een gewone browser. Gratis artikelen werken; "
+        "open betaalde artikelen via ‘Openen op de site’ van de krant zelf."
     )
 
     def logged_in(self, page):
@@ -370,7 +372,20 @@ class Ftm(Publisher):
             found.update(match.group(1).split())
         return found
 
+    def user(self, page):
+        match = re.search(r"window\.FTM\.user\s*=\s*", page.text[:400_000])
+        if not match:
+            return None
+        try:
+            value, _ = json.JSONDecoder().raw_decode(page.text[match.end() :])
+        except (ValueError, TypeError):
+            return None
+        return value if isinstance(value, dict) else None
+
     def logged_in(self, page):
+        user = self.user(page)
+        if user is not None and isinstance(user.get("loggedIn"), bool):
+            return user["loggedIn"]
         classes = self.classes(page)
         if "logged_out" in classes:
             return False
@@ -379,7 +394,15 @@ class Ftm(Publisher):
         return None
 
     def has_access(self, page):
-        return "not_member" not in self.classes(page)
+        user = self.user(page)
+        if user is not None:
+            if isinstance(user.get("isMember"), bool):
+                return user["isMember"]
+            subscription = user.get("subscription")
+            if isinstance(subscription, dict) and isinstance(subscription.get("isPaidType"), bool):
+                return subscription["isPaidType"]
+        classes = self.classes(page)
+        return not ({"not_member", "no-member"} & classes)
 
 
 class Ft(Publisher):
