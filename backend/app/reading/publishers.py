@@ -29,6 +29,7 @@ from app.reading import net
 from app.reading.extract import extract
 
 MIN_FREE_WORDS = 40
+MIN_PARTIAL_FREE_WORDS = 200
 CAPTCHA = re.compile(
     r"g-recaptcha|h-captcha|hcaptcha\.com|recaptcha/api|cf-turnstile|challenges\.cloudflare|"
     r"captcha-delivery|px-captcha|frc-captcha|friendly-challenge|arkoselabs",
@@ -279,6 +280,49 @@ class Free(Publisher):
         self.sites, self.catalog, self.selectors, self.note = sites, catalog, selectors, note
 
 
+class AiReport(Free):
+    def __init__(self):
+        super().__init__("aireport", "AI Report", ("aireport.nl", "ai-report.beehiiv.com"),
+                         ("ai-report",), ("#content-blocks",))
+
+    def read(self, page):
+        found = super().read(page)
+        cleaned = []
+        for block in found.blocks:
+            text = block.get("text", "") if isinstance(block, dict) else ""
+            if re.match(r"^(Al geabonneerd\? Inloggen|Dit zit achter de betaalmuur)", text, re.I):
+                break
+            cleaned.append(block)
+        found.blocks = cleaned
+        found.words = 0
+        for block in cleaned:
+            if isinstance(block, dict):
+                text = (
+                    " ".join(block.get("items", []))
+                    if block.get("type") == "list"
+                    else block.get("text", "")
+                )
+                found.words += len(text.split())
+        return found
+
+    def judge(self, page, found, logged_in=None):
+        if walled(page):
+            return "blocked"
+        if page.status in {404, 410}:
+            return "missing"
+        if page.status == 429:
+            return "limited"
+        if page.status in {401, 403}:
+            return "blocked"
+        if page.status != 200:
+            return "failed"
+        if found.words >= MIN_PARTIAL_FREE_WORDS:
+            return "full"
+        if found.free is False:
+            return "teaser"
+        return "full" if found.words >= MIN_FREE_WORDS else "failed"
+
+
 class Dpg(Publisher):
     key = "dpg"
     name = "DPG Media (de Volkskrant en AD)"
@@ -441,6 +485,7 @@ PUBLISHERS = {
         Fd(),
         Ftm(),
         Ft(),
+        AiReport(),
         Free(
             "nos",
             "NOS",
@@ -468,4 +513,4 @@ def for_url(url):
         host = urlsplit(url).hostname or ""
     except ValueError:
         return GENERIC
-    return BY_SITE.get(net.site_of(host), GENERIC)
+    return BY_SITE.get(host.lower().removeprefix("www."), BY_SITE.get(net.site_of(host), GENERIC))

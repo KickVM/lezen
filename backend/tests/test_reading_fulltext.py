@@ -236,6 +236,15 @@ def test_extract_keeps_picture_sources_captionless_photos_cdn_urls_and_og_image(
     assert found.image == "https://cdn.example.nl/cover?w=1600"
 
 
+def test_srcset_preserves_commas_inside_cloudflare_image_url():
+    from bs4 import BeautifulSoup
+
+    url = "https://media.beehiiv.com/cdn-cgi/image/fit=scale-down,onerror=redirect/photo.jpg"
+    assert extract._srcset_candidates(f"{url} 800w") == [(800, url)]
+    img = BeautifulSoup(f'<img srcset="{url} 800w">', "html.parser").img
+    assert extract.best_src(img, "https://ai-report.beehiiv.com/p/test") == url
+
+
 def test_opening_article_proxies_cover_and_inline_cdn_images(
     client, login, sealed, web, monkeypatch
 ):
@@ -337,6 +346,31 @@ def test_adapters_tell_teaser_from_full_text():
         "full",
     )
     assert publishers.for_url("https://blog.example.org/x").key == "generic"
+
+
+def test_ai_report_public_text_and_real_pro_teaser():
+    assert publishers.for_url("https://ai-report.beehiiv.com/p/public").key == "aireport"
+    assert publishers.for_url("https://andere.beehiiv.com/p/post").key == "generic"
+    adapter = publishers.PUBLISHERS["aireport"]
+    public = html(
+        f'<div id="content-blocks">{paragraphs(8, 240)}'
+        '<p>Al geabonneerd? Inloggen</p><p>Dit zit achter de betaalmuur: Pro analyse</p></div>',
+        head=ld({"@type": "NewsArticle", "isAccessibleForFree": False}),
+    )
+    response = page("https://ai-report.beehiiv.com/p/public", public)
+    found = adapter.read(response)
+    assert found.words >= 200
+    assert adapter.judge(response, found) == "full"
+    assert not any(
+        "geabonneerd" in b.get("text", "") or "betaalmuur" in b.get("text", "")
+        for b in found.blocks
+    )
+
+    pro = html('<div class="paywalled-content">Al geabonneerd? Inloggen</div>',
+               head=ld({"@type": "NewsArticle", "isAccessibleForFree": False}))
+    response = page("https://ai-report.beehiiv.com/p/pro", pro)
+    found = adapter.read(response)
+    assert found.words < 200 and adapter.judge(response, found) == "teaser"
 
 
 def test_dpg_privacy_page_is_passed_like_the_page_itself_does(web):

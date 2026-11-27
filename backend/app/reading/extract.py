@@ -192,7 +192,10 @@ def image_url(value, base):
 
 def _srcset_candidates(raw):
     candidates = []
-    for part in (raw or "").split(","):
+    # A comma is part of some CDN URL paths. Treat it as a separator only when
+    # followed by whitespace and a URL start, or after a srcset descriptor.
+    parts = re.split(r",(?=\s+(?:https?://|//|/))|(?<=\d[wWxX]),\s*", raw or "")
+    for part in parts:
         bits = part.strip().split()
         if not bits:
             continue
