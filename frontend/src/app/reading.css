@@ -167,7 +167,7 @@
   background: var(--surface);
   box-shadow: var(--panel-shadow);
 }
-.reading-card.is-read .reading-title button {
+.reading-card.is-read .reading-title :is(button, a) {
   color: var(--muted);
 }
 .reading-card-body {
@@ -205,11 +205,22 @@
   text-align: start;
   cursor: pointer;
 }
-.reading-title button:hover {
+.reading-title a {
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.reading-title :is(button, a):hover {
   color: var(--brand);
   text-decoration: underline;
 }
-.reading-title button:focus-visible {
+.reading-title a svg {
+  display: inline-block;
+  margin-inline-start: 6px;
+  vertical-align: -2px;
+  color: var(--muted);
+}
+.reading-title :is(button, a):focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
   border-radius: var(--radius-sm);
@@ -249,12 +260,57 @@
   gap: var(--space-2);
   margin-top: var(--space-1);
 }
-.reading-actions .desk-secondary {
+.reading-actions .desk-secondary,
+.reading-actions .desk-primary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 34px;
   font-size: var(--fs-sm);
+}
+/* Opent de eigen app of browser van de krant: blijft zichtbaar als pill, ook op de telefoon. */
+.reading-external {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.reading-external svg {
+  flex: none;
+}
+.reading-open-app {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.reading-open-app:hover {
+  background: color-mix(in srgb, var(--brand-soft) 80%, var(--brand));
+}
+.reading-choice-list small.reading-choice-external {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.reading-external-note {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  margin-bottom: var(--space-3);
+}
+.reading-external-note .desk-primary {
+  min-height: var(--tap);
+}
+.reading-external-note p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .reading-actions .desk-secondary[aria-pressed="true"] {
   border-color: var(--brand);
@@ -552,9 +608,14 @@
   /* "Lezen" links, de snelle acties rechts: onder de duim en ver uit elkaar. */
   .reading-card .reading-actions > :first-child {
     margin-inline-end: auto;
+    max-width: 100%;
   }
-  .reading-card .reading-actions > :first-child svg {
+  .reading-card .reading-actions > :first-child:not(.reading-open-app) svg {
     display: none;
+  }
+  .reading-card .reading-actions > .reading-open-app {
+    white-space: normal;
+    text-align: center;
   }
   /* Icons only on a phone; the buttons keep their name for screen readers. */
   .reading-action-label {
@@ -738,7 +799,7 @@
   padding: 0.9rem;
   border-top: 1px solid var(--border);
 }
-.reading-login-controls > p { margin-block: 0 0.5rem; }
+.reading-login-controls > p { margin-block: 0 0.5rem; overflow-wrap: anywhere; }
 .reading-login-form { display: grid; gap: 1rem; padding: 1rem; }
 .reading-login-form label input { margin-top: 0.35rem; }
 .reading-login-form > button { justify-self: start; }
@@ -933,7 +994,7 @@
 }
 .tt-modes button,
 .tt-browse button,
-.tt-actions button {
+.tt-actions :is(button, a) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -948,6 +1009,7 @@
   font: inherit;
   font-size: var(--fs-sm);
   font-weight: 700;
+  text-decoration: none;
   cursor: pointer;
 }
 .tt-modes button {
@@ -961,10 +1023,10 @@
 }
 .tt-modes button:hover:not([aria-pressed="true"]),
 .tt-browse button:hover:not(:disabled),
-.tt-actions button:hover:not([aria-pressed="true"]) {
+.tt-actions :is(button, a):hover:not([aria-pressed="true"]) {
   border-color: var(--tt-headline);
 }
-.tt button:focus-visible {
+.tt :is(button, a):focus-visible {
   outline: 3px solid var(--tt-page-num);
   outline-offset: 2px;
 }
@@ -1120,8 +1182,16 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.tt-actions button {
+.tt-actions :is(button, a) {
   flex: 1 1 auto;
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.tt-external {
+  color: var(--tt-dim);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
 }
 .tt-actions .tt-primary {
   border-color: var(--tt-bar-bg);

@@ -22,9 +22,11 @@ import {
   LESS_TARGETS,
   READING_VIEWS,
   ago,
+  appLabel,
   applyAction,
   choiceSections,
   isReadingView,
+  preferredTarget,
   resolveChoice,
   sourceChoices,
   sourceLine,
@@ -412,7 +414,7 @@ export function ReadingWorkspace() {
               <TeletextView
                 items={items}
                 readerOpen={readerId !== null}
-                onOpenReader={(story) => openReader(story)}
+                onOpenReader={(story, articleId) => openReader(story, articleId)}
                 onAction={(story, action) => void act(story, action)}
               />
             ) : (
@@ -522,6 +524,10 @@ function StoryCard({
   const links = storyLinks(story.sources);
   const [choosing, setChoosing] = useState(false);
   const titleId = `story-${story.id}`;
+  const target = preferredTarget(story);
+  const readerTarget = target.mode === "reader" ? target : null;
+  const appName = appLabel(target.sourceName);
+  const choose = links.length > 1;
   return (
     <article
       className={`reading-card ${story.read && view !== "read" ? "is-read" : ""}`.trim()}
@@ -541,9 +547,17 @@ function StoryCard({
           )}
         </p>
         <h3 id={titleId} className="reading-title">
-          <button type="button" aria-haspopup="dialog" onClick={() => onOpen()}>
-            {story.title}
-          </button>
+          {target.mode === "external" ? (
+            <a href={target.url} target="_blank" rel="noopener noreferrer"
+              onClick={() => onAction("open")}>
+              {story.title}
+              <ExternalLink size={14} role="img" aria-label={`Opent in de app of browser van ${appName}`} />
+            </a>
+          ) : (
+            <button type="button" aria-haspopup="dialog" onClick={() => onOpen(target.articleId)}>
+              {story.title}
+            </button>
+          )}
         </h3>
         {story.summary && <p className="reading-intro">{story.summary}</p>}
         {story.reasons.length > 0 && (
@@ -553,14 +567,39 @@ function StoryCard({
             ))}
           </ul>
         )}
+        {target.mode === "external" && (
+          <p className="reading-external">
+            <ExternalLink size={13} aria-hidden="true" /> Opent in eigen app
+          </p>
+        )}
         <div className="reading-actions">
-          {links.length > 1 ? (
+          {target.mode === "external" ? (
+            <a className="desk-secondary reading-open-app" href={target.url} target="_blank"
+              rel="noopener noreferrer" onClick={() => onAction("open")}>
+              <ExternalLink size={15} aria-hidden="true" /> Open in {appName}
+            </a>
+          ) : readerTarget?.viaOther ? (
+            <>
+              <button type="button" className="desk-secondary" aria-haspopup="dialog"
+                onClick={() => onOpen(readerTarget.articleId)}>
+                Lezen via {readerTarget.sourceName}
+              </button>
+              {choose && (
+                <button type="button" className="desk-secondary" aria-haspopup="dialog"
+                  aria-label="Kies krant" onClick={() => setChoosing(true)}>
+                  <Newspaper size={15} aria-hidden="true" />
+                  <span className="reading-action-label">Kies krant</span>
+                </button>
+              )}
+            </>
+          ) : choose ? (
             <button type="button" className="desk-secondary" aria-haspopup="dialog"
               onClick={() => setChoosing(true)}>
               Kies krant <Newspaper size={15} aria-hidden="true" />
             </button>
           ) : (
-            <button type="button" className="desk-secondary" aria-haspopup="dialog" onClick={() => onOpen()}>
+            <button type="button" className="desk-secondary" aria-haspopup="dialog"
+              onClick={() => onOpen(readerTarget?.articleId)}>
               Lezen
             </button>
           )}
@@ -600,12 +639,28 @@ function StoryCard({
             <ul className="reading-choice-list">
               {links.map((source) => (
                 <li key={source.url}>
-                  <button type="button" onClick={() => {
-                    setChoosing(false);
-                    onOpen(source.article_id);
-                  }}>
-                    {source.name}
-                  </button>
+                  {source.opens_externally ? (
+                    <a href={source.url} target="_blank" rel="noopener noreferrer"
+                      onClick={() => {
+                        setChoosing(false);
+                        onAction("open", undefined, source.article_id);
+                      }}>
+                      <span>
+                        {source.name}
+                        <small className="reading-choice-external">
+                          <ExternalLink size={12} aria-hidden="true" /> Opent in app/browser
+                        </small>
+                      </span>
+                      <ExternalLink size={16} aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <button type="button" onClick={() => {
+                      setChoosing(false);
+                      onOpen(source.article_id);
+                    }}>
+                      {source.name}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -634,6 +689,7 @@ function ArticleReader({
   const [changing, setChanging] = useState(false);
   const [problem, setProblem] = useState("");
   const address = `/reading/articles/${id}`;
+  const openApp = Boolean(article?.opens_externally && !article.body.blocks && !article.body.can_fetch);
   const onActionRef = useRef(onAction);
   useEffect(() => {
     onActionRef.current = onAction;
@@ -753,9 +809,11 @@ function ArticleReader({
                 <Check size={15} aria-hidden /> Gelezen
               </button>
               <LessMenu story={article} disabled={changing} onLess={(target) => void onLess(article, target)} />
-              <a className="desk-secondary" href={article.url} target="_blank" rel="noopener noreferrer">
-                <ExternalLink size={15} aria-hidden /> Openen op de site
-              </a>
+              {!openApp && (
+                <a className="desk-secondary" href={article.url} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink size={15} aria-hidden /> Openen op de site
+                </a>
+              )}
               {article.body.can_fetch && (
                 <button type="button" className="desk-secondary" disabled={fetching}
                   onClick={() => void fetchText()}>
@@ -763,6 +821,18 @@ function ArticleReader({
                 </button>
               )}
             </div>
+            {openApp && (
+              <div className="reading-external-note" role="note">
+                <a className="desk-primary" href={article.url} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink size={16} aria-hidden /> Open in {appLabel(article.source_name)}-app / site
+                </a>
+                <p className="muted">
+                  {article.body.publisher ?? article.source_name} blokkeert automatisch inloggen, dus Lezen kan dit artikel
+                  niet zelf ophalen. De link opent het artikel in de eigen app of browser van de krant;
+                  op een iPhone opent de krantenapp als die is geïnstalleerd.
+                </p>
+              </div>
+            )}
             {article.image_url && !article.body.blocks?.some((block) => block.type === "img" && block.src === article.image_url) && (
               <ArticleImage src={article.image_url} cover />
             )}
@@ -772,9 +842,11 @@ function ArticleReader({
               ) : (
                 <>
                   {article.summary && <p>{article.summary}</p>}
-                  <p className="muted" role="status">
-                    {fetching ? "Lezen haalt de volledige tekst op…" : article.body.reason ?? "De volledige tekst is nog niet beschikbaar."}
-                  </p>
+                  {!openApp && (
+                    <p className="muted" role="status">
+                      {fetching ? "Lezen haalt de volledige tekst op…" : article.body.reason ?? "De volledige tekst is nog niet beschikbaar."}
+                    </p>
+                  )}
                 </>
               )}
             </div>

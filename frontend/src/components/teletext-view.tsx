@@ -1,11 +1,22 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { BookmarkCheck, BookmarkPlus, Check, ChevronLeft, ChevronRight, FileText, List } from "lucide-react";
+import {
+  BookmarkCheck,
+  BookmarkPlus,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  FileText,
+  List,
+} from "lucide-react";
 import {
   TELETEXT_INDEX,
   ago,
+  appLabel,
   berichten,
   briefParagraphs,
+  preferredTarget,
   teletextClock,
   teletextNeighbours,
   teletextPage,
@@ -45,7 +56,7 @@ export function TeletextView({
   items: Story[];
   /** Zolang de artikeldialoog open is, doen de pijltoetsen hier niets. */
   readerOpen: boolean;
-  onOpenReader: (story: Story) => void;
+  onOpenReader: (story: Story, articleId?: string) => void;
   onAction: (story: Story, action: StoryAction) => void;
 }) {
   const [mode, setMode] = useState<Mode>("headlines");
@@ -105,6 +116,7 @@ export function TeletextView({
     const paragraphs = briefParagraphs(story.brief);
     const number = teletextPage(story, index);
     const hours = story.published_at;
+    const target = preferredTarget(story);
     return (
       <div className="tt" ref={rootRef}>
         <article ref={pageRef} className="tt-page-view" tabIndex={-1} aria-labelledby="tt-page-title">
@@ -134,6 +146,11 @@ export function TeletextView({
               <span>Gemeld door: </span>
               {reportedBy(story)}
             </p>
+            {target.mode === "external" && (
+              <p className="tt-external">
+                Het volledige artikel opent in de eigen app of browser van {target.sourceName}.
+              </p>
+            )}
             {story.reasons.length > 0 && (
               <ul className="tt-reasons" aria-label="Waarom dit belangrijk is">
                 {story.reasons.map((reason) => (
@@ -142,9 +159,27 @@ export function TeletextView({
               </ul>
             )}
             <div className="tt-actions">
-              <button type="button" className="tt-primary" aria-haspopup="dialog" onClick={() => onOpenReader(story)}>
-                <FileText size={16} aria-hidden="true" /> Volledig artikel
-              </button>
+              {target.mode === "external" ? (
+                <a
+                  className="tt-primary"
+                  href={target.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => onAction(story, "open")}
+                >
+                  <ExternalLink size={16} aria-hidden="true" /> Open in app ({appLabel(target.sourceName)})
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="tt-primary"
+                  aria-haspopup="dialog"
+                  onClick={() => onOpenReader(story, target.articleId)}
+                >
+                  <FileText size={16} aria-hidden="true" /> Volledig artikel
+                  {target.viaOther ? ` (${target.sourceName})` : ""}
+                </button>
+              )}
               <button
                 type="button"
                 className="tt-secondary"

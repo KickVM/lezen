@@ -47,11 +47,32 @@ Ga naar **Instellingen** (of *Meer › Instellingen* op de hoofdpagina).
   **Ik heb een abonnement**. Artikelen uit je abonnementen tellen zwaarder mee en openen
   standaard bij die krant als meerdere kranten hetzelfde verhaal brengen.
 
+## Kranten die in de eigen app openen
+
+Een artikel van de Volkskrant, AD of FT dat Lezen niet zelf kan ophalen (`opens_externally`) opent
+in de eigen krantenapp of browser:
+
+- Brengt ook een leesbare krant (NOS, FD, …) hetzelfde verhaal, dan wordt die de hoofdbron en
+  opent het artikel in Lezen. In *Per krant → Volkskrant* blijft de Volkskrant de kop, maar de
+  knop wordt *Lezen via NOS*.
+- Anders staat op de kaart **Open in {krant}** met het label *Opent in eigen app*. Kop en knop zijn
+  gewone links (`target="_blank"`), zodat iOS de krantenapp via Universal Links kan openen;
+  Lezen onthoudt wel dat je het artikel opende.
+- *Kies krant* markeert bronnen die extern openen met *Opent in app/browser*.
+- In Teletekst leest je eerst het korte stuk; de hoofdknop is *Volledig artikel*
+  (eventueel met de krant erbij) of *Open in app ({krant})*.
+- Een volledig opgehaald (gratis) artikel geldt als leesbaar. Een extern artikel dat toch in het
+  leesvenster opent, toont een knop *Open in {krant}-app / site* en geen *Volledige tekst ophalen*.
+
 ## Inloggen bij een krant
 
 - Vouw een betaalde krant uit in **Instellingen**. Kies **Login instellen** en vul het
-  e-mailadres en wachtwoord van je eigen abonnement in. De Volkskrant en AD gebruiken
-  dezelfde DPG-login. Gratis bronnen hebben geen login nodig.
+  e-mailadres en wachtwoord van je eigen abonnement in (FD en Follow the Money). Gratis
+  bronnen hebben geen login nodig. Onder elke krant staat een korte toelichting.
+- **De Volkskrant, AD (DPG Media) en Financial Times** blokkeren automatisch inloggen. Bij
+  deze kranten staat **Opent in eigen app** en zijn *Login instellen*, *Login wijzigen* en
+  *Inloggen testen* verborgen; alleen *Login verwijderen* blijft als er nog een eerder
+  opgeslagen login staat. Gratis DPG-artikelen leest Lezen wel zelf.
 - Met **Inloggen testen** zie je of de krant de login accepteert. Bij een captcha,
   tweestapsverificatie of botcontrole zie je **Extra controle nodig** en open je het
   artikel op de krantensite. Lezen omzeilt geen captcha's of botcontroles; de intro en link

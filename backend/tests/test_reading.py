@@ -1803,3 +1803,137 @@ def test_patterns_are_private_per_user(client, login):
                          user_id="ander", read_at=utcnow())
         insert_story(db, "c", "Netcongestie in het land", topics=["netcongestie"], hours=2)
     assert foryou(client)["Netcongestie in het land"]["reasons"] == []
+
+
+# ---------- Newspapers that open in their own app (DPG Media, Financial Times) ----------
+
+VK = "https://www.volkskrant.nl/nieuws-achtergrond/voorbeeld~b1/"
+NOS = "https://nos.nl/artikel/1-voorbeeld"
+FD_URL = "https://fd.nl/politiek/1-voorbeeld"
+FT_URL = "https://www.ft.com/content/voorbeeld"
+
+
+def link(source_id, name, url, **values):
+    return article(id=name, source_id=source_id, source_name=name, url=url, **values)
+
+
+def test_pick_lead_prefers_a_newspaper_that_reads_in_lezen():
+    vk = link("s-vk", "de Volkskrant", VK, position=0, body_status=None)
+    nos = link("s-nos", "NOS", NOS, position=9, body_status=None)
+    fd = link("s-fd", "FD", FD_URL, position=9, body_status=None)
+    ft = link("s-ft", "FT", FT_URL, position=0, body_status="blocked")
+    pick = reading_router.pick_lead
+    # Subscription and position do not outweigh a paper that opens in the app.
+    assert pick([vk, nos], {"s-vk"}).id == "NOS"
+    assert pick([ft, nos], {"s-ft"}).id == "NOS"
+    assert pick([vk, fd], {"s-vk", "s-fd"}).id == "FD"
+    # Among readable papers the old order applies: subscription first.
+    assert pick([nos, fd], {"s-fd"}).id == "FD"
+    # Only external: the Volkskrant leads, and opens externally.
+    assert pick([vk], {"s-vk"}).id == "de Volkskrant"
+    assert reading_router.opens_externally(pick([vk], set()))
+    assert reading_router.opens_externally(pick([ft], set()))
+    # A free Volkskrant article that Lezen fetched completely is readable in Lezen.
+    free = link("s-vk", "de Volkskrant", VK, position=0, body_status="full")
+    assert not reading_router.opens_externally(free)
+    assert pick([free, nos], {"s-vk"}).id == "de Volkskrant"
+    # With chosen sources that newspaper stays the lead ("Per krant").
+    assert pick([vk, nos], {"s-vk"}, source_ids=["s-vk"]).id == "de Volkskrant"
+    assert pick([vk, nos], {"s-vk"}, source_ids=["s-nos"]).id == "NOS"
+
+
+def test_opens_externally_only_for_browser_only_publishers():
+    check = reading_router.opens_externally
+    assert check(link("a", "AD", "https://www.ad.nl/binnenland/x~a1/", body_status="teaser"))
+    assert check(link("a", "AD", "https://www.ad.nl/binnenland/x~a1/", body_status=None))
+    assert not check(link("a", "AD", "https://www.ad.nl/binnenland/x~a1/", body_status="full"))
+    assert check(link("a", "FT", FT_URL, body_status=None))
+    assert not check(link("a", "FT", FT_URL, body_status="full"))
+    assert not check(link("a", "FD", FD_URL, body_status="login"))
+    assert not check(link("a", "NOS", NOS, body_status="blocked"))
+    assert not check(link("a", "Onbekend", "https://voorbeeld.nl/x", body_status=None))
+
+
+def insert_links(db, key, title, entries, hours=1):
+    """One story with one article per (name, url, values); returns the rows."""
+    rows = []
+    for name, url, values in entries:
+        row = ReadingArticle(
+            user_id=OWNER,
+            source_name=name,
+            url=url,
+            url_hash=url,
+            title=title,
+            summary=f"Korte intro bij {title}.",
+            story_key=key,
+            position=10,
+            published_at=utcnow() - timedelta(hours=hours),
+            topics=[],
+            also=[],
+            version=1,
+            **values,
+        )
+        db.add(row)
+        rows.append(row)
+    db.commit()
+    return rows
+
+
+def test_articles_carry_opens_externally_in_every_view(client, login):
+    login()
+    with SessionLocal() as db:
+        vk_source = insert_source(db, "de Volkskrant", subscribed=True)
+        nos_source = insert_source(db, "NOS")
+        insert_links(db, "gedeeld", "Gedeeld verhaal", [
+            ("de Volkskrant", VK, {"source_id": vk_source}),
+            ("NOS", NOS, {"source_id": nos_source}),
+        ])
+        insert_links(db, "alleen-vk", "Alleen in de Volkskrant", [
+            ("de Volkskrant", VK + "2", {"source_id": vk_source}),
+            ("FT", FT_URL, {}),
+        ], hours=2)
+        insert_links(db, "gratis", "Gratis Volkskrantartikel", [
+            ("de Volkskrant", VK + "3", {"source_id": vk_source, "body_status": "full"}),
+            ("NOS", NOS + "3", {"source_id": nos_source}),
+        ], hours=3)
+
+    def by_title(items):
+        return {item["title"]: item for item in items}
+
+    def flags(item):
+        return {s["name"]: s["opens_externally"] for s in item["sources"]}
+
+    for view in ("foryou", "latest", "teletext"):
+        response = client.get(f"/api/reading/articles?view={view}")
+        assert response.status_code == 200, response.text
+        items = by_title(response.json()["items"])
+        shared = items["Gedeeld verhaal"]
+        # The readable paper leads, although the Volkskrant is subscribed.
+        if view != "latest":
+            assert shared["source_name"] == "NOS" and shared["opens_externally"] is False
+            assert [s["name"] for s in shared["sources"]] == ["NOS", "de Volkskrant"]
+        assert flags(shared) == {"NOS": False, "de Volkskrant": True}
+        free = items["Gratis Volkskrantartikel"]
+        assert flags(free) == {"NOS": False, "de Volkskrant": False}
+        if view != "latest":
+            assert free["source_name"] == "de Volkskrant" and free["opens_externally"] is False
+        only = items["Alleen in de Volkskrant"]
+        assert flags(only) == {"de Volkskrant": True, "FT": True}
+        assert only["opens_externally"] is True
+        if view != "latest":
+            assert only["source_name"] in {"de Volkskrant", "FT"}
+
+    # "Per krant": the chosen paper stays the lead, every source carries its own flag.
+    sources = client.get(
+        f"/api/reading/articles?view=sources&source_id={vk_source}"
+    ).json()["items"]
+    shared = by_title(sources)["Gedeeld verhaal"]
+    assert shared["source_name"] == "de Volkskrant" and shared["opens_externally"] is True
+    assert flags(shared) == {"NOS": False, "de Volkskrant": True}
+    assert shared["sources"][0]["name"] == "NOS"  # readable first, for the 'via' choice
+    assert by_title(sources)["Gratis Volkskrantartikel"]["opens_externally"] is False
+    other = client.get(
+        f"/api/reading/articles?view=sources&source_id={nos_source}"
+    ).json()["items"]
+    assert by_title(other)["Gedeeld verhaal"]["source_name"] == "NOS"
+    assert by_title(other)["Gedeeld verhaal"]["opens_externally"] is False

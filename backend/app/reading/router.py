@@ -533,8 +533,23 @@ def source_matches(db, source):
     return or_(ReadingArticle.source_id == source, also_match)
 
 
+def opens_externally(article):
+    """True when the article only opens in the newspaper's own app or browser.
+
+    A browser-only publisher (DPG Media, Financial Times) blocks automatic logins, but a free
+    article that Lezen did fetch completely is still read in Lezen.
+    """
+    if getattr(article, "body_status", None) == "full":
+        return False
+    return publishers.for_url(getattr(article, "url", "") or "").browser_only
+
+
 def pick_lead(articles, subscribed, source_ids=None):
-    """The article to show for a story; with ``source_ids`` one of those sources wins."""
+    """The article to show for a story; with ``source_ids`` one of those sources wins.
+
+    Without ``source_ids`` an article that is readable in Lezen goes before one that only opens
+    in the newspaper's own app, so a story that NOS or FD also brings is read in Lezen.
+    """
     wanted = {str(value) for value in (source_ids or [])}
     if wanted:
         own = [a for a in articles if any(article_has_source(a, value) for value in wanted)]
@@ -543,6 +558,7 @@ def pick_lead(articles, subscribed, source_ids=None):
     return min(
         articles,
         key=lambda a: (
+            opens_externally(a),
             a.source_id not in subscribed,
             a.position,
             aware(a.published_at),
@@ -553,6 +569,7 @@ def pick_lead(articles, subscribed, source_ids=None):
 def group_output(articles, lead, ranking=None):
     sources_list, seen = [], set()
     for article in [lead] + [a for a in articles if a is not lead]:
+        external = opens_externally(article)
         if article.source_name not in seen:
             seen.add(article.source_name)
             sources_list.append(
@@ -561,6 +578,7 @@ def group_output(articles, lead, ranking=None):
                     "source_id": article.source_id,
                     "name": article.source_name,
                     "url": article.url,
+                    "opens_externally": external,
                 }
             )
         for other in article.also or []:
@@ -573,8 +591,11 @@ def group_output(articles, lead, ranking=None):
                         "source_id": other.get("source_id"),
                         "name": name,
                         "url": article.url,
+                        "opens_externally": external,
                     }
                 )
+    # Readable in Lezen first (the lead keeps its place when it is readable itself).
+    sources_list.sort(key=lambda item: item["opens_externally"])
     cover = (
         f"/api/reading/articles/{lead.id}/images/cover"
         if image_url(lead.image_url, lead.url)
@@ -600,6 +621,7 @@ def group_output(articles, lead, ranking=None):
         "read": any(a.read_at for a in articles),
         "hidden": all(a.hidden_at for a in articles),
         "sources": sources_list,
+        "opens_externally": opens_externally(lead),
         "score": ranking["score"] if ranking else None,
         "reasons": ranking["reasons"] if ranking else [],
         "full_text": lead.body_status == "full",
@@ -981,6 +1003,13 @@ class FetchBody(InputModel):
     force: bool = True
 
 
+def can_fetch(adapter, status):
+    """Whether 'Volledige tekst ophalen' can still help for this article."""
+    if status in {"full", "unsupported"} or adapter.key == "ft":
+        return False
+    return not (adapter.browser_only and status in {"login", "teaser", "blocked", "challenge"})
+
+
 def article_detail(db, user_id, article):
     members = db.scalars(
         select(ReadingArticle)
@@ -1014,7 +1043,7 @@ def article_detail(db, user_id, article):
             or (fulltext.login_error("configuration") if not blocks and not configured() else None),
             "fetched_at": aware(article.body_fetched_at) if article.body_fetched_at else None,
             "publisher": adapter.short if adapter.key != "generic" else article.source_name,
-            "can_fetch": status != "full" and status != "unsupported" and configured(),
+            "can_fetch": can_fetch(adapter, status) and configured(),
             "configured": configured(),
         },
     }
@@ -1108,6 +1137,8 @@ class LoginSave(InputModel):
 def login_output(adapter, row, sources_list):
     if not adapter.paid:
         state, text = "free", "Niet nodig (gratis)"
+    elif adapter.browser_only:
+        state, text = "external", "Opent in eigen app"
     elif row is None:
         state, text = "none", "Niet ingesteld"
     elif row.status == "ok":
@@ -1125,6 +1156,7 @@ def login_output(adapter, row, sources_list):
         "paid": adapter.paid,
         "sources": sources_list,
         "note": adapter.note,
+        "browser_only": adapter.browser_only,
         "configured": row is not None,
         "id": row.id if row else None,
         "version": row.version if row else None,

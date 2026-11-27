@@ -140,6 +140,8 @@ class Publisher:
     login_url = ""
     check_url = ""
     note = ""
+    # The newspaper blocks automatic logins: paid articles open in its own app or browser.
+    browser_only = False
 
     # ----- article pages -----
 
@@ -305,9 +307,10 @@ class Dpg(Publisher):
     )
     login_url = "https://www.volkskrant.nl/login?redirectUri=/"
     check_url = "https://www.volkskrant.nl/"
+    browser_only = True
     note = (
-        "DPG Media weigert inloggen buiten een gewone browser. Gratis artikelen werken; "
-        "open betaalde artikelen via ‘Openen op de site’ van de krant zelf."
+        "DPG Media blokkeert automatisch inloggen. Gratis artikelen lees je wel in Lezen; "
+        "betaalde artikelen openen in de app of browser van de krant."
     )
 
     def logged_in(self, page):
@@ -416,9 +419,10 @@ class Ft(Publisher):
     login_sites = ("ft.com", "www.ft.com", "accounts.ft.com")
     login_url = "https://accounts.ft.com/login"
     check_url = "https://www.ft.com/myaccount"
+    browser_only = True
     note = (
-        "De FT beschermt inloggen met hCaptcha en artikelpagina's met een botcontrole. "
-        "Lezen omzeilt dat niet: intro en link blijven."
+        "De FT blokkeert automatisch inloggen (hCaptcha) en artikelpagina's (botcontrole). "
+        "Artikelen openen in de FT-app of browser; Lezen houdt intro en link."
     )
 
     def logged_in(self, page):

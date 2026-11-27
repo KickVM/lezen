@@ -11,6 +11,8 @@ import {
   groupSources,
   isReadingView,
   parseTerms,
+  preferredTarget,
+  appLabel,
   choiceSections,
   resolveChoice,
   sourceChoices,
@@ -290,4 +292,57 @@ test("per krant: de keuze uit het adres, ook voor oude bron-adressen", () => {
   assert.equal(resolveChoice(choices, "onbekend").choice.id, "ft");
   assert.equal(resolveChoice(choices, undefined).choice.id, "ft");
   assert.equal(resolveChoice([], "fd"), null);
+});
+
+const nosSource = { article_id: "n1", source_id: "s-nos", name: "NOS", url: "https://nos.nl/a", opens_externally: false };
+const vkSource = {
+  article_id: "v1",
+  source_id: "s-vk",
+  name: "de Volkskrant",
+  url: "https://www.volkskrant.nl/a",
+  opens_externally: true,
+};
+
+test("preferredTarget: een leesbare lead blijft het leesdoel", () => {
+  const target = preferredTarget({
+    ...story,
+    id: "n1",
+    source_name: "NOS",
+    opens_externally: false,
+    sources: [nosSource, vkSource],
+  });
+  assert.deepEqual(target, { mode: "reader", articleId: "n1", sourceName: "NOS", viaOther: false });
+  // Oudere antwoorden zonder vlag gelden als leesbaar.
+  assert.equal(preferredTarget({ ...story, sources: [] }).mode, "reader");
+});
+
+test("preferredTarget: een externe lead gaat via een andere leesbare krant", () => {
+  const target = preferredTarget({
+    ...story,
+    id: "v1",
+    source_name: "de Volkskrant",
+    url: vkSource.url,
+    opens_externally: true,
+    sources: [vkSource, nosSource],
+  });
+  assert.deepEqual(target, { mode: "reader", articleId: "n1", sourceName: "NOS", viaOther: true });
+});
+
+test("preferredTarget: zonder leesbare krant opent de directe link in de eigen app", () => {
+  const target = preferredTarget({
+    ...story,
+    id: "v1",
+    source_name: "de Volkskrant",
+    url: vkSource.url,
+    opens_externally: true,
+    sources: [vkSource, { ...vkSource, article_id: "f1", name: "FT", url: "https://www.ft.com/a" }],
+  });
+  assert.deepEqual(target, { mode: "external", url: vkSource.url, sourceName: "de Volkskrant" });
+});
+
+test("appLabel: korte naam van de krant voor de knop", () => {
+  assert.equal(appLabel("de Volkskrant"), "Volkskrant");
+  assert.equal(appLabel("AD"), "AD");
+  assert.equal(appLabel("Financial Times (feed)"), "Financial Times");
+  assert.equal(appLabel("de"), "de");
 });

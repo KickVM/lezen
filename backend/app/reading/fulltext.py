@@ -97,6 +97,8 @@ def failing_login_alerts(db, user_id, now=None):
     for row in rows:
         if aware(row.failing_since) <= now - ALERT_AFTER:
             adapter = publishers.PUBLISHERS.get(row.publisher)
+            if adapter is not None and adapter.browser_only:
+                continue
             short = adapter.short if adapter else row.publisher
             alerts.append(
                 {
@@ -126,6 +128,8 @@ def reason(article, login, adapter):
     status = article.body_status
     if status == "full":
         return None
+    if adapter.browser_only and status in {None, "login", "teaser", "blocked", "challenge"}:
+        return f"Opent in de app of browser van {adapter.short}"
     if status in {None, "login", "teaser"} and adapter.paid:
         if login is None:
             return f"Niet ingelogd bij {adapter.short}"
@@ -230,7 +234,8 @@ def claim(db, article_id, user_id, now, force=False):
             and login.last_attempt_at
             and aware(login.last_attempt_at) > now - RETRY_LOGIN
         )
-        job.relogin = bool(job.password) and not recent_failure
+        # A browser-only newspaper blocks form logins: never try one automatically.
+        job.relogin = bool(job.password) and not recent_failure and not adapter.browser_only
         if login.lease_until and aware(login.lease_until) > now:
             job.relogin = False
     db.commit()
@@ -540,6 +545,8 @@ def candidates(db, now, limit=MAX_PER_RUN):
                 continue
             seen.add(article.id)
             adapter = publishers.for_url(article.url)
+            if adapter.key == "ft":  # article pages sit behind a bot check: no useless requests
+                continue
             if eligible(article, logins.get(adapter.key) if adapter.paid else None, now):
                 site = net.site_of(urlsplit(article.url).hostname)
                 if counts.get(site, 0) < MAX_PER_SITE:

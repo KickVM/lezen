@@ -984,3 +984,111 @@ def test_scoping_cleanup_notifications_and_source_removal(client, login, sealed,
     assert removed.status_code == 204
     with SessionLocal() as db:
         assert db.scalar(select(ReadingLogin).where(ReadingLogin.user_id == OWNER)) is None
+
+
+# ---------- Newspapers that open in their own app ----------
+
+
+def test_login_output_marks_browser_only_papers(client, login, sealed):
+    login()
+    listing = {p["publisher"]: p for p in client.get("/api/reading/logins").json()["publishers"]}
+    for key in ("dpg", "ft"):
+        item = listing[key]
+        assert item["browser_only"] is True and item["state"] == "external"
+        assert item["status_text"] == "Opent in eigen app"
+        assert item["configured"] is False and item["note"]
+    for key in ("fd", "ftm"):
+        item = listing[key]
+        assert item["browser_only"] is False and item["state"] == "none"
+        assert item["status_text"] == "Niet ingesteld" and item["note"]
+    assert "gratis" in listing["dpg"]["note"].lower()
+    # An older saved login stays visible so it can be removed, but the paper still opens in its app.
+    with SessionLocal() as db:
+        db.add(ReadingLogin(user_id=OWNER, publisher="dpg", credentials_ciphertext="x", version=1))
+        db.commit()
+    old = next(
+        p for p in client.get("/api/reading/logins").json()["publishers"] if p["publisher"] == "dpg"
+    )
+    assert old["configured"] is True and old["browser_only"] is True
+    assert old["state"] == "external" and old["status_text"] == "Opent in eigen app"
+    assert (
+        client.delete(
+            f"/api/reading/logins/dpg?version={old['version']}", headers=ORIGIN
+        ).status_code
+        == 204
+    )
+
+
+def test_claim_never_logs_in_again_for_browser_only_papers(client, login, sealed, web):
+    login()
+    with SessionLocal() as db:
+        vk, _ = add_article(
+            db, "https://www.volkskrant.nl/binnenland/voorbeeld~b1/", source_name="VK"
+        )
+        fd, _ = add_article(db, "https://fd.nl/economie/1-voorbeeld", source_name="FD")
+        for key in ("dpg", "fd"):
+            row = ReadingLogin(
+                user_id=OWNER,
+                publisher=key,
+                credentials_ciphertext="",
+                version=1,
+                status="ok",
+            )
+            db.add(row)
+            db.flush()
+            row.credentials_ciphertext = fulltext.seal(
+                {"email": EMAIL, "password": SECRET},
+                OWNER,
+                fulltext.credentials_context(row),
+            )
+        db.commit()
+        now = utcnow()
+        browser_only = fulltext.claim(db, vk, OWNER, now, force=True)
+        assert browser_only.adapter.key == "dpg" and browser_only.relogin is False
+        normal = fulltext.claim(db, fd, OWNER, now, force=True)
+        assert normal.adapter.key == "fd" and normal.relogin is True
+
+
+def test_article_detail_does_not_offer_fetching_when_the_app_is_the_way(
+    client, login, sealed, web
+):
+    _, calls = web
+    login()
+    with SessionLocal() as db:
+        vk, _ = add_article(db, "https://www.volkskrant.nl/binnenland/voorbeeld~b1/")
+        ft, _ = add_article(db, "https://www.ft.com/content/voorbeeld", source_name="FT")
+        nos, _ = add_article(db, "https://nos.nl/artikel/2-voorbeeld", source_name="NOS")
+        db.execute(
+            update(ReadingArticle).where(ReadingArticle.id == vk).values(body_status="teaser")
+        )
+        db.commit()
+    detail = client.get(f"/api/reading/articles/{vk}").json()
+    assert detail["opens_externally"] is True and detail["body"]["can_fetch"] is False
+    assert detail["body"]["reason"] == "Opent in de app of browser van DPG Media"
+    detail = client.get(f"/api/reading/articles/{ft}").json()
+    assert detail["opens_externally"] is True and detail["body"]["can_fetch"] is False
+    assert client.get(f"/api/reading/articles/{nos}").json()["body"]["can_fetch"] is True
+    assert not calls
+
+
+def test_candidates_skip_financial_times_and_ignore_browser_only_login_alerts(
+    client, login, sealed, web
+):
+    login()
+    with SessionLocal() as db:
+        add_article(db, "https://www.ft.com/content/voorbeeld", source_name="FT", saved=True)
+        nos, _ = add_article(db, "https://nos.nl/artikel/3-voorbeeld", source_name="NOS")
+        db.add(
+            ReadingLogin(
+                user_id=OWNER,
+                publisher="dpg",
+                credentials_ciphertext="x",
+                version=1,
+                status="failed",
+                failing_since=utcnow() - timedelta(days=3),
+            )
+        )
+        db.commit()
+        picked = fulltext.candidates(db, utcnow())
+        assert [article_id for _, article_id, _ in picked] == [nos]
+        assert fulltext.failing_login_alerts(db, OWNER) == []

@@ -19,6 +19,8 @@ export type StorySource = {
   source_id: string | null;
   name: string;
   url: string;
+  /** Alleen te openen in de eigen app of browser van de krant (DPG Media, Financial Times). */
+  opens_externally?: boolean;
 };
 
 export type Story = {
@@ -41,6 +43,8 @@ export type Story = {
   read: boolean;
   hidden: boolean;
   sources: StorySource[];
+  /** De gekozen krant opent het artikel alleen in de eigen app of browser. */
+  opens_externally?: boolean;
   score: number | null;
   reasons: string[];
   /** Alleen in de Teletekst-weergave: paginanummer (102 t/m 116) en korte samenvatting. */
@@ -69,18 +73,54 @@ export type ReadingArticle = Story & {
     minutes: number | null;
     reason: string | null;
     can_fetch: boolean;
+    /** Korte naam van de uitgever, bijvoorbeeld "DPG Media". */
+    publisher?: string;
   };
 };
 
 export type NewspaperLogin = {
   publisher: string;
   name: string;
+  /** Korte uitleg van de krant, bijvoorbeeld waarom automatisch inloggen niet kan. */
+  note?: string;
+  /** De krant blokkeert automatisch inloggen: artikelen openen in de eigen app of browser. */
+  browser_only?: boolean;
   configured: boolean;
   version: number | null;
-  state: "none" | "new" | "ok" | "challenge" | "failed" | "free";
+  state: "none" | "new" | "ok" | "challenge" | "failed" | "free" | "external";
   status_text: string;
   error: string | null;
 };
+
+export type ReadTarget =
+  | { mode: "reader"; articleId: string; sourceName: string; viaOther: boolean }
+  | { mode: "external"; url: string; sourceName: string };
+
+/**
+ * Waar een verhaal opent. Is de gekozen krant in Lezen leesbaar, dan blijft dat het doel. Opent
+ * de gekozen krant alleen in de eigen app (Volkskrant, AD, FT), dan gaat Lezen via een andere
+ * leesbare krant van hetzelfde verhaal (`viaOther`); is die er niet, dan is het doel de
+ * directe link, zodat iOS de krantenapp kan openen.
+ */
+export function preferredTarget(
+  story: Pick<Story, "id" | "url" | "source_name" | "opens_externally" | "sources">,
+): ReadTarget {
+  if (!story.opens_externally)
+    return { mode: "reader", articleId: story.id, sourceName: story.source_name, viaOther: false };
+  const other = story.sources.find((source) => source.opens_externally === false);
+  if (other)
+    return { mode: "reader", articleId: other.article_id, sourceName: other.name, viaOther: true };
+  return { mode: "external", url: story.url, sourceName: story.source_name };
+}
+
+/** "Open in de Volkskrant-app": korte naam van de krant voor de knop. */
+export function appLabel(name: string): string {
+  const short = name
+    .replace(/^de\s+/i, "")
+    .replace(/\s*\(.*\)\s*$/, "")
+    .trim();
+  return short || name;
+}
 
 /** A story can list the same link under several feeds of one publisher. */
 export function storyLinks(sources: StorySource[]) {

@@ -423,23 +423,26 @@ function LoginControls({
 
   return (
     <div className="reading-login-controls">
-      {login.publisher === "dpg" && <p className="muted">Eén DPG-login voor de Volkskrant en AD.</p>}
-      {login.configured && <p role="status">
-        {login.state === "new" ? "Ingesteld" : `Ingesteld · ${login.status_text}`}
-      </p>}
-      {login.error && <p className="fin-error">{login.error}</p>}
-      {!available && <p className="muted">De beveiligde opslag is nog niet ingesteld op de server.</p>}
-      <div className="reading-actions">
-        <button type="button" className="desk-secondary" disabled={!available || !!busy}
-          onClick={() => { setError(""); setEditing(true); }}>
-          {login.configured ? "Login wijzigen" : "Login instellen"}
-        </button>
-        {login.configured && (
-          <>
-            <button type="button" className="desk-secondary" disabled={!available || !!busy}
-              onClick={() => void mutate("test", send("POST"))}>
-              {busy === "test" ? "Inloggen testen…" : "Inloggen testen"}
-            </button>
+      {login.note && <p className="muted reading-login-note">{login.note}</p>}
+      {login.publisher === "dpg" && !login.browser_only && (
+        <p className="muted">Eén DPG-login voor de Volkskrant en AD.</p>
+      )}
+      {login.configured && (
+        <p role="status">
+          {login.browser_only
+            ? "Er staat nog een eerder opgeslagen login. Lezen gebruikt hem niet meer; je kunt hem verwijderen."
+            : login.state === "new"
+              ? "Ingesteld"
+              : `Ingesteld · ${login.status_text}`}
+        </p>
+      )}
+      {login.error && !login.browser_only && <p className="fin-error">{login.error}</p>}
+      {!available && !login.browser_only && (
+        <p className="muted">De beveiligde opslag is nog niet ingesteld op de server.</p>
+      )}
+      {login.browser_only ? (
+        login.configured && (
+          <div className="reading-actions">
             <button type="button" className="desk-secondary is-danger" disabled={!!busy}
               onClick={() => {
                 if (window.confirm(`Login voor ${login.name} verwijderen?`))
@@ -447,9 +450,31 @@ function LoginControls({
               }}>
               Login verwijderen
             </button>
-          </>
-        )}
-      </div>
+          </div>
+        )
+      ) : (
+        <div className="reading-actions">
+          <button type="button" className="desk-secondary" disabled={!available || !!busy}
+            onClick={() => { setError(""); setEditing(true); }}>
+            {login.configured ? "Login wijzigen" : "Login instellen"}
+          </button>
+          {login.configured && (
+            <>
+              <button type="button" className="desk-secondary" disabled={!available || !!busy}
+                onClick={() => void mutate("test", send("POST"))}>
+                {busy === "test" ? "Inloggen testen…" : "Inloggen testen"}
+              </button>
+              <button type="button" className="desk-secondary is-danger" disabled={!!busy}
+                onClick={() => {
+                  if (window.confirm(`Login voor ${login.name} verwijderen?`))
+                    void mutate("remove", { method: "DELETE" });
+                }}>
+                Login verwijderen
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {!editing && error && <p className="fin-error" role="alert">{error}</p>}
       {editing && (
         <Dialog title={`Login voor ${login.name}`} close={() => setEditing(false)} busy={!!busy}>
