@@ -3,10 +3,11 @@
  * Pure, so node tests can check them without a browser.
  */
 
-export type ReadingView = "foryou" | "latest" | "sources" | "saved" | "read";
+export type ReadingView = "foryou" | "teletext" | "latest" | "sources" | "saved" | "read";
 
 export const READING_VIEWS: [ReadingView, string][] = [
   ["foryou", "Voor jou"],
+  ["teletext", "Teletekst"],
   ["latest", "Nieuwste"],
   ["sources", "Per krant"],
   ["saved", "Later lezen"],
@@ -42,6 +43,9 @@ export type Story = {
   sources: StorySource[];
   score: number | null;
   reasons: string[];
+  /** Alleen in de Teletekst-weergave: paginanummer (102 t/m 116) en korte samenvatting. */
+  page_number?: number | null;
+  brief?: string | null;
 };
 
 export type StoryPage = {
@@ -241,6 +245,8 @@ export function applyAction(story: Story, action: StoryAction): Story {
 
 /** Whether a story still belongs in a view after an action. */
 export function staysInView(story: Story, view: ReadingView): boolean {
+  // Teletekst houdt gelezen verhalen zichtbaar, zodat de paginanummers niet verspringen.
+  if (view === "teletext") return !story.hidden;
   if (story.hidden && view !== "saved" && view !== "read") return false;
   if (view === "foryou") return !story.read;
   if (view === "saved") return story.saved;
@@ -329,4 +335,69 @@ export function groupSources(sources: ReadingSource[], catalog: CatalogItem[]): 
     else result.free.push(group);
   }
   return result;
+}
+
+/** Het overzicht van de Teletekst-weergave heeft pagina 101; de verhalen volgen vanaf 102. */
+export const TELETEXT_INDEX = 101;
+
+/** Paginanummer van een verhaal in de Teletekst-weergave (val terug op de volgorde). */
+export function teletextPage(story: Pick<Story, "page_number">, index: number): number {
+  return story.page_number ?? TELETEXT_INDEX + 1 + index;
+}
+
+/** "vr 27 nov 15:42", de actuele datum en tijd in de kopbalk (Europe/Amsterdam). */
+export function teletextClock(now: Date = new Date()): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("nl-NL", {
+      timeZone: "Europe/Amsterdam",
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(now)
+      .map((part) => [part.type, part.value]),
+  );
+  const month = String(parts.month ?? "").replace(/\.$/, "");
+  const weekday = String(parts.weekday ?? "").replace(/\.$/, "");
+  return `${weekday} ${parts.day} ${month} ${parts.hour}:${parts.minute}`;
+}
+
+/** "3 berichten" / "1 bericht". */
+export function berichten(count: number): string {
+  return count === 1 ? "1 bericht" : `${count} berichten`;
+}
+
+/** Het vorige en volgende verhaal van een Teletekst-pagina (null aan de uiteinden). */
+export function teletextNeighbours<T extends { id: string }>(
+  items: T[],
+  id: string,
+): { previous: T | null; next: T | null } {
+  const index = items.findIndex((item) => item.id === id);
+  if (index < 0) return { previous: null, next: null };
+  return { previous: items[index - 1] ?? null, next: items[index + 1] ?? null };
+}
+
+const ABBREVIATIONS = new Set(["dr", "mr", "ir", "prof", "drs", "nr", "st", "bijv", "enz", "o.a", "vs"]);
+
+/** De korte samenvatting in alinea's van hooguit twee zinnen (voelt rustiger dan één blok). */
+export function briefParagraphs(brief: string | null | undefined, perParagraph = 2): string[] {
+  const text = (brief ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return [];
+  const sentences: string[] = [];
+  for (const piece of text.split(/(?<=[.!?…]["'”’)]*)\s+(?=["'“‘(]?[A-Z0-9])/)) {
+    const last = sentences.at(-1);
+    const word = (last ?? "").split(" ").at(-1)?.replace(/[.!?…"'”’)]+$/, "").toLowerCase() ?? "";
+    if (last && last.endsWith(".") && (word.length === 1 || ABBREVIATIONS.has(word))) {
+      sentences[sentences.length - 1] = `${last} ${piece}`;
+    } else {
+      sentences.push(piece);
+    }
+  }
+  const paragraphs: string[] = [];
+  for (let i = 0; i < sentences.length; i += perParagraph)
+    paragraphs.push(sentences.slice(i, i + perParagraph).join(" "));
+  return paragraphs;
 }

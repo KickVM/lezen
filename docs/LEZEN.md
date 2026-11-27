@@ -119,21 +119,45 @@ woord (*econom* vindt *economische*).
 
 ## Weergaven, thema en PWA
 
-- **Voor jou** (gerangschikt, ongelezen, laatste drie dagen), **Nieuwste**, **Per krant**,
-  **Later lezen** en **Gelezen**. Tabblad, zoekterm en gekozen krant staan in de URL.
+- **Voor jou** (gerangschikt, ongelezen, laatste drie dagen), **Teletekst**, **Nieuwste**,
+  **Per krant**, **Later lezen** en **Gelezen**. Tabblad, zoekterm en gekozen krant staan in de URL.
 - **Zoeken** ondersteunt woorden in titel, intro, krant, sectie of auteur, en een datum of
   periode (`23-11-2026`, `nov 2026`) op de publicatiedatum.
 - Licht, donker en systeemthema; bruikbaar op desktop en telefoon, volledig met het
   toetsenbord te bedienen en installeerbaar als PWA (de service worker cached geen `/api/`-antwoorden).
 
+### Teletekst
+
+De weergave **Teletekst** (`/?tab=teletext`, ook als knop in de kop en in de ondernavigatie) toont
+alleen de belangrijkste koppen van nu, met per verhaal een kort, beknopt stuk tekst.
+
+- **Selectie** (`GET /api/reading/articles?view=teletext`, `score_teletext` in `reading/score.py`,
+  gewone rekenkunde zonder taalmodel): de afgelopen 24 uur, of 48 uur als er minder dan vijf
+  belangrijke verhalen zijn. Een verhaal is belangrijk bij meerdere kranten, een NOS Teletekst-bron,
+  de bovenste plek van een feed, een voorpagina-sectie bij de top vier, of een eigen interesse bij
+  de top vier. Verborgen en gedempte verhalen vallen af; gelezen verhalen blijven staan, zodat de
+  paginanummers stabiel blijven. Maximaal 15 verhalen als pagina 102 t/m 116, op nieuwsbelang
+  (halveringstijd ongeveer 10 uur). Bij minder dan drie belangrijke verhalen (een kleine blog) toont
+  Lezen de beste acht recente verhalen. Het antwoord bevat `page_number` en `brief`.
+- **Samenvatting** (`teletext_brief` in `reading/teletext.py`): maximaal ongeveer 360 tekens en vier
+  zinnen, afgekapt op een zinsgrens. Bron: de intro van de feed, anders de intro van een andere
+  krant over hetzelfde verhaal, anders de eerste alinea's van de volledige tekst.
+- **Pagina 101** heeft een kopbalk (`101 TELETEKST`, datum en tijd, aantal berichten) en een
+  schakelaar tussen **Koppen (101)** en **Kort nieuws**. **Pagina 102-116** toont de kop, de
+  samenvatting, de bronnen en het belang, met **Volledig artikel** (de gewone leesdialoog), Later
+  lezen en Gelezen, en een bladerbalk (101 Overzicht, Vorige, Volgende; pijl links/rechts en Escape).
+- Eigen kleurtokens `--tt-*` in `globals.css`: donker met gele koppen en cyaan paginanummers, licht
+  met een donkerblauwe kopbalk en blauwe paginanummers.
+
 ### Telefoon (iPhone, website en PWA)
 
 De telefoonweergave geldt tot 720 px breed en is ontworpen voor een iPhone 13 (390 × 844 CSS-px).
 
-- **Navigatie**: een vaste ondernavigatie onderaan met de zes bestemmingen Voor jou, Nieuwste,
-  Per krant, Later lezen, Gelezen en Instellingen (`components/mobile-nav.tsx`, logica in
-  `lib/navigation.ts`). De kop toont alleen merk en een menu (thema en uitloggen). Op een computer
-  blijven de kop-navigatie en de weergavebalk zoals ze waren.
+- **Navigatie**: een vaste ondernavigatie onderaan met de zes leesweergaven Voor jou, Teletekst,
+  Nieuwste, Per krant, Later lezen en Gelezen (`components/mobile-nav.tsx`, logica in
+  `lib/navigation.ts`). De kop toont merk, een Instellingen-knop (44 × 44, `aria-label`) en een
+  menu (Instellingen, thema en uitloggen). Op een computer staan Lezen, Teletekst en Instellingen
+  in de kop en blijft de weergavebalk met alle zes weergaven bestaan.
 - **Veilige randen**: het viewport heeft `viewport-fit=cover`; de kop, ondernavigatie, leesweergave en
   het inlogscherm houden rekening met `env(safe-area-inset-*)` (de variabelen `--safe-*` in
   `globals.css`). Hoogtes gebruiken `100dvh`, zodat de Safari-adresbalk niets afknipt.

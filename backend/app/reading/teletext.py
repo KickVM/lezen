@@ -9,16 +9,23 @@ later, so the identity of an item is the page number plus its headline.
 import html
 import json
 import re
+from itertools import chain
 from urllib.parse import urlsplit
 
 from app.reading import net
 from app.reading.feeds import FeedError
+from app.reading.text import fold
 
 BASE = "https://teletekst-data.nos.nl/json/"
 INDEX = "101"
 MAX_PAGES = 12
 GRAPHICS = re.compile("[-]")  # mosaic graphics in the private use area
 HEADLINE = re.compile(r"^\s*(.+?)[\s.]*\s(\d{3})\s*$")
+BRIEF_LIMIT = 360
+BRIEF_SENTENCES = 4
+BRIEF_PARAGRAPHS = 2
+SENTENCE_END = re.compile(r"[.!?…][\"'”’)]*\s+(?=[\"'“‘(]?[A-Z0-9])")
+ABBREVIATIONS = {"dr", "mr", "ir", "prof", "drs", "nr", "st", "bijv", "enz", "o.a", "m.b.t", "vs"}
 
 
 def page_text(content):
@@ -105,3 +112,82 @@ def fetch(download=None, now=None):
     if not items:
         raise FeedError("invalid")
     return items
+
+
+def sentences(text):
+    """Split on a sentence end followed by a capital; initials and abbreviations stay together."""
+    result, start = [], 0
+    for match in SENTENCE_END.finditer(text):
+        before = text[start : match.start() + 1]
+        last = before.rsplit(" ", 1)[-1].rstrip(".!?…\"'”’)").lower()
+        if match.group(0)[0] == "." and (len(last) == 1 or last in ABBREVIATIONS):
+            continue
+        result.append(text[start : match.start() + 1].strip())
+        start = match.end()
+    if text[start:].strip():
+        result.append(text[start:].strip())
+    return result
+
+
+def strip_title(text, titles):
+    """Remove a repeat of a headline at the start of the text."""
+    for title in sorted((t for t in titles if t), key=len, reverse=True):
+        folded, wanted = fold(text), fold(title).strip(" .:-–…")
+        if wanted and folded.startswith(wanted) and len(folded) == len(text):
+            rest = text[len(wanted) :]
+            if not rest or not rest[0].isalnum():
+                remainder = re.sub(r"^[\s.:;,\-–—…]+", "", rest).strip()
+                # A lowercase continuation means the headline was only the start of a sentence.
+                return text if remainder[:1].islower() else remainder
+    return text
+
+
+def shorten(text, limit=BRIEF_LIMIT, max_sentences=BRIEF_SENTENCES):
+    """At most a few short sentences, ending on a sentence boundary (or a word, with …)."""
+    chosen = []
+    for sentence in sentences(text):
+        candidate = " ".join(chosen + [sentence])
+        if chosen and (len(candidate) > limit or len(chosen) >= max_sentences):
+            break
+        chosen.append(sentence)
+        if len(candidate) > limit:
+            break
+    result = " ".join(chosen)
+    if len(result) > limit:
+        result = result[: limit - 1].rsplit(" ", 1)[0].rstrip(",;:.-– ") + "…"
+    return result
+
+
+def body_text(article, body_getter):
+    """The first one or two text paragraphs of a full text (empty when there is none)."""
+    if getattr(article, "body_status", None) != "full":
+        return ""
+    if body_getter is None:
+        from app.reading import fulltext  # imported late: fulltext imports this module
+
+        body_getter = fulltext.body_of
+    paragraphs = []
+    for block in body_getter(article) or []:
+        if not isinstance(block, dict) or block.get("type") != "p":
+            continue
+        text = re.sub(r"\s+", " ", str(block.get("text") or "")).strip()
+        if len(text) >= 40:
+            paragraphs.append(text)
+        if len(paragraphs) >= BRIEF_PARAGRAPHS:
+            break
+    return " ".join(paragraphs)
+
+
+def teletext_brief(articles, lead, *, body_getter=None):
+    """A short Dutch summary of a story: the intro, else an intro of another article of the
+    story, else the first paragraphs of the full text. Empty when there is nothing to show."""
+    members = [lead] + [a for a in articles if a is not lead]
+    titles = [a.title for a in members]
+    candidates = chain(
+        (a.summary for a in members), (body_text(a, body_getter) for a in members)
+    )
+    for candidate in candidates:
+        text = strip_title(re.sub(r"\s+", " ", html.unescape(candidate or "")).strip(), titles)
+        if len(text) >= 20:
+            return shorten(text)
+    return ""

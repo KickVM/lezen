@@ -1,21 +1,22 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { BookmarkPlus, Check, Clock, Newspaper, Settings, Sparkles, type LucideIcon } from "lucide-react";
-import { activeNavId, navItems, type NavId } from "@/lib/navigation";
+import { BookmarkPlus, Check, Clock, Newspaper, Sparkles, Tv, type LucideIcon } from "lucide-react";
+import type { ReadingView } from "@/lib/reading";
+import { activeNavId, navItems } from "@/lib/navigation";
 
-const ICONS: Record<NavId, LucideIcon> = {
+const ICONS: Record<ReadingView, LucideIcon> = {
   foryou: Sparkles,
+  teletext: Tv,
   latest: Clock,
   sources: Newspaper,
   saved: BookmarkPlus,
   read: Check,
-  instellingen: Settings,
 };
 
 /**
- * Vaste ondernavigatie voor de telefoon (zichtbaar tot 720 px breed): alle
- * hoofdweergaven binnen duimbereik, met ruimte voor de home-indicator.
+ * Vaste ondernavigatie voor de telefoon (zichtbaar tot 720 px breed): de zes leesweergaven
+ * binnen duimbereik, met ruimte voor de home-indicator. Instellingen staat als knop in de kop.
  * Op een computer staat dezelfde navigatie in de kop en de weergavebalk.
  */
 export function MobileNav() {
@@ -30,7 +31,7 @@ export function MobileNav() {
           <Link
             key={id}
             href={href}
-            replace={pathname === "/" && id !== "instellingen"}
+            replace={pathname === "/"}
             aria-current={active === id ? "page" : undefined}
           >
             <Icon size={22} aria-hidden="true" />

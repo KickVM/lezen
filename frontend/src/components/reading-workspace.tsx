@@ -13,6 +13,7 @@ import {
   Search,
   Sparkles,
   ThumbsDown,
+  Tv,
   Undo2,
 } from "lucide-react";
 import { api, send } from "@/lib/api";
@@ -38,12 +39,14 @@ import {
 import { PageHeader } from "./ui/page-header";
 import { EmptyState } from "./ui/empty-state";
 import { Dialog } from "./ui/dialog";
+import { TeletextView } from "./teletext-view";
 
 const PAGE = 30;
 const errorText = (e: unknown) =>
   e instanceof Error ? e.message : "Dit is niet gelukt. Probeer opnieuw.";
 const viewIcons: Record<ReadingView, typeof Sparkles> = {
   foryou: Sparkles,
+  teletext: Tv,
   latest: Clock,
   sources: Newspaper,
   saved: BookmarkPlus,
@@ -51,6 +54,7 @@ const viewIcons: Record<ReadingView, typeof Sparkles> = {
 };
 const emptyText: Record<ReadingView, string> = {
   foryou: "Je bent bij. Nieuwe artikelen verschijnen hier vanzelf.",
+  teletext: "Er zijn nu geen belangrijke koppen. Kies Nu verversen of kom later terug.",
   latest: "Nog geen artikelen opgehaald. Kies Nu verversen.",
   sources: "Geen artikelen van deze bron in de afgelopen dertig dagen.",
   saved: "Bewaar artikelen met Later lezen; ze blijven hier staan.",
@@ -62,6 +66,17 @@ function articlesAddress(view: ReadingView, query: string, sourceId: string, off
   if (query.trim()) params.set("q", query.trim());
   if (sourceId) params.set("source_id", sourceId);
   return `/reading/articles?${params}`;
+}
+
+/** The server answers a state change with the plain story; keep what the list view added. */
+function keepRanking(saved: Story, story: Story): Story {
+  return {
+    ...saved,
+    score: story.score,
+    reasons: story.reasons,
+    page_number: story.page_number,
+    brief: story.brief,
+  };
 }
 
 /** Lezen: articles from all newspapers and newsletters, the best ones first. */
@@ -160,7 +175,7 @@ export function ReadingWorkspace() {
           ? { action, opened_article_id: openedArticleId }
           : { action, version: story.version }),
       );
-      replace({ ...saved, score: story.score, reasons: story.reasons });
+      replace(keepRanking(saved, story));
       if (!data?.items.some((item) => item.id === story.id)) setReload((r) => r + 1);
       if (undo)
         setNotice({
@@ -172,7 +187,7 @@ export function ReadingWorkspace() {
                 : action === "unsave"
                   ? "Uit Later lezen gehaald."
                   : "Bijgewerkt.",
-          undo: () => void act({ ...saved, score: story.score, reasons: story.reasons }, undo),
+          undo: () => void act(keepRanking(saved, story), undo),
         });
       return saved;
     } catch (e) {
@@ -243,7 +258,11 @@ export function ReadingWorkspace() {
     <>
       <PageHeader
         title="Lezen"
-        description="Artikelen van je kranten en nieuwsbrieven, de interessantste bovenaan."
+        description={
+          view === "teletext"
+            ? "De belangrijkste koppen van nu, kort en beknopt, op de Teletekst-manier."
+            : "Artikelen van je kranten en nieuwsbrieven, de interessantste bovenaan."
+        }
         lead={
           <nav className="desk-navigation reading-views" aria-label="Weergaven van Lezen">
             {READING_VIEWS.map(([id, label]) => {
@@ -348,17 +367,27 @@ export function ReadingWorkspace() {
           </p>
         ) : items.length === 0 ? (
           <EmptyState
-            icon={view === "foryou" ? Sparkles : Newspaper}
+            icon={view === "foryou" ? Sparkles : view === "teletext" ? Tv : Newspaper}
             title={query ? "Niets gevonden" : "Geen artikelen"}
             description={query ? "Probeer een ander woord." : emptyText[view]}
             compact
           />
         ) : (
           <>
-            <p className="muted reading-count">
-              {data?.total === 1 ? "1 verhaal" : `${data?.total ?? 0} verhalen`}
-              {view === "foryou" && " · gerangschikt op jouw interesses en belang"}
-            </p>
+            {view !== "teletext" && (
+              <p className="muted reading-count">
+                {data?.total === 1 ? "1 verhaal" : `${data?.total ?? 0} verhalen`}
+                {view === "foryou" && " · gerangschikt op jouw interesses en belang"}
+              </p>
+            )}
+            {view === "teletext" ? (
+              <TeletextView
+                items={items}
+                readerOpen={readerId !== null}
+                onOpenReader={(story) => openReader(story)}
+                onAction={(story, action) => void act(story, action)}
+              />
+            ) : (
             <ol className="reading-list" aria-busy={loading}>
               {items.map((story) => (
                 <li key={story.id}>
@@ -372,7 +401,8 @@ export function ReadingWorkspace() {
                 </li>
               ))}
             </ol>
-            {data && items.length < data.total && (
+            )}
+            {view !== "teletext" && data && items.length < data.total && (
               <button
                 className="desk-secondary reading-more"
                 onClick={() => void loadMore()}

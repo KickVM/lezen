@@ -1,15 +1,20 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import { LogOut, MoreHorizontal } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { LogOut, MoreHorizontal, Settings } from "lucide-react";
+import { SETTINGS_HREF } from "@/lib/navigation";
 import { logout } from "@/lib/session";
 import { ThemeToggle } from "../theme-toggle";
 
-/** Menu voor op de telefoon: thema en uitloggen. Op een computer staan die in de kop. */
+/** Menu voor op de telefoon: Instellingen, thema en uitloggen. Op een computer staan die in de kop. */
 export function MoreMenu({ userName }: { userName?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const panelId = useId();
+  const pathname = usePathname();
+  const settingsActive = pathname === SETTINGS_HREF || pathname.startsWith(`${SETTINGS_HREF}/`);
 
   useEffect(() => {
     if (!open) return;
@@ -46,6 +51,13 @@ export function MoreMenu({ userName }: { userName?: string }) {
       {open && (
         <div className="more-menu-panel" id={panelId}>
           {userName && <p className="more-menu-user">Ingelogd als {userName}</p>}
+          <Link
+            href={SETTINGS_HREF}
+            aria-current={settingsActive ? "page" : undefined}
+            onClick={() => setOpen(false)}
+          >
+            <Settings size={16} aria-hidden="true" /> Instellingen
+          </Link>
           <ThemeToggle />
           <hr />
           <button

@@ -1,25 +1,50 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { LogOut, Newspaper, Settings } from "lucide-react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { LogOut, Newspaper, Settings, Tv, type LucideIcon } from "lucide-react";
 import { Suspense, type ReactNode } from "react";
+import { headerLinks, SETTINGS_HREF } from "@/lib/navigation";
 import { logout } from "@/lib/session";
 import { MobileNav } from "./mobile-nav";
 import { ThemeToggle } from "./theme-toggle";
 import { MoreMenu } from "./ui/more-menu";
 
-const LINKS = [
-  { href: "/", label: "Lezen", Icon: Newspaper },
-  { href: "/instellingen", label: "Instellingen", Icon: Settings },
-] as const;
+const ICONS: Record<ReturnType<typeof headerLinks>[number]["key"], LucideIcon> = {
+  lezen: Newspaper,
+  teletekst: Tv,
+  instellingen: Settings,
+};
+
+function HeaderNavLinks({ tab }: { tab: string | null }) {
+  const pathname = usePathname();
+  return (
+    <nav className="app-nav" aria-label="Hoofdnavigatie">
+      {headerLinks(pathname, tab).map(({ key, label, href, current }) => {
+        const Icon = ICONS[key];
+        return (
+          <Link key={key} href={href} aria-current={current ? "page" : undefined}>
+            <Icon size={16} aria-hidden="true" />
+            {label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Leest ?tab= zodat Teletekst en Lezen elk hun eigen actieve stand hebben (binnen <Suspense>). */
+function HeaderNav() {
+  return <HeaderNavLinks tab={useSearchParams().get("tab")} />;
+}
 
 /**
  * Rustige kop met navigatie, thema en gebruiker rond de paginainhoud. Op de
- * telefoon vervangt een vaste ondernavigatie de navigatie in de kop en staan
- * thema en uitloggen in het menu rechtsboven.
+ * telefoon vervangt een vaste ondernavigatie de navigatie in de kop, staat
+ * Instellingen als knop rechtsboven en zitten thema en uitloggen in het menu.
  */
 export function AppShell({ userName, children }: { userName: string; children: ReactNode }) {
   const pathname = usePathname();
+  const settingsActive = pathname === SETTINGS_HREF || pathname.startsWith(`${SETTINGS_HREF}/`);
   return (
     <div className="app-shell">
       <a className="skip-link" href="#inhoud">
@@ -32,17 +57,9 @@ export function AppShell({ userName, children }: { userName: string; children: R
             <img src="/icons/icon.svg" alt="" width={28} height={28} />
             <span>Lezen</span>
           </Link>
-          <nav className="app-nav" aria-label="Hoofdnavigatie">
-            {LINKS.map(({ href, label, Icon }) => {
-              const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
-              return (
-                <Link key={href} href={href} aria-current={active ? "page" : undefined}>
-                  <Icon size={16} aria-hidden="true" />
-                  {label}
-                </Link>
-              );
-            })}
-          </nav>
+          <Suspense fallback={<HeaderNavLinks tab={null} />}>
+            <HeaderNav />
+          </Suspense>
           <div className="app-header-tools">
             <ThemeToggle compact />
             <span className="app-user">{userName}</span>
@@ -50,6 +67,14 @@ export function AppShell({ userName, children }: { userName: string; children: R
               <LogOut size={15} aria-hidden="true" /> Uitloggen
             </button>
           </div>
+          <Link
+            className="app-settings-link icon-button"
+            href={SETTINGS_HREF}
+            aria-label="Instellingen"
+            aria-current={settingsActive ? "page" : undefined}
+          >
+            <Settings size={20} aria-hidden="true" />
+          </Link>
           <MoreMenu userName={userName} />
         </div>
       </header>

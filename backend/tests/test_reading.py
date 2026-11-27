@@ -24,7 +24,9 @@ from app.reading import (
     text,
 )
 from app.reading import router as reading_router
+from app.reading.fulltext import body_context
 from app.reading.models import ReadingArticle, ReadingProfile, ReadingSource
+from app.reading.security import seal
 from app.reading.store import FUTURE, aware, cleanup, store_items
 from app.users.models import User, utcnow
 from app.users.privacy import privacy_export
@@ -1121,3 +1123,321 @@ def test_store_items_updates_published_at_when_newer():
         db.flush()
         assert aware(row.published_at) <= aware(now) + FUTURE
         assert aware(row.published_at) == aware(now)
+
+
+# ---------- Teletekst-weergave ----------
+
+
+def test_score_teletext_weighs_news_importance():
+    now = utcnow()
+    profile = SimpleNamespace(interests=["klimaat"], muted=["voetbal"], weights={})
+
+    def rate(articles, **extra):
+        return score.score_teletext(articles, extra.get("profile", profile), set(), now)
+
+    quiet = rate([article()])
+    assert quiet["important"] is False and quiet["reasons"] == [] and quiet["muted"] is False
+
+    covered = rate([article(), article(source_id="s2", source_name="Ander")])
+    assert covered["important"] is True and covered["reasons"][0] == "Bij 2 kranten"
+    assert covered["score"] > quiet["score"]
+    also = rate([article(also=[{"name": "Ander"}, {"name": "Derde"}])])
+    assert also["important"] is True and "Bij 3 kranten" in also["reasons"]
+
+    for teletext_item in (
+        article(url="https://nos.nl/teletekst#104"),
+        article(section="Teletekst", url="https://voorbeeld.nl/x"),
+    ):
+        result = rate([teletext_item])
+        assert result["important"] is True and "NOS Teletekst" in result["reasons"]
+
+    # Top of a feed: positions 0 and 1 count as important, position 2 only gives points.
+    assert rate([article(position=0)])["reasons"] == ["Hoofdpunt"]
+    assert rate([article(position=1)])["important"] is True
+    third = rate([article(position=2)])
+    assert third["important"] is False and third["reasons"] == ["Bovenaan"]
+    assert third["score"] > quiet["score"]
+
+    # A front-page section only counts near the top of the feed.
+    assert rate([article(section="Voorpagina", position=4)])["important"] is True
+    assert rate([article(section="Voorpagina", position=5)])["important"] is False
+    assert "Voorpagina" in rate([article(section="Voorpagina", position=4)])["reasons"]
+
+    # Own interests: a small bonus, important only near the top.
+    liked_low = rate([article(title="Nieuw klimaatakkoord", position=5)])
+    liked_high = rate([article(title="Nieuw klimaatakkoord", position=4)])
+    assert liked_low["important"] is False and liked_high["important"] is True
+    assert liked_low["score"] > quiet["score"]
+    assert "Past bij: klimaat" in liked_high["reasons"]
+    assert rate([article(title="Nieuw klimaatakkoord", position=5)], profile=None)["score"] < (
+        liked_low["score"]
+    )
+
+    # Muted terms exclude, even for a big story.
+    muted = rate(
+        [article(title="Voetbal: uitslagen"), article(source_id="s2", source_name="Ander")]
+    )
+    assert muted["muted"] is True and muted["important"] is False
+
+    # Shorter half-life than the personal ranking: about ten hours.
+    fresh = rate([article(published_at=now, position=0)])["score"]
+    older = rate([article(published_at=now - timedelta(hours=10), position=0)])["score"]
+    assert older == pytest.approx(fresh / 2, rel=0.01)
+    foryou_fresh = score.score_story([article(published_at=now, position=0)], profile, set(), now)
+    foryou_old = score.score_story(
+        [article(published_at=now - timedelta(hours=10), position=0)], profile, set(), now
+    )
+    assert older / fresh < foryou_old["score"] / foryou_fresh["score"]
+
+
+def test_teletext_brief_uses_summary_cluster_and_full_text():
+    lead = article(
+        title="Brug over het IJ gaat open",
+        summary="Brug over het IJ gaat open: De nieuwe brug tussen Noord en het centrum gaat "
+        "vandaag open.   Fietsers kunnen er direct overheen.",
+    )
+    assert teletext.teletext_brief([lead], lead) == (
+        "De nieuwe brug tussen Noord en het centrum gaat vandaag open. "
+        "Fietsers kunnen er direct overheen."
+    )
+
+    # Without an intro of its own, the intro of another article in the story is used.
+    bare = article(title="Kabinet wil minder regels", summary="")
+    other = article(
+        title="Minder regels voor bedrijven",
+        summary="Het kabinet wil regels voor bedrijven halveren. Dat staat in een brief.",
+    )
+    assert teletext.teletext_brief([bare, other], bare) == other.summary
+
+    # Without any intro: the first two paragraphs of the full text, short ones skipped.
+    blocks = [
+        {"type": "h", "text": "Tussenkop die niet telt"},
+        {"type": "p", "text": "Kort."},
+        {"type": "p", "text": "De gemeente heeft het plan voor de nieuwe fietsroute goedgekeurd."},
+        {"type": "p", "text": "Aannemers kunnen zich vanaf volgende week inschrijven."},
+        {"type": "p", "text": "Deze derde alinea hoort er niet meer bij in het korte bericht."},
+    ]
+    full = article(title="Fietsroute", summary="", body_status="full")
+    brief = teletext.teletext_brief([full], full, body_getter=lambda a: blocks)
+    assert brief == (
+        "De gemeente heeft het plan voor de nieuwe fietsroute goedgekeurd. "
+        "Aannemers kunnen zich vanaf volgende week inschrijven."
+    )
+    teaser = article(title="Fietsroute", summary="", body_status="teaser")
+    assert teletext.teletext_brief([teaser], teaser, body_getter=lambda a: blocks) == ""
+    assert teletext.teletext_brief([bare], bare) == ""
+    # A summary that only repeats the headline carries no information.
+    echo = article(title="Fietsroute goedgekeurd", summary="Fietsroute goedgekeurd.")
+    assert teletext.teletext_brief([echo], echo) == ""
+    # A headline that starts a longer sentence is not stripped (no sentence starting lowercase).
+    clause = article(title="Chipbedrijf haalt topman terug", summary="Chipbedrijf haalt topman "
+                     "terug, zo meldt het bedrijf. De beurs reageerde direct.")
+    assert teletext.teletext_brief([clause], clause) == clause.summary
+    # Only a whole word counts as a repeat of the headline.
+    near = article(title="Brug", summary="Bruggen in de stad worden de komende jaren vervangen.")
+    assert teletext.teletext_brief([near], near) == near.summary
+
+
+def test_teletext_brief_breaks_on_sentences_and_words():
+    sentence = "Dit is een korte zin over het nieuws van vandaag in de stad."
+    long_text = " ".join([sentence] * 12)
+    lead = article(title="Iets anders", summary=long_text)
+    brief = teletext.teletext_brief([lead], lead)
+    assert len(brief) <= teletext.BRIEF_LIMIT
+    assert brief.endswith(".") and not brief.endswith("…")
+    assert len(teletext.sentences(brief)) <= teletext.BRIEF_SENTENCES
+    assert brief == " ".join([sentence] * 4)
+
+    # Five short sentences: never more than four.
+    short = article(title="X", summary="Een. Twee. Drie. Vier. Vijf. Zes.")
+    assert teletext.teletext_brief([short], short) == "Een. Twee. Drie. Vier."
+
+    # One very long sentence is cut at a word, with an ellipsis, within the limit.
+    words = " ".join(f"woord{i}" for i in range(200))
+    run_on = article(title="Iets", summary=words)
+    cut = teletext.teletext_brief([run_on], run_on)
+    assert cut.endswith("…") and len(cut) <= teletext.BRIEF_LIMIT
+    assert cut[:-1].split(" ")[-1] in words.split(" ")
+
+    # Initials and abbreviations do not end a sentence.
+    names = article(
+        title="Iets",
+        summary="Minister J. de Vries sprak met dr. Jansen over het plan. Daarna volgde een debat.",
+    )
+    assert teletext.sentences(names.summary) == [
+        "Minister J. de Vries sprak met dr. Jansen over het plan.",
+        "Daarna volgde een debat.",
+    ]
+
+
+def insert_story(db, key, title, *, sources=("NOS Nieuws",), position=10, hours=1, **extra):
+    """Add one story (one article per source, sharing a story_key) and return its articles."""
+    rows = []
+    for name in sources:
+        url = f"https://voorbeeld.nl/{name.lower().replace(' ', '-')}/{key}"
+        values = {
+            "user_id": OWNER,
+            "source_name": name,
+            "url": url,
+            "url_hash": url,
+            "title": title,
+            "summary": f"Korte intro bij {title}.",
+            "story_key": key,
+            "position": position,
+            "published_at": utcnow() - timedelta(hours=hours),
+            "topics": [],
+            "also": [],
+            "version": 1,
+        } | extra
+        row = ReadingArticle(**values)
+        db.add(row)
+        rows.append(row)
+    db.commit()
+    return rows
+
+
+def teletext_items(client, query=""):
+    response = client.get(f"/api/reading/articles?view=teletext{query}")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_teletext_view_selects_important_stories_in_24_hours(client, login):
+    login()
+    with SessionLocal() as db:
+        for number in range(17):  # more important stories than the 15 pages
+            insert_story(
+                db, f"groot-{number}", f"Groot nieuws {number}", sources=("NOS Nieuws", "AD"),
+                hours=1 + number,
+            )
+        insert_story(db, "klein", "Klein bericht", position=12, hours=1)
+        insert_story(db, "verborgen", "Verborgen nieuws", sources=("NOS Nieuws", "AD"), hours=1,
+                     hidden_at=utcnow())
+        insert_story(db, "voetbal", "Voetbal: grote uitslag", sources=("NOS Nieuws", "AD"), hours=1)
+        insert_story(db, "gelezen", "Gelezen groot nieuws", sources=("NOS Nieuws", "AD"), hours=2,
+                     read_at=utcnow())
+        insert_story(db, "oud", "Groot nieuws van gisteren", sources=("NOS Nieuws", "AD"),
+                     hours=30)
+        db.add(ReadingProfile(user_id=OWNER, interests=[], muted=["voetbal"], weights={}))
+        db.commit()
+
+    data = teletext_items(client)
+    items = data["items"]
+    assert data["total"] == 15 and len(items) == 15 == reading_router.TELETEXT_LIMIT
+    assert [i["page_number"] for i in items] == list(range(102, 117))
+    titles = [i["title"] for i in items]
+    assert not {"Klein bericht", "Verborgen nieuws", "Voetbal: grote uitslag"} & set(titles)
+    assert "Groot nieuws van gisteren" not in titles  # five or more important stories in 24 hours
+    assert "Gelezen groot nieuws" in titles  # read stories keep their page number
+    assert next(i for i in items if i["title"] == "Gelezen groot nieuws")["read"] is True
+    scores = [i["score"] for i in items]
+    assert scores == sorted(scores, reverse=True)
+    assert all(i["brief"] == f"Korte intro bij {i['title']}." for i in items)
+    assert all("Bij 2 kranten" in i["reasons"] for i in items)
+    assert {s["name"] for s in items[0]["sources"]} == {"NOS Nieuws", "AD"}
+
+    # Paging keeps the page numbers.
+    second = teletext_items(client, "&offset=13&limit=5")
+    assert [i["page_number"] for i in second["items"]] == [115, 116]
+    assert second["total"] == 15
+
+    # The other views do not carry the Teletekst fields.
+    for view in ("foryou", "latest"):
+        other = client.get(f"/api/reading/articles?view={view}").json()["items"]
+        assert other and all("page_number" not in i and "brief" not in i for i in other)
+
+    found = teletext_items(client, "&q=gelezen")["items"]
+    assert [i["title"] for i in found] == ["Gelezen groot nieuws"]
+    assert found[0]["page_number"] == 102
+
+
+def test_teletext_view_falls_back_to_48_hours_and_quiet_feeds(client, login):
+    login()
+    with SessionLocal() as db:
+        insert_story(db, "a", "Nieuw bericht A", sources=("NOS Nieuws", "AD"), hours=1)
+        insert_story(db, "b", "Nieuw bericht B", position=0, hours=2)
+        insert_story(db, "c", "Van gisteren C", sources=("NOS Nieuws", "AD"), hours=30)
+        insert_story(db, "d", "Van gisteren D", sources=("NOS Nieuws", "AD"), hours=40)
+        insert_story(db, "e", "Van eergisteren E", sources=("NOS Nieuws", "AD"), hours=60)
+        insert_story(db, "f", "Kleine blog F", position=9, hours=3)
+    titles = [i["title"] for i in teletext_items(client)["items"]]
+    assert set(titles) == {
+        "Nieuw bericht A",
+        "Nieuw bericht B",
+        "Van gisteren C",
+        "Van gisteren D",
+    }
+
+    # Fewer than three important stories even in 48 hours: the best recent stories instead.
+    with SessionLocal() as db:
+        for row in db.scalars(select(ReadingArticle)):
+            db.delete(row)
+        db.commit()
+        for number in range(11):
+            insert_story(db, f"blog-{number}", f"Blogbericht {number}", position=5 + number,
+                         hours=1 + number)
+        insert_story(db, "blog-oud", "Oud blogbericht", position=5, hours=100)
+        insert_story(db, "blog-verborgen", "Verborgen blog", position=5, hours=1,
+                     hidden_at=utcnow())
+    data = teletext_items(client)
+    assert len(data["items"]) == reading_router.TELETEXT_QUIET_LIMIT == 8
+    assert [i["page_number"] for i in data["items"]] == list(range(102, 110))
+    titles = {i["title"] for i in data["items"]}
+    assert "Oud blogbericht" not in titles and "Verborgen blog" not in titles
+    assert "Blogbericht 0" in titles
+
+
+def test_teletext_view_shows_teletext_source_and_full_text_brief(client, login):
+    login()
+    with SessionLocal() as db:
+        insert_story(
+            db, "tt", "Brug over het IJ gaat open", sources=("NOS Teletekst",), position=11,
+            hours=1, url="https://nos.nl/teletekst#104", url_hash="tt104", summary="",
+        )
+        full = insert_story(
+            db, "volledig", "Gemeente keurt fietsroute goed", sources=("AD", "NOS Nieuws"),
+            hours=2, summary="",
+        )[0]
+        full.body_status = "full"
+        full.body_words = 120
+        full.body_ciphertext = seal(
+            {
+                "blocks": [
+                    {"type": "p", "text": text}
+                    for text in (
+                        "De gemeente heeft het plan voor de fietsroute goedgekeurd.",
+                        "Aannemers kunnen zich vanaf volgende week inschrijven.",
+                        "Een derde alinea blijft buiten de korte samenvatting.",
+                    )
+                ]
+            },
+            OWNER,
+            body_context(full.id),
+        )
+        db.commit()
+    items = teletext_items(client)["items"]
+    by_title = {i["title"]: i for i in items}
+    assert "NOS Teletekst" in by_title["Brug over het IJ gaat open"]["reasons"]
+    assert by_title["Brug over het IJ gaat open"]["brief"] == ""
+    assert by_title["Gemeente keurt fietsroute goed"]["brief"] == (
+        "De gemeente heeft het plan voor de fietsroute goedgekeurd. "
+        "Aannemers kunnen zich vanaf volgende week inschrijven."
+    )
+
+
+def test_teletext_view_requires_login_and_is_private(client, login):
+    assert client.get("/api/reading/articles?view=teletext").status_code == 401
+    login()
+    with SessionLocal() as db:
+        db.add(
+            User(
+                id="ander",
+                email="ander@voorbeeld.nl",
+                name="Ander",
+                password_hash=hasher.hash("een-ander-wachtwoord"),
+                is_active=True,
+            )
+        )
+        db.commit()
+        insert_story(db, "x", "Nieuws van een ander", sources=("NOS Nieuws", "AD"), user_id="ander")
+    assert teletext_items(client)["items"] == []

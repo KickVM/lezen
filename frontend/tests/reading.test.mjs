@@ -2,8 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   READING_VIEWS,
+  TELETEXT_INDEX,
   ago,
   applyAction,
+  berichten,
+  briefParagraphs,
   catalogGroups,
   groupSources,
   isReadingView,
@@ -12,6 +15,9 @@ import {
   sourceLine,
   staysInView,
   storyLinks,
+  teletextClock,
+  teletextNeighbours,
+  teletextPage,
 } from "../src/lib/reading.ts";
 
 const story = {
@@ -38,12 +44,13 @@ const story = {
   reasons: [],
 };
 
-test("views: five tabs with Voor jou first", () => {
+test("views: six tabs with Voor jou first and Teletekst right after it", () => {
   assert.deepEqual(
     READING_VIEWS.map(([, label]) => label),
-    ["Voor jou", "Nieuwste", "Per krant", "Later lezen", "Gelezen"],
+    ["Voor jou", "Teletekst", "Nieuwste", "Per krant", "Later lezen", "Gelezen"],
   );
   assert.ok(isReadingView("saved"));
+  assert.ok(isReadingView("teletext"));
   assert.ok(!isReadingView("onbekend"));
 });
 
@@ -91,6 +98,45 @@ test("actions update a story and decide whether it stays in a view", () => {
   assert.equal(staysInView(applyAction(saved, "unsave"), "saved"), false);
   assert.equal(staysInView(applyAction(story, "hide"), "latest"), false);
   assert.equal(staysInView(applyAction(saved, "hide"), "saved"), true);
+});
+
+test("Teletekst keeps read stories (stable page numbers) but drops hidden ones", () => {
+  assert.equal(staysInView(applyAction(story, "read"), "teletext"), true);
+  assert.equal(staysInView(applyAction(story, "save"), "teletext"), true);
+  assert.equal(staysInView(applyAction(story, "hide"), "teletext"), false);
+});
+
+test("Teletekst page numbers follow the server and start at 102", () => {
+  assert.equal(TELETEXT_INDEX, 101);
+  assert.equal(teletextPage({ page_number: 107 }, 0), 107);
+  assert.equal(teletextPage({}, 0), 102);
+  assert.equal(teletextPage({ page_number: null }, 14), 116);
+  assert.equal(berichten(1), "1 bericht");
+  assert.equal(berichten(12), "12 berichten");
+});
+
+test("the Teletekst header shows Dutch date and time in Amsterdam", () => {
+  assert.match(teletextClock(new Date("2026-11-27T14:42:00Z")), /^vr 27 nov 15:42$/);
+  assert.match(teletextClock(new Date("2026-07-03T22:05:00Z")), /^za 4 jul 00:05$/);
+});
+
+test("browsing from page to page stops at the first and last story", () => {
+  const items = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.deepEqual(teletextNeighbours(items, "a"), { previous: null, next: items[1] });
+  assert.deepEqual(teletextNeighbours(items, "b"), { previous: items[0], next: items[2] });
+  assert.deepEqual(teletextNeighbours(items, "c"), { previous: items[1], next: null });
+  assert.deepEqual(teletextNeighbours(items, "x"), { previous: null, next: null });
+});
+
+test("a brief splits into short paragraphs without breaking abbreviations", () => {
+  assert.deepEqual(briefParagraphs(""), []);
+  assert.deepEqual(briefParagraphs(null), []);
+  assert.deepEqual(briefParagraphs("Een. Twee. Drie. Vier. Vijf."), ["Een. Twee.", "Drie. Vier.", "Vijf."]);
+  assert.deepEqual(briefParagraphs("Een. Twee. Drie. Vier.", 4), ["Een. Twee. Drie. Vier."]);
+  assert.deepEqual(
+    briefParagraphs("Minister J. Jansen sprak met dr. De Vries over het plan. Daarna volgde een debat. Klaar."),
+    ["Minister J. Jansen sprak met dr. De Vries over het plan. Daarna volgde een debat.", "Klaar."],
+  );
 });
 
 test("catalog groups keep the publisher order", () => {

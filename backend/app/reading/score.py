@@ -15,6 +15,8 @@ from app.reading.text import fold, term_matches
 
 HALF_LIFE_HOURS = 18
 LONG_HALF_LIFE_HOURS = 36
+TELETEXT_HALF_LIFE_HOURS = 10
+TELETEXT_URL_PREFIX = "https://nos.nl/teletekst#"
 WEIGHT_LIMIT = 5.0
 MAX_WEIGHTS = 400
 FRONT_SECTIONS = {"voorpagina", "home", "homepage", "top", "headlines", "frontpage"}
@@ -88,23 +90,34 @@ def aware(value):
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
-def score_story(articles, profile, subscribed, now):
-    """{"score", "reasons", "muted"} for a story; ``articles`` all share one story_key."""
-    lead = articles[0]
-    weights = (profile.weights if profile else None) or {}
-    interests = (profile.interests if profile else None) or []
-    muted_terms = (profile.muted if profile else None) or []
+def story_names(articles):
+    """The distinct names of the sources that carry this story."""
     names = {a.source_name for a in articles}
     for article in articles:
         names.update(item.get("name", "") for item in (article.also or []))
     names.discard("")
-    haystack = fold(
+    return names
+
+
+def story_haystack(articles):
+    lead = articles[0]
+    return fold(
         " ".join(
             [a.title for a in articles]
             + [lead.summary or "", lead.section or ""]
             + [str(t) for t in lead.topics or []]
         )
     )
+
+
+def score_story(articles, profile, subscribed, now):
+    """{"score", "reasons", "muted"} for a story; ``articles`` all share one story_key."""
+    lead = articles[0]
+    weights = (profile.weights if profile else None) or {}
+    interests = (profile.interests if profile else None) or []
+    muted_terms = (profile.muted if profile else None) or []
+    names = story_names(articles)
+    haystack = story_haystack(articles)
     reasons = []  # (points, text)
     total = 0.0
 
@@ -176,4 +189,76 @@ def score_story(articles, profile, subscribed, now):
         "score": round(value, 4),
         "reasons": [text for points, text in reasons if points >= 0.3][:3],
         "muted": muted,
+    }
+
+
+def is_teletext_article(article):
+    url = getattr(article, "url", None) or ""
+    return url.startswith(TELETEXT_URL_PREFIX) or fold(article.section).strip() == "teletekst"
+
+
+def score_teletext(articles, profile, subscribed, now):
+    """News importance of a story for the Teletekst view.
+
+    Returns {"score", "reasons", "muted", "important"}. Unlike ``score_story`` this is about
+    what is news, not about taste: several newspapers, NOS Teletekst, the top of a feed and
+    front-page sections count most. Own interests give a small bonus; muted terms exclude the
+    story. ``important`` is true only for stories that are really big or clearly placed high.
+    """
+    interests = (profile.interests if profile else None) or []
+    muted_terms = (profile.muted if profile else None) or []
+    haystack = story_haystack(articles)
+    reasons = []  # (points, text)
+    total = 0.0
+
+    count = len(story_names(articles))
+    if count >= 2:
+        points = 1.5 * math.log2(count) + 0.5
+        total += points
+        reasons.append((points, f"Bij {count} kranten"))
+
+    teletext = any(is_teletext_article(a) for a in articles)
+    if teletext:
+        total += 2.0
+        reasons.append((2.0, "NOS Teletekst"))
+
+    best = min(articles, key=lambda a: a.position)
+    if best.position <= 2:
+        points = (1.2, 0.8, 0.5)[best.position]
+        total += points
+        reasons.append((points, "Hoofdpunt" if best.position <= 1 else "Bovenaan"))
+
+    front = teletext or any(
+        fold(a.section).strip() in FRONT_SECTIONS | {"teletekst"} for a in articles
+    )
+    if front:
+        total += 0.6
+        if best.position <= 4 and not teletext:
+            reasons.append((0.6, "Voorpagina"))
+
+    matched = [term for term in interests if term_matches(term, haystack)]
+    if matched:
+        total += 0.5
+        reasons.append((0.5, "Past bij: " + ", ".join(matched[:3])))
+    muted = any(term_matches(term, haystack) for term in muted_terms)
+
+    important = (
+        count >= 2
+        or teletext
+        or best.position <= 1
+        or (front and best.position <= 4)
+        or (bool(matched) and best.position <= 4)
+    )
+
+    newest = max(aware(a.published_at) for a in articles)
+    hours = max(0.0, (now - newest).total_seconds() / 3600)
+    value = max(0.1, 1.0 + total) * 0.5 ** (hours / TELETEXT_HALF_LIFE_HOURS)
+    if muted:
+        value *= 0.05
+    reasons.sort(key=lambda r: r[0], reverse=True)
+    return {
+        "score": round(value, 4),
+        "reasons": [text for points, text in reasons if points >= 0.3][:3],
+        "muted": muted,
+        "important": important and not muted,
     }

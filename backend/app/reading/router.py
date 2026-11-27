@@ -22,7 +22,16 @@ from app.core.jobs import recorded
 from app.core.schemas import InputModel
 from app.core.search_query import parse_query, query_clauses
 from app.mail.models import MailAccount
-from app.reading import catalog, feeds, fulltext, net, newsletters, publishers, score
+from app.reading import (
+    catalog,
+    feeds,
+    fulltext,
+    net,
+    newsletters,
+    publishers,
+    score,
+    teletext,
+)
 from app.reading.extract import image_url, minutes
 from app.reading.models import ReadingArticle, ReadingLogin, ReadingProfile, ReadingSource
 from app.reading.security import SealError, configured, seal
@@ -55,6 +64,13 @@ MAX_SOURCES = 100
 IMAGE_MAX_BYTES = 5_000_000
 FOR_YOU_WINDOW = timedelta(hours=72)
 LIST_WINDOW = timedelta(days=30)
+TELETEXT_WINDOW = timedelta(hours=24)
+TELETEXT_FALLBACK_WINDOW = timedelta(hours=48)
+TELETEXT_LIMIT = 15
+TELETEXT_FIRST_PAGE = 102
+TELETEXT_MIN_IMPORTANT = 5
+TELETEXT_MIN_STRICT = 3
+TELETEXT_QUIET_LIMIT = 8
 REFRESH_PAUSE = timedelta(seconds=20)
 LOGIN_PAUSE = timedelta(seconds=30)
 CHANGED = "Dit is intussen aangepast. Vernieuw de pagina."
@@ -624,6 +640,52 @@ def ranked(db, user_id, now, query="", limit_rows=2500, *, window=FOR_YOU_WINDOW
     return result, subscribed
 
 
+def teletext_stories(db, user_id, now, query=""):
+    """Stories for Teletekst: [(articles, ranking)], most important first, at most 15.
+
+    The last 24 hours; 48 hours when that gives fewer than five important stories. Read
+    stories stay (so page numbers do not shift while reading); hidden and muted ones go. A
+    quiet owner (fewer than three important stories in 48 hours) gets the best recent stories.
+    """
+    profile_row = profile_for(db, user_id)
+    subscribed = subscribed_ids(db, user_id)
+
+    def collect(window):
+        rows = db.scalars(
+            select(ReadingArticle)
+            .where(
+                ReadingArticle.user_id == user_id,
+                ReadingArticle.hidden_at.is_(None),
+                ReadingArticle.published_at >= now - window,
+                *search_filters(query),
+            )
+            .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
+            .limit(2500)
+        ).all()
+        found = []
+        for articles in grouped(rows):
+            ranking = score.score_teletext(articles, profile_row, subscribed, now)
+            if not ranking["muted"]:
+                found.append((articles, ranking))
+        found.sort(
+            key=lambda item: (
+                item[1]["score"],
+                max(aware(a.published_at) for a in item[0]),
+            ),
+            reverse=True,
+        )
+        return found
+
+    stories = collect(TELETEXT_WINDOW)
+    important = [item for item in stories if item[1]["important"]]
+    if len(important) < TELETEXT_MIN_IMPORTANT:
+        stories = collect(TELETEXT_FALLBACK_WINDOW)
+        important = [item for item in stories if item[1]["important"]]
+    if len(important) < TELETEXT_MIN_STRICT:
+        important = stories[:TELETEXT_QUIET_LIMIT]
+    return important[:TELETEXT_LIMIT], subscribed
+
+
 def grouped(rows):
     groups = {}
     for row in rows:
@@ -649,7 +711,7 @@ def search_filters(query):
 
 @router.get("/articles")
 def articles(
-    view: Literal["foryou", "latest", "sources", "saved", "read"] = "foryou",
+    view: Literal["foryou", "teletext", "latest", "sources", "saved", "read"] = "foryou",
     source_id: UUID | None = None,
     q: str = Query("", max_length=200),
     offset: int = Query(0, ge=0, le=5000),
@@ -670,6 +732,18 @@ def articles(
             for story_articles, ranking in page
         ]
         total = len(stories)
+    elif view == "teletext":
+        stories, subscribed = teletext_stories(db, user_id, now, q)
+        total = len(stories)
+        items = []
+        for number, (story_articles, ranking) in enumerate(stories, TELETEXT_FIRST_PAGE):
+            if number - TELETEXT_FIRST_PAGE < offset or len(items) >= limit:
+                continue
+            lead = pick_lead(story_articles, subscribed)
+            item = group_output(story_articles, lead, ranking)
+            item["page_number"] = number
+            item["brief"] = teletext.teletext_brief(story_articles, lead)
+            items.append(item)
     else:
         filters = [ReadingArticle.user_id == user_id] + search_filters(q)
         if view == "saved":
