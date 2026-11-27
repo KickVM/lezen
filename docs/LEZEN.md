@@ -112,6 +112,19 @@ de krant, de sectie of het onderwerp, verlaagt dat flink en verbergt het verhaal
 **Wat Lezen heeft geleerd** in Instellingen zie je de sterkste voorkeuren en kun je ze
 één voor één of allemaal vergeten.
 
+**Voorgesteld op basis van wat je las**: bovenaan Voor jou (zonder zoekterm) staan maximaal
+vijf ongelezen verhalen van de laatste drie dagen die aansluiten bij wat je de afgelopen 30
+dagen las, opende of bewaarde (`GET /api/reading/recommendations`, `recommend_stories` in
+`reading/score.py`). Een verhaal komt alleen in beeld bij een echte leesmatch: gedeelde
+onderwerpen of titelwoorden met een gelezen of bewaard artikel (geopend telt iets lichter,
+recent lezen zwaarder). Geleerde voorkeuren voor onderwerp, sectie en bron ondersteunen een
+match, maar maken er geen. Het verhaal verliest waarde met de leeftijd (halveert na 24 uur).
+Elke kaart noemt de reden: *Sluit aan bij: «titel»* of *Omdat je eerder las over energie en
+netcongestie*. Gelezen, geopende, bewaarde, verborgen en gedempte verhalen worden nooit
+voorgesteld. Zonder leesgeschiedenis staat er één regel: *Lees of bewaar een paar artikelen;
+daarna doet Lezen hier voorstellen.* Een voorgesteld verhaal staat niet nog eens in de lijst
+eronder. Het leren is iets responsiever (na twee of drie gelezen artikelen merk je het al).
+
 **Interesses en Liever niet**: in Instellingen vul je onderwerpen in die hoger moeten
 (bijvoorbeeld *AI*, *klimaat*) en onderwerpen die uit Voor jou moeten verdwijnen
 (bijvoorbeeld *voetbal*). Korte woorden matchen als heel woord, langere ook als begin van een
@@ -121,6 +134,13 @@ woord (*econom* vindt *economische*).
 
 - **Voor jou** (gerangschikt, ongelezen, laatste drie dagen), **Teletekst**, **Nieuwste**,
   **Per krant**, **Later lezen** en **Gelezen**. Tabblad, zoekterm en gekozen krant staan in de URL.
+- **Per krant** toont korte knoppen (*FD*, *FT*, *FTM*, *Volkskrant*, *NOS*, *AD*, …); alle
+  ingeschakelde secties van één krant staan onder één knop. Onder de balk staat de volledige
+  naam (*Het Financieele Dagblad*, *de Volkskrant*) en, bij kranten met meer secties, een
+  sectiefilter met *Alles* (standaard) en de losse secties. Adres: `bron=<krant>` en optioneel
+  `sectie=<bron-id>`; een oud `bron=<bron-id>` blijft werken. `GET /api/reading/articles`
+  accepteert `source_id` één of meerdere keren (alleen eigen bronnen, anders 404). De helper
+  `sourceChoices` in `lib/reading.ts` bepaalt de korte en volledige namen.
 - **Zoeken** ondersteunt woorden in titel, intro, krant, sectie of auteur, en een datum of
   periode (`23-11-2026`, `nov 2026`) op de publicatiedatum.
 - Licht, donker en systeemthema; bruikbaar op desktop en telefoon, volledig met het

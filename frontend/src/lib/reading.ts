@@ -46,6 +46,16 @@ export type Story = {
   /** Alleen in de Teletekst-weergave: paginanummer (102 t/m 116) en korte samenvatting. */
   page_number?: number | null;
   brief?: string | null;
+  /** Alleen bij voorstellen: waarom dit voorgesteld wordt ("Omdat je eerder las over …"). */
+  recommendation_reason?: string;
+};
+
+export type Recommendations = {
+  items: Story[];
+  /** Aantal gelezen, geopende of bewaarde artikelen waarop de voorstellen rusten. */
+  based_on: number;
+  /** De onderwerpen waar de eigenaar het meest over las. */
+  topics: string[];
 };
 
 export type StoryPage = {
@@ -335,6 +345,122 @@ export function groupSources(sources: ReadingSource[], catalog: CatalogItem[]): 
     else result.free.push(group);
   }
   return result;
+}
+
+export type SourceChoice = {
+  /** Stabiele sleutel: "fd", "volkskrant", … of het id van een eigen feed of nieuwsbrief. */
+  id: string;
+  /** Korte naam voor de knop: "FD", "FTM", "Volkskrant". */
+  shortName: string;
+  /** Volledige naam languit: "Het Financieele Dagblad", "de Volkskrant". */
+  fullName: string;
+  /** De ingeschakelde bronnen (secties) van deze krant. */
+  sources: ReadingSource[];
+  /** Aantal bronnen met een fout bij het laatste ophalen. */
+  errors: number;
+};
+
+export type SourceSection = { id: string; label: string; error: string | null };
+
+type PublisherName = { id: string; shortName: string; fullName: string };
+
+/** Korte en volledige namen van kranten, op de uitgeversnaam uit de catalogus. */
+const PUBLISHER_NAMES: Record<string, PublisherName> = {
+  "financial times": { id: "ft", shortName: "FT", fullName: "Financial Times" },
+  fd: { id: "fd", shortName: "FD", fullName: "Het Financieele Dagblad" },
+  "follow the money": { id: "ftm", shortName: "FTM", fullName: "Follow the Money" },
+  "de volkskrant": { id: "volkskrant", shortName: "Volkskrant", fullName: "de Volkskrant" },
+  ad: { id: "ad", shortName: "AD", fullName: "Algemeen Dagblad" },
+  nos: { id: "nos", shortName: "NOS", fullName: "NOS" },
+  at5: { id: "at5", shortName: "AT5", fullName: "AT5" },
+  "nu.nl": { id: "nu", shortName: "NU.nl", fullName: "NU.nl" },
+  "rtv utrecht": { id: "rtv-utrecht", shortName: "RTV Utrecht", fullName: "RTV Utrecht" },
+  "ai report": { id: "ai-report", shortName: "AI Report", fullName: "AI Report" },
+};
+
+function publisherNames(publisher: string): PublisherName {
+  const known = PUBLISHER_NAMES[publisher.trim().toLocaleLowerCase("nl-NL")];
+  if (known) return known;
+  const id = publisher
+    .toLocaleLowerCase("nl-NL")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return { id: id || publisher, shortName: publisher, fullName: publisher };
+}
+
+/**
+ * De keuzeknoppen van "Per krant": de ingeschakelde bronnen samengevoegd per krant
+ * (alle secties van de Volkskrant of NOS onder één knop). Eigen feeds en nieuwsbrieven
+ * blijven los onder hun eigen naam. De volgorde volgt het eerste voorkomen in `sources`.
+ */
+export function sourceChoices(sources: ReadingSource[], catalog: CatalogItem[]): SourceChoice[] {
+  const publisherOf = new Map(catalog.map((item) => [item.key, item.publisher]));
+  const choices = new Map<string, SourceChoice>();
+  for (const source of sources) {
+    if (!source.enabled) continue;
+    const publisher =
+      source.kind !== "newsletter" && source.catalog_key
+        ? publisherOf.get(source.catalog_key)
+        : undefined;
+    const names: PublisherName = publisher
+      ? publisherNames(publisher)
+      : { id: source.id, shortName: source.name, fullName: source.name };
+    let choice = choices.get(names.id);
+    if (!choice) {
+      choice = { ...names, sources: [], errors: 0 };
+      choices.set(names.id, choice);
+    }
+    choice.sources.push(source);
+    if (source.last_error) choice.errors += 1;
+  }
+  // De secties staan in de volgorde van de catalogus (Voorpagina, Achtergrond, Opinie, …).
+  const order = new Map(catalog.map((item, index) => [item.key, index]));
+  const rank = (source: ReadingSource): number =>
+    (source.catalog_key ? order.get(source.catalog_key) : undefined) ?? Number.MAX_SAFE_INTEGER;
+  for (const choice of choices.values()) choice.sources.sort((a, b) => rank(a) - rank(b));
+  return [...choices.values()];
+}
+
+/** De sectiefilter van een krant; leeg zolang de krant maar één bron heeft. */
+export function choiceSections(choice: SourceChoice): SourceSection[] {
+  if (choice.sources.length < 2) return [];
+  const used = new Set<string>();
+  return choice.sources.map((source) => {
+    let label = source.section.trim() || (source.kind === "teletext" ? "Teletekst" : "Nieuws");
+    if (used.has(label)) label = source.name;
+    used.add(label);
+    return { id: source.id, label, error: source.last_error };
+  });
+}
+
+export type SourceSelection = {
+  choice: SourceChoice;
+  /** De gekozen sectie; null betekent "Alles". */
+  section: SourceSection | null;
+  /** De bron-id's voor `source_id` in de aanvraag. */
+  ids: string[];
+};
+
+/**
+ * De keuze uit het adres: `bron` is de groepssleutel (of, voor oude adressen, het id van
+ * één bron), `sectie` het id van één sectie. Zonder geldige keuze geldt de eerste krant.
+ */
+export function resolveChoice(
+  choices: SourceChoice[],
+  bron: string | undefined,
+  sectie?: string,
+): SourceSelection | null {
+  const choice =
+    choices.find((item) => item.id === bron) ??
+    choices.find((item) => item.sources.some((source) => source.id === bron)) ??
+    choices[0];
+  if (!choice) return null;
+  const sections = choiceSections(choice);
+  const wanted = sections.some((item) => item.id === sectie)
+    ? sectie
+    : sections.find((item) => item.id === bron)?.id;
+  const section = sections.find((item) => item.id === wanted) ?? null;
+  return { choice, section, ids: section ? [section.id] : choice.sources.map((s) => s.id) };
 }
 
 /** Het overzicht van de Teletekst-weergave heeft pagina 101; de verhalen volgen vanaf 102. */

@@ -64,6 +64,7 @@ MAX_SOURCES = 100
 IMAGE_MAX_BYTES = 5_000_000
 FOR_YOU_WINDOW = timedelta(hours=72)
 LIST_WINDOW = timedelta(days=30)
+MAX_SOURCE_FILTER = 40
 TELETEXT_WINDOW = timedelta(hours=24)
 TELETEXT_FALLBACK_WINDOW = timedelta(hours=48)
 TELETEXT_LIMIT = 15
@@ -532,11 +533,13 @@ def source_matches(db, source):
     return or_(ReadingArticle.source_id == source, also_match)
 
 
-def pick_lead(articles, subscribed, source_id=None):
-    if source_id:
-        own = [a for a in articles if article_has_source(a, source_id)]
+def pick_lead(articles, subscribed, source_ids=None):
+    """The article to show for a story; with ``source_ids`` one of those sources wins."""
+    wanted = {str(value) for value in (source_ids or [])}
+    if wanted:
+        own = [a for a in articles if any(article_has_source(a, value) for value in wanted)]
         if own:
-            return max(own, key=lambda a: (aware(a.published_at), a.source_id == source_id))
+            return max(own, key=lambda a: (aware(a.published_at), a.source_id in wanted))
     return min(
         articles,
         key=lambda a: (
@@ -712,7 +715,7 @@ def search_filters(query):
 @router.get("/articles")
 def articles(
     view: Literal["foryou", "teletext", "latest", "sources", "saved", "read"] = "foryou",
-    source_id: UUID | None = None,
+    source_id: list[UUID] | None = Query(default=None),
     q: str = Query("", max_length=200),
     offset: int = Query(0, ge=0, le=5000),
     limit: int = Query(40, ge=1, le=100),
@@ -721,9 +724,9 @@ def articles(
 ):
     user_id = user.id
     now = utcnow()
-    source = str(source_id) if source_id else None
-    if source:
-        owned(db, ReadingSource, source, user_id)
+    source_ids = list(dict.fromkeys(str(value) for value in (source_id or [])))[:MAX_SOURCE_FILTER]
+    for value in source_ids:
+        owned(db, ReadingSource, value, user_id)
     if view == "foryou":
         stories, subscribed = ranked(db, user_id, now, q)
         page = stories[offset : offset + limit]
@@ -758,8 +761,8 @@ def articles(
                 ReadingArticle.published_at >= now - LIST_WINDOW,
             ]
             order = [ReadingArticle.published_at.desc()]
-        if source:
-            filters.append(source_matches(db, source))
+        if source_ids:
+            filters.append(or_(*(source_matches(db, value) for value in source_ids)))
         rows = db.scalars(
             select(ReadingArticle).where(*filters).order_by(*order, ReadingArticle.id).limit(3000)
         ).all()
@@ -780,8 +783,8 @@ def articles(
         items = []
         for story_articles in page:
             full = {a.id: a for a in story_articles} | members.get(story_articles[0].story_key, {})
-            if source and view not in {"saved", "read"}:
-                lead = pick_lead(story_articles, subscribed, source_id=source)
+            if source_ids and view not in {"saved", "read"}:
+                lead = pick_lead(story_articles, subscribed, source_ids=source_ids)
             else:
                 lead = story_articles[0]
             items.append(group_output(list(full.values()), lead))
@@ -799,6 +802,61 @@ def articles(
         "has_sources": bool(counts[0]),
         "updated_at": aware(counts[1]) if counts[1] else None,
     }
+
+
+def recommendation_history(db, user_id, now):
+    """Recently read, opened or saved articles of the owner (not hidden), newest first, max 60."""
+    cutoff = now - score.HISTORY_WINDOW
+    rows = db.scalars(
+        select(ReadingArticle)
+        .where(
+            ReadingArticle.user_id == user_id,
+            ReadingArticle.hidden_at.is_(None),
+            or_(
+                ReadingArticle.read_at >= cutoff,
+                ReadingArticle.opened_at >= cutoff,
+                ReadingArticle.saved_at >= cutoff,
+            ),
+        )
+        .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
+        .limit(400)
+    ).all()
+    rows.sort(key=lambda a: score.interaction_time(a) or cutoff, reverse=True)
+    return rows[: score.HISTORY_LIMIT]
+
+
+@router.get("/recommendations")
+def recommendations(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Unread stories that match what the owner read, opened or saved, with a Dutch reason."""
+    user_id = user.id
+    now = utcnow()
+    history = recommendation_history(db, user_id, now)
+    topics = score.history_topics(history, now)
+    items = []
+    if history:
+        rows = db.scalars(
+            select(ReadingArticle)
+            .where(
+                ReadingArticle.user_id == user_id,
+                ReadingArticle.hidden_at.is_(None),
+                ReadingArticle.read_at.is_(None),
+                ReadingArticle.opened_at.is_(None),
+                ReadingArticle.saved_at.is_(None),
+                ReadingArticle.published_at >= now - score.RECOMMEND_WINDOW,
+            )
+            .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
+            .limit(2500)
+        ).all()
+        subscribed = subscribed_ids(db, user_id)
+        picks = score.recommend_stories(
+            grouped(rows), history, profile_for(db, user_id), subscribed, now
+        )
+        for pick in picks:
+            lead = pick_lead(pick["articles"], subscribed)
+            item = group_output(pick["articles"], lead, {"score": pick["score"], "reasons": []})
+            item["recommendation_reason"] = pick["reason"]
+            items.append(item)
+    return {"items": items, "based_on": len(history), "topics": topics}
 
 
 def story(db, user_id, article):

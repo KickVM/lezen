@@ -437,7 +437,7 @@ def test_opening_an_alternative_learns_from_the_chosen_newspaper(client, login, 
     assert response.json()["opened"] is True
     with SessionLocal() as db:
         weights = db.scalar(select(ReadingProfile)).weights
-        assert weights[score.source_key(chosen["source_id"])] == pytest.approx(0.3)
+        assert weights[score.source_key(chosen["source_id"])] == pytest.approx(0.35)
         assert score.source_key(jansen["source_id"]) not in weights
         articles = db.scalars(
             select(ReadingArticle).where(ReadingArticle.story_key == jansen["story_key"])
@@ -478,7 +478,7 @@ def test_actions_learn_and_interests_rank(client, login, fake_web):
     )
     with SessionLocal() as db:
         weights = db.scalar(select(ReadingProfile)).weights
-    assert weights["section:economie"] == pytest.approx(0.6)
+    assert weights["section:economie"] == pytest.approx(0.7)
     saved_view = client.get("/api/reading/articles?view=saved").json()["items"]
     assert [i["id"] for i in saved_view] == [analysis["id"]]
 
@@ -767,7 +767,7 @@ def test_score_explains_itself_and_fades():
     old = score.score_story([article(published_at=now - timedelta(hours=40))], profile, set(), now)
     assert old["score"] < plain["score"]
     weights = score.learn({}, article(section="Opinie", topics=["klimaat"]), "save")
-    assert weights == {"source:s1": 0.6, "section:opinie": 0.4, "topic:klimaat": 0.25}
+    assert weights == {"source:s1": 0.65, "section:opinie": 0.45, "topic:klimaat": 0.35}
     weights = score.less(weights, article(section="Opinie"), "section")
     assert weights["section:opinie"] == -1.5
     profile.weights = {"source:s1": 3.0}
@@ -936,7 +936,8 @@ def test_section_feeds_show_shared_url_in_both_sources(client, login, monkeypatc
         also=[{"source_id": "s-binnenland", "name": "NOS Binnenland"}],
         published_at=utcnow() - timedelta(hours=1),
     )
-    assert reading_router.pick_lead([older, via_also], set(), source_id="s-binnenland").id == "a2"
+    picked = reading_router.pick_lead([older, via_also], set(), source_ids=["s-binnenland"])
+    assert picked.id == "a2"
 
 
 def test_latest_view_uses_newest_article_in_grouped_story(client, login, monkeypatch):
@@ -1441,3 +1442,333 @@ def test_teletext_view_requires_login_and_is_private(client, login):
         db.commit()
         insert_story(db, "x", "Nieuws van een ander", sources=("NOS Nieuws", "AD"), user_id="ander")
     assert teletext_items(client)["items"] == []
+
+
+# ---------- Several sources at once and suggestions ----------
+
+
+def insert_source(db, name, **extra):
+    owner = extra.pop("user_id", OWNER)
+    row = ReadingSource(
+        user_id=owner,
+        kind="feed",
+        name=name,
+        feed_url=f"https://voorbeeld.nl/{name.lower().replace(' ', '-')}/rss",
+        identity_hash=f"hash-{name}-{owner}",
+        **extra,
+    )
+    db.add(row)
+    db.commit()
+    return row.id
+
+
+def test_articles_filter_on_one_or_several_sources(client, login):
+    login()
+    with SessionLocal() as db:
+        voor = insert_source(db, "Krant Voorpagina")
+        opinie = insert_source(db, "Krant Opinie")
+        andere = insert_source(db, "Andere krant")
+        insert_story(db, "a", "Voorpaginabericht", source_id=voor, hours=1)
+        insert_story(db, "b", "Opiniestuk", source_id=opinie, hours=2)
+        insert_story(db, "c", "Bericht elders", source_id=andere, hours=3)
+        insert_story(db, "d", "Gedeeld bericht", source_id=voor, hours=4, also=[
+            {"source_id": opinie, "name": "Krant Opinie"}
+        ])
+
+    def titles(*ids):
+        query = "&".join(f"source_id={value}" for value in ids)
+        response = client.get(f"/api/reading/articles?view=sources&{query}")
+        assert response.status_code == 200, response.text
+        return [item["title"] for item in response.json()["items"]]
+
+    assert titles(voor) == ["Voorpaginabericht", "Gedeeld bericht"]
+    assert titles(opinie) == ["Opiniestuk", "Gedeeld bericht"]
+    assert titles(voor, opinie) == ["Voorpaginabericht", "Opiniestuk", "Gedeeld bericht"]
+    assert titles(voor, opinie, voor) == titles(voor, opinie)  # dubbele id's tellen één keer
+    assert titles(voor, andere, opinie) == [
+        "Voorpaginabericht", "Opiniestuk", "Bericht elders", "Gedeeld bericht",
+    ]
+    everything = client.get("/api/reading/articles?view=sources").json()
+    assert everything["total"] == 4
+
+
+def test_article_filter_checks_ownership_of_every_source(client, login):
+    login()
+    with SessionLocal() as db:
+        db.add(
+            User(
+                id="ander",
+                email="ander@voorbeeld.nl",
+                name="Ander",
+                password_hash=hasher.hash("een-ander-wachtwoord"),
+                is_active=True,
+            )
+        )
+        db.commit()
+        mine = insert_source(db, "Mijn krant")
+        theirs = insert_source(db, "Hun krant", user_id="ander")
+        insert_story(db, "m", "Mijn bericht", source_id=mine)
+    ok = client.get(f"/api/reading/articles?view=sources&source_id={mine}")
+    assert ok.status_code == 200 and ok.json()["total"] == 1
+    mixed = client.get(f"/api/reading/articles?view=sources&source_id={mine}&source_id={theirs}")
+    assert mixed.status_code == 404
+    unknown = client.get(
+        "/api/reading/articles?view=sources&source_id=00000000-0000-0000-0000-000000000000"
+    )
+    assert unknown.status_code == 404
+    assert client.get("/api/reading/articles?source_id=geen-uuid").status_code == 422
+
+
+def test_pick_lead_prefers_any_of_the_chosen_sources():
+    newer = article(id="n", source_id="s-x", also=[], published_at=utcnow() - timedelta(hours=1))
+    older = article(id="o", source_id="s-b", also=[], published_at=utcnow() - timedelta(hours=6))
+    plain = article(id="p", source_id="s-z", also=[], position=0)
+    assert reading_router.pick_lead([newer, older, plain], set(), source_ids=["s-b"]).id == "o"
+    assert reading_router.pick_lead([newer, older], set(), source_ids=["s-b", "s-x"]).id == "n"
+    assert reading_router.pick_lead([newer, older, plain], set()).id == "p"
+    assert reading_router.pick_lead([newer, plain], set(), source_ids=["s-none"]).id == "p"
+
+
+def learned(profile_weights=None, **kwargs):
+    return SimpleNamespace(
+        interests=[], muted=kwargs.get("muted", []), weights=profile_weights or {}
+    )
+
+
+def seen(title, topics=(), *, hours=24, key=None, **extra):
+    """An article the owner read, opened or saved some hours ago."""
+    when = utcnow() - timedelta(hours=hours)
+    values = {
+        "title": title,
+        "topics": list(topics),
+        "story_key": key or title,
+        "published_at": when - timedelta(hours=3),
+        "read_at": when,
+    }
+    return article(**(values | extra))
+
+
+def candidate(title, topics=(), *, hours=3, key=None, **extra):
+    values = {
+        "title": title,
+        "topics": list(topics),
+        "story_key": key or title,
+        "published_at": utcnow() - timedelta(hours=hours),
+    }
+    return [article(**(values | extra))]
+
+
+def test_learning_responds_after_a_few_articles():
+    seen_article = article(section="Energie", topics=["netcongestie"])
+    weights = {}
+    for _ in range(3):
+        weights = score.learn(weights, seen_article, "read")
+    now = utcnow()
+    profile = SimpleNamespace(interests=[], muted=[], weights=weights)
+    ranking = score.score_story([seen_article], profile, set(), now)
+    assert "Van een bron die je vaak leest" in ranking["reasons"]
+    assert ranking["score"] > score.score_story([seen_article], None, set(), now)["score"]
+
+
+def test_recommend_needs_history_and_a_real_match():
+    now = utcnow()
+    profile = learned()
+    candidates = [candidate("Netcongestie remt woningbouw", ["energie"])]
+    assert score.recommend_stories(candidates, [], profile, set(), now) == []
+    unrelated = [seen("Voetbalclub wint beker", ["voetbal"])]
+    assert score.recommend_stories(candidates, unrelated, profile, set(), now) == []
+    # Een enkel los titelwoord is te weinig; er wordt niets aangevuld.
+    weak = [seen("Woningbouw stokt", [])]
+    assert score.recommend_stories(candidates, weak, profile, set(), now) == []
+
+
+def test_recommend_matches_topics_and_names_the_reason():
+    now = utcnow()
+    history = [
+        seen("Stroomnet raakt vol", ["energie", "netcongestie"]),
+        seen("Voetbalclub wint beker", ["voetbal"], hours=40),
+    ]
+    near = candidate("Nieuwe plannen tegen netcongestie", ["energie", "netcongestie"])
+    other = candidate("Kabinet praat over begroting", ["begroting"])
+    picks = score.recommend_stories([other, near], history, learned(), set(), now)
+    assert len(picks) == 1
+    assert picks[0]["articles"] is near
+    assert picks[0]["reason"] == "Sluit aan bij: «Stroomnet raakt vol»"
+    topic_only = candidate("Zonnepanelen op elk dak", ["energie", "zonnepanelen"], hours=2)
+    picks = score.recommend_stories([topic_only], history, learned(), set(), now)
+    assert picks[0]["reason"] == "Omdat je eerder las over energie"
+    two_topics = candidate("Netbeheerders slaan alarm", ["energie", "netcongestie"])
+    history = [
+        seen("Een artikel", ["energie"], key="e1"),
+        seen("Een ander artikel", ["netcongestie"], key="e2"),
+    ]
+    picks = score.recommend_stories([two_topics], history, learned(), set(), now)
+    assert picks[0]["reason"] == "Omdat je eerder las over energie en netcongestie"
+
+
+def test_recommend_weighs_saved_opened_and_recent():
+    now = utcnow()
+    topics_a, topics_b = ["klimaat"], ["wonen"]
+    history = [
+        seen("Ouder klimaatartikel", topics_a, hours=70, key="oud"),
+        seen("Recent woonartikel", topics_b, hours=2, key="recent"),
+    ]
+    klimaat = candidate("Klimaatplan vertraagd", ["klimaat"], key="k")
+    wonen = candidate("Woningnood neemt toe", ["wonen"], key="w")
+    picks = score.recommend_stories([klimaat, wonen], history, learned(), set(), now)
+    assert [p["articles"] for p in picks] == [wonen, klimaat]
+    two_hours = now - timedelta(hours=2)
+    huren = ["wonen", "huren"]
+    both = candidate("Huurprijzen stijgen", huren, key="h")
+    opened = [seen("Geopend", huren, key="o", read_at=None, opened_at=two_hours)]
+    saved = [seen("Bewaard", huren, key="s", read_at=None, saved_at=two_hours)]
+    read = [seen("Gelezen", huren, key="r", hours=2)]
+    scores = {
+        name: score.recommend_stories([both], rows, learned(), set(), now)[0]["score"]
+        for name, rows in (("opened", opened), ("read", read), ("saved", saved))
+    }
+    assert scores["opened"] < scores["read"] < scores["saved"]
+    # Een enkel onderwerp van alleen een geopend artikel is nog geen leesmatch.
+    assert score.recommend_stories([wonen], opened, learned(), set(), now) == []
+
+
+def test_recommend_excludes_read_opened_saved_hidden_muted_old_and_same_story():
+    now = utcnow()
+    history = [seen("Stroomnet raakt vol", ["energie", "netcongestie"], key="gelezen")]
+    ok = candidate("Plan tegen netcongestie", ["energie"], key="ok")
+    excluded = [
+        candidate("Gelezen netcongestie", ["energie"], key="g", read_at=now),
+        candidate("Geopend netcongestie", ["energie"], key="o", opened_at=now),
+        candidate("Bewaard netcongestie", ["energie"], key="s", saved_at=now),
+        candidate("Verborgen netcongestie", ["energie"], key="h", hidden_at=now),
+        candidate("Oud netcongestie", ["energie"], key="oud", hours=80),
+        candidate("Zelfde verhaal netcongestie", ["energie"], key="gelezen"),
+        candidate("Voetbal en netcongestie", ["energie"], key="m"),
+    ]
+    profile = learned(muted=["voetbal"])
+    picks = score.recommend_stories([*excluded, ok], history, profile, set(), now)
+    assert [p["articles"] for p in picks] == [ok]
+    hidden_history = [
+        seen("Stroomnet raakt vol", ["energie"], key="x", hidden_at=now),
+        seen("Oud nieuws over energie", ["energie"], key="y", hours=24 * 40),
+    ]
+    assert score.recommend_stories([ok], hidden_history, learned(), set(), now) == []
+
+
+def test_recommend_orders_fades_and_limits_to_five():
+    now = utcnow()
+    history = [seen("Stroomnet raakt vol", ["energie"])]
+    stories = [
+        candidate(f"Energiebericht {number}", ["energie"], hours=1 + number * 2, key=f"e{number}")
+        for number in range(8)
+    ]
+    picks = score.recommend_stories(stories, history, learned(), set(), now)
+    assert len(picks) == 5
+    scores = [p["score"] for p in picks]
+    assert scores == sorted(scores, reverse=True)
+    assert picks[0]["articles"] is stories[0]
+    support = score.recommend_stories(
+        [stories[0]], history, learned({"topic:energie": 2.0, "source:s1": 2.0}), set(), now
+    )[0]["score"]
+    assert support > picks[0]["score"]
+    # Zonder match helpt een geleerde voorkeur niet.
+    none = [candidate("Iets heel anders", ["koken"])]
+    assert score.recommend_stories(none, history, learned({"topic:koken": 4.0}), set(), now) == []
+
+
+def test_history_topics_lists_what_the_owner_reads():
+    now = utcnow()
+    history = [
+        seen("Stroomnet raakt vol", ["energie", "netcongestie"], key="1"),
+        seen("Zon op dak", ["energie"], key="2"),
+        seen("Beker voor club", ["voetbal"], key="3", hours=24 * 5),
+        seen("Algemeen bericht", ["binnenland", "nieuws"], key="4"),
+    ]
+    assert score.history_topics(history, now)[:2] == ["energie", "netcongestie"]
+    assert "binnenland" not in score.history_topics(history, now)
+    assert len(score.history_topics(history, now, limit=1)) == 1
+
+
+def mark(client, article_id, action):
+    response = client.post(
+        f"/api/reading/articles/{article_id}/state", json={"action": action}, headers=ORIGIN
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_recommendations_endpoint_for_an_empty_history(client, login):
+    assert client.get("/api/reading/recommendations").status_code == 401
+    login()
+    with SessionLocal() as db:
+        insert_story(db, "n", "Netcongestie remt woningbouw", topics=["energie"])
+    data = client.get("/api/reading/recommendations").json()
+    assert data == {"items": [], "based_on": 0, "topics": []}
+
+
+def test_recommendations_endpoint_follows_what_was_read(client, login):
+    login()
+    with SessionLocal() as db:
+        gelezen = insert_story(
+            db, "g", "Stroomnet raakt vol door netcongestie", topics=["energie", "netcongestie"],
+            hours=30,
+        )[0].id
+        insert_story(db, "n1", "Plan tegen netcongestie in Utrecht", topics=["energie"], hours=2)
+        insert_story(db, "n2", "Zonnepanelen en het stroomnet", topics=["energie"], hours=5,
+                     sources=("NOS Nieuws", "AD"))
+        insert_story(db, "x", "Recept voor pompoensoep", topics=["koken"], hours=1)
+        insert_story(db, "m", "Voetbal en energie", topics=["energie"], hours=1)
+        insert_story(db, "v", "Verborgen netcongestie", topics=["energie"], hours=1,
+                     hidden_at=utcnow())
+        insert_story(db, "r", "Al gelezen netcongestie", topics=["energie"], hours=1,
+                     read_at=utcnow())
+        db.add(ReadingProfile(user_id=OWNER, interests=[], muted=["voetbal"], weights={}))
+        db.commit()
+    mark(client, gelezen, "read")
+    data = client.get("/api/reading/recommendations").json()
+    assert data["based_on"] == 2  # het gelezen artikel en het al gelezen artikel
+    assert data["topics"][0] == "energie"
+    titles = [item["title"] for item in data["items"]]
+    assert set(titles) == {"Plan tegen netcongestie in Utrecht", "Zonnepanelen en het stroomnet"}
+    assert titles[0] == "Plan tegen netcongestie in Utrecht"  # nieuwer
+    for item in data["items"]:
+        reason = item["recommendation_reason"]
+        assert reason.startswith(("Omdat je eerder las over", "Sluit aan bij"))
+        assert item["read"] is False and item["hidden"] is False
+        assert {"id", "title", "source_name", "published_at", "sources", "version"} <= set(item)
+    # Eenmaal geopend of gemarkeerd verdwijnt een voorstel.
+    mark(client, data["items"][0]["id"], "open")
+    after = client.get("/api/reading/recommendations").json()
+    assert [i["title"] for i in after["items"]] == ["Zonnepanelen en het stroomnet"]
+    assert after["based_on"] == 3
+    mark(client, after["items"][0]["id"], "save")
+    assert client.get("/api/reading/recommendations").json()["items"] == []
+
+
+def test_recommendations_are_private_per_user(client, login):
+    login()
+    with SessionLocal() as db:
+        db.add(
+            User(
+                id="ander",
+                email="ander@voorbeeld.nl",
+                name="Ander",
+                password_hash=hasher.hash("een-ander-wachtwoord"),
+                is_active=True,
+            )
+        )
+        db.commit()
+        insert_story(db, "a", "Netcongestie in de stad", topics=["energie", "netcongestie"],
+                     hours=30, user_id="ander", read_at=utcnow())
+        insert_story(db, "b", "Nog meer netcongestie", topics=["energie"], hours=2, user_id="ander")
+        insert_story(db, "c", "Netcongestie in het land", topics=["energie"], hours=2)
+    # Wat een ander las, geeft de eigenaar geen voorstellen en omgekeerd.
+    assert client.get("/api/reading/recommendations").json() == {
+        "items": [], "based_on": 0, "topics": [],
+    }
+    client.post("/api/auth/logout", headers=ORIGIN)
+    client.cookies.clear()
+    login(email="ander@voorbeeld.nl", password="een-ander-wachtwoord")
+    data = client.get("/api/reading/recommendations").json()
+    assert [i["title"] for i in data["items"]] == ["Nog meer netcongestie"]
+    assert data["based_on"] == 1

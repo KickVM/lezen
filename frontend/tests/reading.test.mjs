@@ -11,6 +11,9 @@ import {
   groupSources,
   isReadingView,
   parseTerms,
+  choiceSections,
+  resolveChoice,
+  sourceChoices,
   siteOf,
   sourceLine,
   staysInView,
@@ -173,4 +176,118 @@ test("sources group per publisher and split in subscription, free and newsletter
   assert.equal(vk.lastCount, 4);
   assert.equal(vk.errors, 1);
   assert.equal(vk.lastSuccessAt, "2026-11-24T08:00:00Z");
+});
+
+// ---------- Per krant: korte knoppen, secties samengevoegd ----------
+
+const pick = (key, publisher, name, section = "", kind = "feed") => ({
+  key, publisher, name, feed_url: "", section, site_url: "", subscribed: false, kind, added: true,
+});
+const own = (id, name, catalogKey = null, extra = {}) => ({
+  id, version: 1, kind: "feed", name, catalog_key: catalogKey, login_publisher: null, feed_url: "",
+  site_url: "", section: "", subscribed: false, enabled: true, mail_account_id: null,
+  account_email: null, sender: "", link_domain: "", last_fetch_at: null, last_success_at: null,
+  last_error: null, last_count: 0, ...extra,
+});
+const paperCatalog = [
+  pick("ft", "Financial Times", "Financial Times"),
+  pick("fd", "FD", "Het Financieele Dagblad"),
+  pick("ftm", "Follow the Money", "Follow the Money", "Onderzoek"),
+  pick("volkskrant", "de Volkskrant", "de Volkskrant", "Voorpagina"),
+  pick("volkskrant-achtergrond", "de Volkskrant", "de Volkskrant Nieuws & achtergrond", "Achtergrond"),
+  pick("volkskrant-opinie", "de Volkskrant", "de Volkskrant Opinie", "Opinie"),
+  pick("volkskrant-economie", "de Volkskrant", "de Volkskrant Economie", "Economie"),
+  pick("ad", "AD", "AD", "Voorpagina"),
+  pick("nos", "NOS", "NOS Nieuws"),
+  pick("nos-binnenland", "NOS", "NOS Binnenland", "Binnenland"),
+  pick("nos-teletekst", "NOS", "NOS Teletekst", "Teletekst", "teletext"),
+  pick("rtv-utrecht", "RTV Utrecht", "RTV Utrecht", "Utrecht"),
+  pick("nu", "NU.nl", "NU.nl"),
+  pick("ai-report", "AI Report", "AI Report", "AI"),
+];
+const paperSources = [
+  own("s-ft", "Financial Times", "ft"),
+  own("s-fd", "Het Financieele Dagblad", "fd"),
+  own("s-ftm", "Follow the Money", "ftm", { section: "Onderzoek" }),
+  own("s-vk", "de Volkskrant", "volkskrant", { section: "Voorpagina" }),
+  own("s-vk-a", "de Volkskrant Nieuws & achtergrond", "volkskrant-achtergrond", { section: "Achtergrond" }),
+  own("s-vk-o", "de Volkskrant Opinie", "volkskrant-opinie", { section: "Opinie" }),
+  own("s-vk-e", "de Volkskrant Economie", "volkskrant-economie", { section: "Economie", enabled: false }),
+  own("s-ad", "AD", "ad", { section: "Voorpagina" }),
+  own("s-nos", "NOS Nieuws", "nos"),
+  own("s-nos-b", "NOS Binnenland", "nos-binnenland", { section: "Binnenland" }),
+  own("s-nos-t", "NOS Teletekst", "nos-teletekst", { section: "Teletekst", kind: "teletext" }),
+  own("s-rtv", "RTV Utrecht", "rtv-utrecht", { section: "Utrecht" }),
+  own("s-nu", "NU.nl", "nu"),
+  own("s-ai", "AI Report", "ai-report", { section: "AI" }),
+];
+
+test("per krant: korte namen op de knoppen, volledige naam languit", () => {
+  const choices = sourceChoices(paperSources, paperCatalog);
+  assert.deepEqual(
+    choices.map((c) => [c.id, c.shortName]),
+    [
+      ["ft", "FT"], ["fd", "FD"], ["ftm", "FTM"], ["volkskrant", "Volkskrant"], ["ad", "AD"],
+      ["nos", "NOS"], ["rtv-utrecht", "RTV Utrecht"], ["nu", "NU.nl"], ["ai-report", "AI Report"],
+    ],
+  );
+  const full = Object.fromEntries(choices.map((c) => [c.shortName, c.fullName]));
+  assert.equal(full.FD, "Het Financieele Dagblad");
+  assert.equal(full.FT, "Financial Times");
+  assert.equal(full.FTM, "Follow the Money");
+  assert.equal(full.Volkskrant, "de Volkskrant");
+  assert.equal(full.AD, "Algemeen Dagblad");
+  assert.equal(full.NOS, "NOS");
+  assert.equal(full["RTV Utrecht"], "RTV Utrecht");
+});
+
+test("per krant: alle ingeschakelde secties vallen onder één knop", () => {
+  const choices = sourceChoices(paperSources, paperCatalog);
+  const volkskrant = choices.find((c) => c.id === "volkskrant");
+  assert.deepEqual(volkskrant.sources.map((s) => s.id), ["s-vk", "s-vk-a", "s-vk-o"]); // Economie staat uit
+  assert.deepEqual(choiceSections(volkskrant).map((s) => s.label), ["Voorpagina", "Achtergrond", "Opinie"]);
+  const nos = choices.find((c) => c.id === "nos");
+  assert.deepEqual(choiceSections(nos).map((s) => s.label), ["Nieuws", "Binnenland", "Teletekst"]);
+  assert.deepEqual(choiceSections(choices.find((c) => c.id === "fd")), []);
+  assert.equal(choices.filter((c) => c.shortName === "NOS").length, 1);
+});
+
+test("per krant: eigen feeds en nieuwsbrieven blijven los, fouten tellen mee", () => {
+  const sources = [
+    own("f1", "Eigen blog"),
+    own("n1", "Wekelijkse brief", null, { kind: "newsletter" }),
+    own("n2", "Wekelijkse brief", "ad", { kind: "newsletter" }),
+    own("s-fd", "FD", "fd", { last_error: "timeout" }),
+    own("s-x", "Uitgeschakeld", null, { enabled: false }),
+  ];
+  const choices = sourceChoices(sources, paperCatalog);
+  assert.deepEqual(choices.map((c) => [c.id, c.shortName, c.fullName]), [
+    ["f1", "Eigen blog", "Eigen blog"],
+    ["n1", "Wekelijkse brief", "Wekelijkse brief"],
+    ["n2", "Wekelijkse brief", "Wekelijkse brief"],
+    ["fd", "FD", "Het Financieele Dagblad"],
+  ]);
+  assert.equal(choices[3].errors, 1);
+  assert.equal(choices[0].errors, 0);
+  assert.deepEqual(sourceChoices([], paperCatalog), []);
+});
+
+test("per krant: de keuze uit het adres, ook voor oude bron-adressen", () => {
+  const choices = sourceChoices(paperSources, paperCatalog);
+  assert.deepEqual(resolveChoice(choices, "volkskrant").ids, ["s-vk", "s-vk-a", "s-vk-o"]);
+  assert.equal(resolveChoice(choices, "volkskrant").section, null);
+  const section = resolveChoice(choices, "volkskrant", "s-vk-o");
+  assert.deepEqual(section.ids, ["s-vk-o"]);
+  assert.equal(section.section.label, "Opinie");
+  // Oud adres met één bron-id: de krant en die sectie.
+  const legacy = resolveChoice(choices, "s-nos-b");
+  assert.equal(legacy.choice.id, "nos");
+  assert.deepEqual(legacy.ids, ["s-nos-b"]);
+  assert.deepEqual(resolveChoice(choices, "s-fd").ids, ["s-fd"]);
+  // Een sectie van een andere krant telt niet; onbekend of leeg geeft de eerste krant.
+  assert.equal(resolveChoice(choices, "fd", "s-vk-o").choice.id, "fd");
+  assert.equal(resolveChoice(choices, "volkskrant", "s-nos").section, null);
+  assert.equal(resolveChoice(choices, "onbekend").choice.id, "ft");
+  assert.equal(resolveChoice(choices, undefined).choice.id, "ft");
+  assert.equal(resolveChoice([], "fd"), null);
 });

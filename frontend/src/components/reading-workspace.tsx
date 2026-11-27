@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   BookmarkCheck,
@@ -23,12 +23,17 @@ import {
   READING_VIEWS,
   ago,
   applyAction,
+  choiceSections,
   isReadingView,
+  resolveChoice,
+  sourceChoices,
   sourceLine,
   storyLinks,
   staysInView,
   type ArticleBlock,
+  type CatalogItem,
   type ReadingArticle,
+  type Recommendations,
   type ReadingSource,
   type ReadingView,
   type SourcesOverview,
@@ -40,6 +45,7 @@ import { PageHeader } from "./ui/page-header";
 import { EmptyState } from "./ui/empty-state";
 import { Dialog } from "./ui/dialog";
 import { TeletextView } from "./teletext-view";
+import { ReadingSuggestions } from "./reading-suggestions";
 
 const PAGE = 30;
 const errorText = (e: unknown) =>
@@ -61,10 +67,10 @@ const emptyText: Record<ReadingView, string> = {
   read: "Artikelen die je als gelezen markeert, vind je hier terug.",
 };
 
-function articlesAddress(view: ReadingView, query: string, sourceId: string, offset: number) {
+function articlesAddress(view: ReadingView, query: string, sourceIds: string[], offset: number) {
   const params = new URLSearchParams({ view, limit: String(PAGE), offset: String(offset) });
   if (query.trim()) params.set("q", query.trim());
-  if (sourceId) params.set("source_id", sourceId);
+  for (const id of sourceIds) params.append("source_id", id);
   return `/reading/articles?${params}`;
 }
 
@@ -76,17 +82,21 @@ function keepRanking(saved: Story, story: Story): Story {
     reasons: story.reasons,
     page_number: story.page_number,
     brief: story.brief,
+    recommendation_reason: story.recommendation_reason,
   };
 }
 
 /** Lezen: articles from all newspapers and newsletters, the best ones first. */
 export function ReadingWorkspace() {
-  const [state, , set] = useListState(["tab", "q", "bron"], { tab: "foryou" });
+  const [state, setAll, set] = useListState(["tab", "q", "bron", "sectie"], { tab: "foryou" });
   const view: ReadingView = isReadingView(state.tab) ? state.tab : "foryou";
   const query = state.q ?? "";
   const [search, setSearch] = useState(query);
   const [data, setData] = useState<StoryPage | null>(null),
     [sources, setSources] = useState<ReadingSource[]>([]),
+    [catalog, setCatalog] = useState<CatalogItem[]>([]),
+    [suggestions, setSuggestions] = useState<Recommendations | null>(null),
+    [suggestReload, setSuggestReload] = useState(0),
     [loading, setLoading] = useState(true),
     [more, setMore] = useState(false),
     [error, setError] = useState(""),
@@ -95,21 +105,42 @@ export function ReadingWorkspace() {
     [readerId, setReaderId] = useState<string | null>(null),
     [reload, setReload] = useState(0);
   useScrollMemory("lezen", !loading);
-  const feedSources = sources.filter((s) => s.enabled);
-  const sourceId = view === "sources" ? state.bron || feedSources[0]?.id || "" : "";
-  const address = (offset: number) => articlesAddress(view, query, sourceId, offset);
+  const choices = useMemo(() => sourceChoices(sources, catalog), [sources, catalog]);
+  const selection = useMemo(
+    () => (view === "sources" ? resolveChoice(choices, state.bron, state.sectie) : null),
+    [view, choices, state.bron, state.sectie],
+  );
+  const sourceKey = selection?.ids.join(",") ?? "";
+  const address = (offset: number) =>
+    articlesAddress(view, query, sourceKey ? sourceKey.split(",") : [], offset);
+  const suggesting = view === "foryou" && !query.trim();
 
   useEffect(() => {
     api<SourcesOverview>("/reading/sources")
-      .then((value) => setSources(value.sources))
+      .then((value) => {
+        setSources(value.sources);
+        setCatalog(value.catalog);
+      })
       .catch(() => undefined);
   }, [reload]);
 
+  // Voorstellen op basis van wat je las; de vorige blijven staan tot de nieuwe er zijn.
   useEffect(() => {
-    if (view === "sources" && !sourceId) return;
+    if (!suggesting) return;
+    const controller = new AbortController();
+    api<Recommendations>("/reading/recommendations", { signal: controller.signal })
+      .then((value) => setSuggestions(value))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [suggesting, reload, suggestReload]);
+
+  useEffect(() => {
+    if (view === "sources" && !sourceKey) return;
     const controller = new AbortController();
     const timer = setTimeout(() => setLoading(true), 0);
-    api<StoryPage>(articlesAddress(view, query, sourceId, 0), { signal: controller.signal })
+    api<StoryPage>(articlesAddress(view, query, sourceKey ? sourceKey.split(",") : [], 0), {
+      signal: controller.signal,
+    })
       .then((value) => {
         setData(value);
         setError("");
@@ -124,7 +155,7 @@ export function ReadingWorkspace() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [view, query, sourceId, reload]);
+  }, [view, query, sourceKey, reload]);
 
   // Typing searches after a short pause; the address keeps the search.
   useEffect(() => {
@@ -152,6 +183,16 @@ export function ReadingWorkspace() {
   }
 
   function replace(story: Story) {
+    setSuggestions((current) =>
+      current
+        ? {
+            ...current,
+            items: current.items
+              .map((item) => (item.id === story.id ? story : item))
+              .filter((item) => item.id !== story.id || (!item.read && !item.hidden)),
+          }
+        : current,
+    );
     setData((current) =>
       current
         ? {
@@ -176,6 +217,7 @@ export function ReadingWorkspace() {
           : { action, version: story.version }),
       );
       replace(keepRanking(saved, story));
+      setSuggestReload((r) => r + 1);
       if (!data?.items.some((item) => item.id === story.id)) setReload((r) => r + 1);
       if (undo)
         setNotice({
@@ -193,6 +235,7 @@ export function ReadingWorkspace() {
     } catch (e) {
       if (action === "open") return; // the article opened anyway
       setData(previous);
+      setSuggestReload((r) => r + 1);
       setError(errorText(e));
     }
   }
@@ -213,10 +256,12 @@ export function ReadingWorkspace() {
             ? `de sectie ${story.section}`
             : `‘${story.topics[0] ?? story.title}’`;
       setNotice({ text: `Je ziet voortaan minder van ${what}.` });
+      setSuggestReload((r) => r + 1);
       if (!data?.items.some((item) => item.id === story.id)) setReload((r) => r + 1);
       return true;
     } catch (e) {
       setData(previous);
+      setSuggestReload((r) => r + 1);
       setError(errorText(e));
     }
   }
@@ -252,7 +297,11 @@ export function ReadingWorkspace() {
     }
   }
 
-  const items = data?.items ?? [];
+  // Een verhaal staat maar één keer op het scherm: de voorstellen halen hun ids uit de lijst.
+  const suggested = suggesting ? (suggestions?.items ?? []) : [];
+  const suggestedIds = new Set(suggested.map((story) => story.id));
+  const items = (data?.items ?? []).filter((story) => !suggestedIds.has(story.id));
+  const total = Math.max(0, (data?.total ?? 0) - suggestedIds.size);
   const noSources = data ? !data.has_sources : !sources.length && !loading;
   return (
     <>
@@ -312,20 +361,32 @@ export function ReadingWorkspace() {
             <span className="muted reading-updated">Bijgewerkt {ago(data.updated_at)}</span>
           )}
         </div>
-        {view === "sources" && feedSources.length > 0 && (
-          <div className="reading-chips" role="group" aria-label="Kies een bron">
-            {feedSources.map((source) => (
-              <button
-                key={source.id}
-                className="reading-chip"
-                aria-pressed={sourceId === source.id}
-                onClick={() => set("bron", source.id)}
-              >
-                {source.name}
-                {source.last_error && <span className="reading-chip-dot" title={source.last_error} />}
-              </button>
-            ))}
-          </div>
+        {view === "sources" && choices.length > 0 && selection && (
+          <>
+            <div className="reading-chips" role="group" aria-label="Kies een krant">
+              {choices.map((choice) => (
+                <button
+                  key={choice.id}
+                  className="reading-chip"
+                  aria-pressed={selection.choice.id === choice.id}
+                  aria-label={choice.shortName === choice.fullName ? undefined : choice.fullName}
+                  onClick={() => setAll({ bron: choice.id, sectie: "" })}
+                >
+                  {choice.shortName}
+                  {choice.errors > 0 && (
+                    <span
+                      className="reading-chip-dot"
+                      title={choice.sources.find((source) => source.last_error)?.last_error ?? ""}
+                    />
+                  )}
+                </button>
+              ))}
+            </div>
+            <SourceHeader
+              selection={selection}
+              onSection={(id) => setAll({ bron: selection.choice.id, sectie: id })}
+            />
+          </>
         )}
         {error && (
           <p className="fin-error" role="alert">
@@ -365,7 +426,7 @@ export function ReadingWorkspace() {
           <p className="muted" role="status">
             Artikelen laden…
           </p>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && suggested.length === 0 ? (
           <EmptyState
             icon={view === "foryou" ? Sparkles : view === "teletext" ? Tv : Newspaper}
             title={query ? "Niets gevonden" : "Geen artikelen"}
@@ -374,13 +435,20 @@ export function ReadingWorkspace() {
           />
         ) : (
           <>
-            {view !== "teletext" && (
+            {suggesting && suggestions && (
+              <ReadingSuggestions
+                suggestions={suggestions}
+                onOpen={(story) => openReader(story)}
+                onAction={(story, action, undo) => void act(story, action, undo)}
+              />
+            )}
+            {view !== "teletext" && items.length > 0 && (
               <p className="muted reading-count">
-                {data?.total === 1 ? "1 verhaal" : `${data?.total ?? 0} verhalen`}
+                {total === 1 ? "1 verhaal" : `${total} verhalen`}
                 {view === "foryou" && " · gerangschikt op jouw interesses en belang"}
               </p>
             )}
-            {view === "teletext" ? (
+            {items.length === 0 ? null : view === "teletext" ? (
               <TeletextView
                 items={items}
                 readerOpen={readerId !== null}
@@ -402,7 +470,7 @@ export function ReadingWorkspace() {
               ))}
             </ol>
             )}
-            {view !== "teletext" && data && items.length < data.total && (
+            {view !== "teletext" && data && data.items.length < data.total && (
               <button
                 className="desk-secondary reading-more"
                 onClick={() => void loadMore()}
@@ -427,6 +495,54 @@ export function ReadingWorkspace() {
         />
       )}
     </>
+  );
+}
+
+/** De volledige naam van de gekozen krant, met (alleen bij meer secties) het sectiefilter. */
+function SourceHeader({
+  selection,
+  onSection,
+}: {
+  selection: NonNullable<ReturnType<typeof resolveChoice>>;
+  onSection: (sourceId: string) => void;
+}) {
+  const sections = choiceSections(selection.choice);
+  const failing = selection.choice.sources.filter(
+    (source) => source.last_error && selection.ids.includes(source.id),
+  );
+  return (
+    <div className="reading-source-header">
+      <h2>{selection.choice.fullName}</h2>
+      {failing.length > 0 && (
+        <p className="reading-source-error" role="status">
+          Het laatste ophalen lukte niet voor {failing.map((source) => source.name).join(", ")}.
+        </p>
+      )}
+      {sections.length > 0 && (
+        <div className="reading-sections" role="group" aria-label={`Secties van ${selection.choice.fullName}`}>
+          <button
+            type="button"
+            className="reading-chip"
+            aria-pressed={!selection.section}
+            onClick={() => onSection("")}
+          >
+            Alles
+          </button>
+          {sections.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              className="reading-chip"
+              aria-pressed={selection.section?.id === section.id}
+              onClick={() => onSection(section.id)}
+            >
+              {section.label}
+              {section.error && <span className="reading-chip-dot" title={section.error} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
