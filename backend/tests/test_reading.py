@@ -437,7 +437,7 @@ def test_opening_an_alternative_learns_from_the_chosen_newspaper(client, login, 
     assert response.json()["opened"] is True
     with SessionLocal() as db:
         weights = db.scalar(select(ReadingProfile)).weights
-        assert weights[score.source_key(chosen["source_id"])] == pytest.approx(0.35)
+        assert weights[score.source_key(chosen["source_id"])] == pytest.approx(0.25)
         assert score.source_key(jansen["source_id"]) not in weights
         articles = db.scalars(
             select(ReadingArticle).where(ReadingArticle.story_key == jansen["story_key"])
@@ -478,7 +478,7 @@ def test_actions_learn_and_interests_rank(client, login, fake_web):
     )
     with SessionLocal() as db:
         weights = db.scalar(select(ReadingProfile)).weights
-    assert weights["section:economie"] == pytest.approx(0.7)
+    assert weights["section:economie"] == pytest.approx(0.5)
     saved_view = client.get("/api/reading/articles?view=saved").json()["items"]
     assert [i["id"] for i in saved_view] == [analysis["id"]]
 
@@ -767,7 +767,7 @@ def test_score_explains_itself_and_fades():
     old = score.score_story([article(published_at=now - timedelta(hours=40))], profile, set(), now)
     assert old["score"] < plain["score"]
     weights = score.learn({}, article(section="Opinie", topics=["klimaat"]), "save")
-    assert weights == {"source:s1": 0.65, "section:opinie": 0.45, "topic:klimaat": 0.35}
+    assert weights == {"source:s1": 0.5, "section:opinie": 0.35, "topic:klimaat": 0.35}
     weights = score.less(weights, article(section="Opinie"), "section")
     assert weights["section:opinie"] == -1.5
     profile.weights = {"source:s1": 3.0}
@@ -1561,7 +1561,7 @@ def candidate(title, topics=(), *, hours=3, key=None, **extra):
 def test_learning_responds_after_a_few_articles():
     seen_article = article(section="Energie", topics=["netcongestie"])
     weights = {}
-    for _ in range(3):
+    for _ in range(4):
         weights = score.learn(weights, seen_article, "read")
     now = utcnow()
     profile = SimpleNamespace(interests=[], muted=[], weights=weights)
@@ -1570,123 +1570,129 @@ def test_learning_responds_after_a_few_articles():
     assert ranking["score"] > score.score_story([seen_article], None, set(), now)["score"]
 
 
-def test_recommend_needs_history_and_a_real_match():
+def test_one_loose_article_never_gives_a_reason_through_weights():
     now = utcnow()
-    profile = learned()
-    candidates = [candidate("Netcongestie remt woningbouw", ["energie"])]
-    assert score.recommend_stories(candidates, [], profile, set(), now) == []
-    unrelated = [seen("Voetbalclub wint beker", ["voetbal"])]
-    assert score.recommend_stories(candidates, unrelated, profile, set(), now) == []
-    # Een enkel los titelwoord is te weinig; er wordt niets aangevuld.
-    weak = [seen("Woningbouw stokt", [])]
-    assert score.recommend_stories(candidates, weak, profile, set(), now) == []
+    one = article(section="Energie", topics=["netcongestie"])
+    for action in ("read", "save", "open"):
+        weights = score.learn({}, one, action)
+        profile = SimpleNamespace(interests=[], muted=[], weights=weights)
+        assert score.score_story([one], profile, set(), now)["reasons"] == []
 
 
-def test_recommend_matches_topics_and_names_the_reason():
+def test_generic_topics_are_not_learned_or_shown():
     now = utcnow()
-    history = [
-        seen("Stroomnet raakt vol", ["energie", "netcongestie"]),
-        seen("Voetbalclub wint beker", ["voetbal"], hours=40),
-    ]
-    near = candidate("Nieuwe plannen tegen netcongestie", ["energie", "netcongestie"])
-    other = candidate("Kabinet praat over begroting", ["begroting"])
-    picks = score.recommend_stories([other, near], history, learned(), set(), now)
-    assert len(picks) == 1
-    assert picks[0]["articles"] is near
-    assert picks[0]["reason"] == "Sluit aan bij: «Stroomnet raakt vol»"
-    topic_only = candidate("Zonnepanelen op elk dak", ["energie", "zonnepanelen"], hours=2)
-    picks = score.recommend_stories([topic_only], history, learned(), set(), now)
-    assert picks[0]["reason"] == "Omdat je eerder las over energie"
-    two_topics = candidate("Netbeheerders slaan alarm", ["energie", "netcongestie"])
-    history = [
-        seen("Een artikel", ["energie"], key="e1"),
-        seen("Een ander artikel", ["netcongestie"], key="e2"),
-    ]
-    picks = score.recommend_stories([two_topics], history, learned(), set(), now)
-    assert picks[0]["reason"] == "Omdat je eerder las over energie en netcongestie"
+    generic = article(topics=["nederland", "kabinet", "netcongestie"])
+    weights = score.learn({}, generic, "save")
+    assert "topic:nederland" not in weights and "topic:kabinet" not in weights
+    assert "topic:netcongestie" in weights
+    profile = SimpleNamespace(interests=[], muted=[], weights={"topic:nederland": 3.0})
+    assert score.score_story([article(topics=["nederland"])], profile, set(), now)["reasons"] == []
+    topics = text.topics_for("Nederlandse regering krijgt kritiek op netcongestie", [])
+    assert topics == ["kritiek", "netcongestie"]
 
 
-def test_recommend_weighs_saved_opened_and_recent():
+def test_reading_patterns_need_a_repeated_pattern():
     now = utcnow()
-    topics_a, topics_b = ["klimaat"], ["wonen"]
-    history = [
-        seen("Ouder klimaatartikel", topics_a, hours=70, key="oud"),
-        seen("Recent woonartikel", topics_b, hours=2, key="recent"),
+    one = [seen("Gaza: hulp uit Nederland", ["gaza", "nederland"])]
+    assert score.reading_patterns(one, now) == {}
+    saved = [seen("Gaza nieuws", ["gaza"], read_at=None, saved_at=now)]
+    assert score.reading_patterns(saved, now) == {}
+    opened = [seen("Gaza nieuws", ["gaza"], read_at=None, opened_at=now)]
+    assert score.reading_patterns(opened, now) == {}
+    two_read = [
+        seen("Stroomnet raakt vol", ["netcongestie", "energie"], key="a"),
+        seen("Plan tegen files op het net", ["netcongestie"], key="b", hours=48),
     ]
-    klimaat = candidate("Klimaatplan vertraagd", ["klimaat"], key="k")
-    wonen = candidate("Woningnood neemt toe", ["wonen"], key="w")
-    picks = score.recommend_stories([klimaat, wonen], history, learned(), set(), now)
-    assert [p["articles"] for p in picks] == [wonen, klimaat]
-    two_hours = now - timedelta(hours=2)
-    huren = ["wonen", "huren"]
-    both = candidate("Huurprijzen stijgen", huren, key="h")
-    opened = [seen("Geopend", huren, key="o", read_at=None, opened_at=two_hours)]
-    saved = [seen("Bewaard", huren, key="s", read_at=None, saved_at=two_hours)]
-    read = [seen("Gelezen", huren, key="r", hours=2)]
-    scores = {
-        name: score.recommend_stories([both], rows, learned(), set(), now)[0]["score"]
-        for name, rows in (("opened", opened), ("read", read), ("saved", saved))
-    }
-    assert scores["opened"] < scores["read"] < scores["saved"]
-    # Een enkel onderwerp van alleen een geopend artikel is nog geen leesmatch.
-    assert score.recommend_stories([wonen], opened, learned(), set(), now) == []
+    patterns = score.reading_patterns(two_read, now)
+    assert set(patterns) == {"netcongestie"} and patterns["netcongestie"][1] == "netcongestie"
+
+    def opened_stories(count):
+        return [
+            seen(f"Item {n}", ["netcongestie"], key=str(n), read_at=None, opened_at=now)
+            for n in range(count)
+        ]
+
+    assert score.reading_patterns(opened_stories(2), now) == {}
+    assert set(score.reading_patterns(opened_stories(3), now)) == {"netcongestie"}
+    # Hetzelfde verhaal telt eenmaal; verborgen en oude artikelen tellen niet mee.
+    same = [seen("A", ["netcongestie"], key="x"), seen("B", ["netcongestie"], key="x")]
+    assert score.reading_patterns(same, now) == {}
+    hidden = [two_read[0], seen("C", ["netcongestie"], key="c", hidden_at=now)]
+    assert score.reading_patterns(hidden, now) == {}
+    stale = [two_read[0], seen("D", ["netcongestie"], key="d", hours=24 * 40)]
+    assert score.reading_patterns(stale, now) == {}
 
 
-def test_recommend_excludes_read_opened_saved_hidden_muted_old_and_same_story():
+def test_reading_patterns_ignore_generic_and_common_terms_and_weigh_recency():
     now = utcnow()
-    history = [seen("Stroomnet raakt vol", ["energie", "netcongestie"], key="gelezen")]
-    ok = candidate("Plan tegen netcongestie", ["energie"], key="ok")
-    excluded = [
-        candidate("Gelezen netcongestie", ["energie"], key="g", read_at=now),
-        candidate("Geopend netcongestie", ["energie"], key="o", opened_at=now),
-        candidate("Bewaard netcongestie", ["energie"], key="s", saved_at=now),
-        candidate("Verborgen netcongestie", ["energie"], key="h", hidden_at=now),
-        candidate("Oud netcongestie", ["energie"], key="oud", hours=80),
-        candidate("Zelfde verhaal netcongestie", ["energie"], key="gelezen"),
-        candidate("Voetbal en netcongestie", ["energie"], key="m"),
+    generic = [
+        seen("Kabinet en regering", ["nederland", "kabinet", "binnenland"], key="a"),
+        seen("Minister zegt volgens bronnen", ["nederland", "kabinet", "binnenland"], key="b"),
     ]
-    profile = learned(muted=["voetbal"])
-    picks = score.recommend_stories([*excluded, ok], history, profile, set(), now)
-    assert [p["articles"] for p in picks] == [ok]
-    hidden_history = [
-        seen("Stroomnet raakt vol", ["energie"], key="x", hidden_at=now),
-        seen("Oud nieuws over energie", ["energie"], key="y", hours=24 * 40),
+    assert score.reading_patterns(generic, now) == {}
+    both = [
+        seen("Een", ["netcongestie", "stroomnet"], key="a"),
+        seen("Twee", ["netcongestie", "stroomnet"], key="b"),
     ]
-    assert score.recommend_stories([ok], hidden_history, learned(), set(), now) == []
+    assert set(score.reading_patterns(both, now)) == {"netcongestie", "stroomnet"}
+    skipped = score.reading_patterns(both, now, common_terms={"Stroomnet"})
+    assert set(skipped) == {"netcongestie"}
+    fresh = [
+        seen("Een", ["klimaat"], key="a", hours=2),
+        seen("Twee", ["klimaat"], key="b", hours=3),
+    ]
+    day = 24
+    old = [
+        seen("Een", ["klimaat"], key="a", hours=20 * day),
+        seen("Twee", ["klimaat"], key="b", hours=21 * day),
+    ]
+    assert (
+        score.reading_patterns(fresh, now)["klimaat"][0]
+        > score.reading_patterns(old, now)["klimaat"][0]
+    )
 
 
-def test_recommend_orders_fades_and_limits_to_five():
+def test_common_terms_need_enough_stories_and_a_share_above_twelve_percent():
+    def corpus(count, shared):
+        return [
+            candidate(f"Item {n}", ["wereldnieuws" if n < shared else f"uniek{n}"], key=str(n))
+            for n in range(count)
+        ]
+
+    assert score.common_terms(corpus(19, 19)) == set()  # te weinig verhalen
+    assert score.common_terms(corpus(20, 3)) == {"wereldnieuws"}  # 15%
+    assert score.common_terms(corpus(20, 2)) == set()  # 10%
+
+
+def test_pattern_bonus_is_calm_explained_and_respects_less_and_muted():
     now = utcnow()
-    history = [seen("Stroomnet raakt vol", ["energie"])]
-    stories = [
-        candidate(f"Energiebericht {number}", ["energie"], hours=1 + number * 2, key=f"e{number}")
-        for number in range(8)
-    ]
-    picks = score.recommend_stories(stories, history, learned(), set(), now)
-    assert len(picks) == 5
-    scores = [p["score"] for p in picks]
-    assert scores == sorted(scores, reverse=True)
-    assert picks[0]["articles"] is stories[0]
-    support = score.recommend_stories(
-        [stories[0]], history, learned({"topic:energie": 2.0, "source:s1": 2.0}), set(), now
-    )[0]["score"]
-    assert support > picks[0]["score"]
-    # Zonder match helpt een geleerde voorkeur niet.
-    none = [candidate("Iets heel anders", ["koken"])]
-    assert score.recommend_stories(none, history, learned({"topic:koken": 4.0}), set(), now) == []
-
-
-def test_history_topics_lists_what_the_owner_reads():
-    now = utcnow()
-    history = [
-        seen("Stroomnet raakt vol", ["energie", "netcongestie"], key="1"),
-        seen("Zon op dak", ["energie"], key="2"),
-        seen("Beker voor club", ["voetbal"], key="3", hours=24 * 5),
-        seen("Algemeen bericht", ["binnenland", "nieuws"], key="4"),
-    ]
-    assert score.history_topics(history, now)[:2] == ["energie", "netcongestie"]
-    assert "binnenland" not in score.history_topics(history, now)
-    assert len(score.history_topics(history, now, limit=1)) == 1
+    patterns = {"netcongestie": (2.0, "netcongestie"), "stroomnet": (1.0, "stroomnet")}
+    story = candidate("Nieuws over het net", ["netcongestie"])
+    plain = score.score_story(story, learned(), set(), now)
+    boosted = score.score_story(story, learned(), set(), now, patterns=patterns)
+    assert plain["reasons"] == []
+    assert boosted["reasons"] == ["Omdat je vaker las over netcongestie"]
+    assert boosted["score"] > plain["score"]
+    both = candidate("Nieuws over het net", ["netcongestie", "stroomnet"])
+    reasons = score.score_story(both, learned(), set(), now, patterns=patterns)["reasons"]
+    assert reasons == ["Omdat je vaker las over netcongestie en stroomnet"]
+    # Geen dubbele reden voor dezelfde term, ook niet met een geleerd onderwerpgewicht.
+    weights = learned({"topic:netcongestie": 2.0})
+    reasons = score.score_story(story, weights, set(), now, patterns=patterns)["reasons"]
+    assert reasons == ["Omdat je vaker las over netcongestie"]
+    # Minder hiervan en gedempte onderwerpen halen de bonus weg.
+    less_weights = learned({"topic:netcongestie": -1.5})
+    after_less = score.score_story(story, less_weights, set(), now, patterns=patterns)
+    assert after_less["reasons"] == [] and after_less["score"] < boosted["score"]
+    muted = score.score_story(story, learned(muted=["netcongestie"]), set(), now, patterns=patterns)
+    assert muted["muted"] is True and muted["reasons"] == []
+    # Een bonus blijft begrensd, ook bij een heel sterk patroon.
+    strong = {"netcongestie": (50.0, "netcongestie")}
+    capped = score.score_story(story, learned(), set(), now, patterns=strong)["score"]
+    assert capped / plain["score"] < 1.0 + 1.7
+    # Een verhaal dat al is gelezen of geopend krijgt geen voorstelbonus.
+    touched = candidate("Nieuws over het net", ["netcongestie"], opened_at=now)
+    assert score.score_story(touched, learned(), set(), now, patterns=patterns)["reasons"] == []
 
 
 def mark(client, article_id, action):
@@ -1697,55 +1703,89 @@ def mark(client, article_id, action):
     return response.json()
 
 
-def test_recommendations_endpoint_for_an_empty_history(client, login):
-    assert client.get("/api/reading/recommendations").status_code == 401
+def foryou(client):
+    response = client.get("/api/reading/articles?view=foryou")
+    assert response.status_code == 200, response.text
+    return {item["title"]: item for item in response.json()["items"]}
+
+
+def test_recommendations_endpoint_is_gone(client, login):
+    login()
+    assert client.get("/api/reading/recommendations").status_code == 404
+
+
+def test_one_read_article_gives_no_suggestion_in_foryou(client, login):
     login()
     with SessionLocal() as db:
-        insert_story(db, "n", "Netcongestie remt woningbouw", topics=["energie"])
-    data = client.get("/api/reading/recommendations").json()
-    assert data == {"items": [], "based_on": 0, "topics": []}
+        insert_story(
+            db, "g", "Gaza: Nederland stuurt hulp", topics=["gaza", "nederland"], hours=30,
+            read_at=utcnow(),
+        )
+        insert_story(db, "n1", "Nieuwe plannen voor Gaza", topics=["gaza"], hours=2)
+        insert_story(db, "n2", "Nederland wint wedstrijd", topics=["nederland"], hours=2)
+    items = foryou(client)
+    for item in items.values():
+        assert not any(reason.startswith("Omdat je vaker las") for reason in item["reasons"])
+    assert set(items) == {"Nieuwe plannen voor Gaza", "Nederland wint wedstrijd"}
 
 
-def test_recommendations_endpoint_follows_what_was_read(client, login):
+def test_repeated_reading_gives_a_suggestion_in_foryou_until_less(client, login):
     login()
     with SessionLocal() as db:
-        gelezen = insert_story(
-            db, "g", "Stroomnet raakt vol door netcongestie", topics=["energie", "netcongestie"],
-            hours=30,
-        )[0].id
-        insert_story(db, "n1", "Plan tegen netcongestie in Utrecht", topics=["energie"], hours=2)
-        insert_story(db, "n2", "Zonnepanelen en het stroomnet", topics=["energie"], hours=5,
-                     sources=("NOS Nieuws", "AD"))
-        insert_story(db, "x", "Recept voor pompoensoep", topics=["koken"], hours=1)
-        insert_story(db, "m", "Voetbal en energie", topics=["energie"], hours=1)
-        insert_story(db, "v", "Verborgen netcongestie", topics=["energie"], hours=1,
-                     hidden_at=utcnow())
-        insert_story(db, "r", "Al gelezen netcongestie", topics=["energie"], hours=1,
-                     read_at=utcnow())
-        db.add(ReadingProfile(user_id=OWNER, interests=[], muted=["voetbal"], weights={}))
-        db.commit()
-    mark(client, gelezen, "read")
-    data = client.get("/api/reading/recommendations").json()
-    assert data["based_on"] == 2  # het gelezen artikel en het al gelezen artikel
-    assert data["topics"][0] == "energie"
-    titles = [item["title"] for item in data["items"]]
-    assert set(titles) == {"Plan tegen netcongestie in Utrecht", "Zonnepanelen en het stroomnet"}
-    assert titles[0] == "Plan tegen netcongestie in Utrecht"  # nieuwer
-    for item in data["items"]:
-        reason = item["recommendation_reason"]
-        assert reason.startswith(("Omdat je eerder las over", "Sluit aan bij"))
-        assert item["read"] is False and item["hidden"] is False
-        assert {"id", "title", "source_name", "published_at", "sources", "version"} <= set(item)
-    # Eenmaal geopend of gemarkeerd verdwijnt een voorstel.
-    mark(client, data["items"][0]["id"], "open")
-    after = client.get("/api/reading/recommendations").json()
-    assert [i["title"] for i in after["items"]] == ["Zonnepanelen en het stroomnet"]
-    assert after["based_on"] == 3
-    mark(client, after["items"][0]["id"], "save")
-    assert client.get("/api/reading/recommendations").json()["items"] == []
+        for key, title in (("a", "Stroomnet raakt vol"), ("b", "Files op het stroomnet")):
+            insert_story(db, key, title, topics=["netcongestie"], hours=30, read_at=utcnow())
+        insert_story(db, "n1", "Nieuw plan voor het net", topics=["netcongestie"], hours=2)
+        insert_story(db, "n2", "Nog een plan voor het net", topics=["netcongestie"], hours=2)
+        insert_story(db, "x", "Recept voor pompoensoep", topics=["koken"], hours=2)
+    items = foryou(client)
+    reason = "Omdat je vaker las over netcongestie"
+    assert items["Nieuw plan voor het net"]["reasons"] == [reason]
+    assert items["Recept voor pompoensoep"]["reasons"] == []
+    assert items["Nieuw plan voor het net"]["score"] > items["Recept voor pompoensoep"]["score"]
+    # Minder hiervan op dat onderwerp haalt bonus en reden direct weg.
+    first = items["Nieuw plan voor het net"]
+    response = client.post(
+        f"/api/reading/articles/{first['id']}/less",
+        json={"target": "topic", "topic": "netcongestie"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 200, response.text
+    after = foryou(client)
+    assert after["Nog een plan voor het net"]["reasons"] == []
+    assert after["Nog een plan voor het net"]["score"] < items["Nog een plan voor het net"]["score"]
 
 
-def test_recommendations_are_private_per_user(client, login):
+def test_three_opened_articles_make_a_pattern_in_foryou(client, login):
+    login()
+    with SessionLocal() as db:
+        for number in range(3):
+            insert_story(
+                db, f"o{number}", f"Bericht {number} over woningnood", topics=["woningnood"],
+                hours=30, opened_at=utcnow(),
+            )
+        insert_story(db, "n", "Weer meer woningnood", topics=["woningnood"], hours=2)
+    items = foryou(client)
+    assert items["Weer meer woningnood"]["reasons"] == ["Omdat je vaker las over woningnood"]
+
+
+def test_common_subjects_in_the_recent_stories_are_ignored_in_foryou(client, login):
+    login()
+    with SessionLocal() as db:
+        for key in ("a", "b"):
+            insert_story(
+                db, key, f"Gelezen {key}", topics=["wereldnieuws", "netcongestie"], hours=30,
+                read_at=utcnow(),
+            )
+        for number in range(22):  # meer dan 12% van de recente verhalen noemt wereldnieuws
+            topics = ["wereldnieuws"] if number < 4 else [f"onderwerp{number}"]
+            insert_story(db, f"c{number}", f"Verhaal {number}", topics=topics, hours=2)
+        insert_story(db, "n", "Nieuw over het net", topics=["netcongestie"], hours=2)
+    items = foryou(client)
+    assert items["Verhaal 0"]["reasons"] == []
+    assert items["Nieuw over het net"]["reasons"] == ["Omdat je vaker las over netcongestie"]
+
+
+def test_patterns_are_private_per_user(client, login):
     login()
     with SessionLocal() as db:
         db.add(
@@ -1758,17 +1798,8 @@ def test_recommendations_are_private_per_user(client, login):
             )
         )
         db.commit()
-        insert_story(db, "a", "Netcongestie in de stad", topics=["energie", "netcongestie"],
-                     hours=30, user_id="ander", read_at=utcnow())
-        insert_story(db, "b", "Nog meer netcongestie", topics=["energie"], hours=2, user_id="ander")
-        insert_story(db, "c", "Netcongestie in het land", topics=["energie"], hours=2)
-    # Wat een ander las, geeft de eigenaar geen voorstellen en omgekeerd.
-    assert client.get("/api/reading/recommendations").json() == {
-        "items": [], "based_on": 0, "topics": [],
-    }
-    client.post("/api/auth/logout", headers=ORIGIN)
-    client.cookies.clear()
-    login(email="ander@voorbeeld.nl", password="een-ander-wachtwoord")
-    data = client.get("/api/reading/recommendations").json()
-    assert [i["title"] for i in data["items"]] == ["Nog meer netcongestie"]
-    assert data["based_on"] == 1
+        for key in ("a", "b"):
+            insert_story(db, key, f"Netcongestie {key}", topics=["netcongestie"], hours=30,
+                         user_id="ander", read_at=utcnow())
+        insert_story(db, "c", "Netcongestie in het land", topics=["netcongestie"], hours=2)
+    assert foryou(client)["Netcongestie in het land"]["reasons"] == []

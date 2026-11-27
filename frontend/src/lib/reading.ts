@@ -46,16 +46,6 @@ export type Story = {
   /** Alleen in de Teletekst-weergave: paginanummer (102 t/m 116) en korte samenvatting. */
   page_number?: number | null;
   brief?: string | null;
-  /** Alleen bij voorstellen: waarom dit voorgesteld wordt ("Omdat je eerder las over …"). */
-  recommendation_reason?: string;
-};
-
-export type Recommendations = {
-  items: Story[];
-  /** Aantal gelezen, geopende of bewaarde artikelen waarop de voorstellen rusten. */
-  based_on: number;
-  /** De onderwerpen waar de eigenaar het meest over las. */
-  topics: string[];
 };
 
 export type StoryPage = {

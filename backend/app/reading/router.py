@@ -634,9 +634,29 @@ def ranked(db, user_id, now, query="", limit_rows=2500, *, window=FOR_YOU_WINDOW
     ).all()
     profile_row = profile_for(db, user_id)
     subscribed = subscribed_ids(db, user_id)
+    stories = grouped(rows)
+    if query.strip():  # too-general subjects are judged on all recent stories, not on a search
+        corpus = grouped(
+            db.scalars(
+                select(ReadingArticle)
+                .where(
+                    ReadingArticle.user_id == user_id,
+                    ReadingArticle.hidden_at.is_(None),
+                    ReadingArticle.read_at.is_(None),
+                    ReadingArticle.published_at >= now - window,
+                )
+                .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
+                .limit(limit_rows)
+            ).all()
+        )
+    else:
+        corpus = stories
+    patterns = score.reading_patterns(
+        recommendation_history(db, user_id, now), now, common_terms=score.common_terms(corpus)
+    )
     result = []
-    for articles in grouped(rows):
-        ranking = score.score_story(articles, profile_row, subscribed, now)
+    for articles in stories:
+        ranking = score.score_story(articles, profile_row, subscribed, now, patterns=patterns)
         if not ranking["muted"]:
             result.append((articles, ranking))
     result.sort(key=lambda item: item[1]["score"], reverse=True)
@@ -805,7 +825,10 @@ def articles(
 
 
 def recommendation_history(db, user_id, now):
-    """Recently read, opened or saved articles of the owner (not hidden), newest first, max 60."""
+    """Recently read, opened or saved articles of the owner (not hidden), newest first, max 60.
+
+    The base of the reading patterns that give "Voor jou" its calm suggestions.
+    """
     cutoff = now - score.HISTORY_WINDOW
     rows = db.scalars(
         select(ReadingArticle)
@@ -823,40 +846,6 @@ def recommendation_history(db, user_id, now):
     ).all()
     rows.sort(key=lambda a: score.interaction_time(a) or cutoff, reverse=True)
     return rows[: score.HISTORY_LIMIT]
-
-
-@router.get("/recommendations")
-def recommendations(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Unread stories that match what the owner read, opened or saved, with a Dutch reason."""
-    user_id = user.id
-    now = utcnow()
-    history = recommendation_history(db, user_id, now)
-    topics = score.history_topics(history, now)
-    items = []
-    if history:
-        rows = db.scalars(
-            select(ReadingArticle)
-            .where(
-                ReadingArticle.user_id == user_id,
-                ReadingArticle.hidden_at.is_(None),
-                ReadingArticle.read_at.is_(None),
-                ReadingArticle.opened_at.is_(None),
-                ReadingArticle.saved_at.is_(None),
-                ReadingArticle.published_at >= now - score.RECOMMEND_WINDOW,
-            )
-            .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
-            .limit(2500)
-        ).all()
-        subscribed = subscribed_ids(db, user_id)
-        picks = score.recommend_stories(
-            grouped(rows), history, profile_for(db, user_id), subscribed, now
-        )
-        for pick in picks:
-            lead = pick_lead(pick["articles"], subscribed)
-            item = group_output(pick["articles"], lead, {"score": pick["score"], "reasons": []})
-            item["recommendation_reason"] = pick["reason"]
-            items.append(item)
-    return {"items": items, "based_on": len(history), "topics": topics}
 
 
 def story(db, user_id, article):

@@ -100,30 +100,34 @@ kort waarom het hoog staat:
 | --- | --- |
 | *Bij 4 kranten* | Meerdere bronnen brengen hetzelfde verhaal |
 | *Past bij: AI, economie* | Je eigen interesses komen voor in titel, intro, sectie of onderwerpen |
-| *Van een bron die je vaak leest* / *Je leest vaak over …* | Geleerd uit wat je opent en bewaart |
+| *Van een bron die je vaak leest* / *Je leest vaak over …* | Geleerd uit wat je opent en bewaart (pas bij herhaling; één los artikel is te weinig) |
+| *Omdat je vaker las over netcongestie* | Een herhaald leespatroon, zie hieronder |
 | *Bovenaan bij NRC* | Bij de eerste drie artikelen van een feed |
 | *Achtergrond of analyse* | Opinie, analyse, interview, verdieping en dergelijke secties |
 | *Uit je abonnement* | De bron heeft *Ik heb een abonnement* |
 | *Net verschenen* | Minder dan twee uur oud |
 
-**Leren**: openen, *Later lezen* en *Markeer gelezen* tellen positief mee voor de bron, de
+**Leren** (rustig: één los artikel geeft nog geen reden, pas na enkele gelezen artikelen van dezelfde bron, sectie of onderwerp): openen, *Later lezen* en *Markeer gelezen* tellen positief mee voor de bron, de
 sectie en de onderwerpen van het artikel; verbergen licht negatief. **Minder hiervan** kiest
 de krant, de sectie of het onderwerp, verlaagt dat flink en verbergt het verhaal. Onder
 **Wat Lezen heeft geleerd** in Instellingen zie je de sterkste voorkeuren en kun je ze
 één voor één of allemaal vergeten.
 
-**Voorgesteld op basis van wat je las**: bovenaan Voor jou (zonder zoekterm) staan maximaal
-vijf ongelezen verhalen van de laatste drie dagen die aansluiten bij wat je de afgelopen 30
-dagen las, opende of bewaarde (`GET /api/reading/recommendations`, `recommend_stories` in
-`reading/score.py`). Een verhaal komt alleen in beeld bij een echte leesmatch: gedeelde
-onderwerpen of titelwoorden met een gelezen of bewaard artikel (geopend telt iets lichter,
-recent lezen zwaarder). Geleerde voorkeuren voor onderwerp, sectie en bron ondersteunen een
-match, maar maken er geen. Het verhaal verliest waarde met de leeftijd (halveert na 24 uur).
-Elke kaart noemt de reden: *Sluit aan bij: «titel»* of *Omdat je eerder las over energie en
-netcongestie*. Gelezen, geopende, bewaarde, verborgen en gedempte verhalen worden nooit
-voorgesteld. Zonder leesgeschiedenis staat er één regel: *Lees of bewaar een paar artikelen;
-daarna doet Lezen hier voorstellen.* Een voorgesteld verhaal staat niet nog eens in de lijst
-eronder. Het leren is iets responsiever (na twee of drie gelezen artikelen merk je het al).
+**Voorstellen in Voor jou**: er is geen apart voorstelblok en geen `/recommendations`-endpoint.
+Leesvoorstellen zitten rustig in Voor jou zelf, als bonus met een reden (`reading_patterns` en
+`score_story` in `reading/score.py`). Een onderwerp telt alleen als echt leespatroon bij
+minstens twee verschillende gelezen of bewaarde verhalen, of minstens drie verschillende
+geopende verhalen, van de afgelopen 30 dagen (verborgen verhalen tellen niet, een tweede
+artikel van hetzelfde verhaal ook niet, recent weegt zwaarder met een halfwaardetijd van 10
+dagen). Eén los artikel, bijvoorbeeld één over Gaza, geeft nooit een voorstel. Een ongelezen
+verhaal over zo'n onderwerp krijgt een gematigde bonus (ongeveer +0,8 tot +1,6 punt, voor het
+verval met de tijd) en de reden *Omdat je vaker las over netcongestie* (maximaal twee
+onderwerpen). Na **Minder hiervan** op dat onderwerp, of als het onderwerp bij *Liever niet*
+staat, verdwijnt de bonus direct. Algemene woorden (*nederland*, *kabinet*, *minister*,
+*miljoen*, *volgens*, sectienamen, plaatsnamen als *amsterdam* enzovoort; `GENERIC_TOPICS` in
+`reading/text.py`) tellen nooit als onderwerp, ook niet voor het leren van voorkeuren. Is er
+voldoende nieuws (minstens 20 recente verhalen), dan wordt ook elk onderwerp genegeerd dat in
+meer dan 12% van die verhalen voorkomt.
 
 **Interesses en Liever niet**: in Instellingen vul je onderwerpen in die hoger moeten
 (bijvoorbeeld *AI*, *klimaat*) en onderwerpen die uit Voor jou moeten verdwijnen

@@ -33,7 +33,6 @@ import {
   type ArticleBlock,
   type CatalogItem,
   type ReadingArticle,
-  type Recommendations,
   type ReadingSource,
   type ReadingView,
   type SourcesOverview,
@@ -45,7 +44,6 @@ import { PageHeader } from "./ui/page-header";
 import { EmptyState } from "./ui/empty-state";
 import { Dialog } from "./ui/dialog";
 import { TeletextView } from "./teletext-view";
-import { ReadingSuggestions } from "./reading-suggestions";
 
 const PAGE = 30;
 const errorText = (e: unknown) =>
@@ -82,7 +80,6 @@ function keepRanking(saved: Story, story: Story): Story {
     reasons: story.reasons,
     page_number: story.page_number,
     brief: story.brief,
-    recommendation_reason: story.recommendation_reason,
   };
 }
 
@@ -95,8 +92,6 @@ export function ReadingWorkspace() {
   const [data, setData] = useState<StoryPage | null>(null),
     [sources, setSources] = useState<ReadingSource[]>([]),
     [catalog, setCatalog] = useState<CatalogItem[]>([]),
-    [suggestions, setSuggestions] = useState<Recommendations | null>(null),
-    [suggestReload, setSuggestReload] = useState(0),
     [loading, setLoading] = useState(true),
     [more, setMore] = useState(false),
     [error, setError] = useState(""),
@@ -113,7 +108,6 @@ export function ReadingWorkspace() {
   const sourceKey = selection?.ids.join(",") ?? "";
   const address = (offset: number) =>
     articlesAddress(view, query, sourceKey ? sourceKey.split(",") : [], offset);
-  const suggesting = view === "foryou" && !query.trim();
 
   useEffect(() => {
     api<SourcesOverview>("/reading/sources")
@@ -123,16 +117,6 @@ export function ReadingWorkspace() {
       })
       .catch(() => undefined);
   }, [reload]);
-
-  // Voorstellen op basis van wat je las; de vorige blijven staan tot de nieuwe er zijn.
-  useEffect(() => {
-    if (!suggesting) return;
-    const controller = new AbortController();
-    api<Recommendations>("/reading/recommendations", { signal: controller.signal })
-      .then((value) => setSuggestions(value))
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [suggesting, reload, suggestReload]);
 
   useEffect(() => {
     if (view === "sources" && !sourceKey) return;
@@ -183,16 +167,6 @@ export function ReadingWorkspace() {
   }
 
   function replace(story: Story) {
-    setSuggestions((current) =>
-      current
-        ? {
-            ...current,
-            items: current.items
-              .map((item) => (item.id === story.id ? story : item))
-              .filter((item) => item.id !== story.id || (!item.read && !item.hidden)),
-          }
-        : current,
-    );
     setData((current) =>
       current
         ? {
@@ -217,7 +191,6 @@ export function ReadingWorkspace() {
           : { action, version: story.version }),
       );
       replace(keepRanking(saved, story));
-      setSuggestReload((r) => r + 1);
       if (!data?.items.some((item) => item.id === story.id)) setReload((r) => r + 1);
       if (undo)
         setNotice({
@@ -235,7 +208,6 @@ export function ReadingWorkspace() {
     } catch (e) {
       if (action === "open") return; // the article opened anyway
       setData(previous);
-      setSuggestReload((r) => r + 1);
       setError(errorText(e));
     }
   }
@@ -256,12 +228,10 @@ export function ReadingWorkspace() {
             ? `de sectie ${story.section}`
             : `‘${story.topics[0] ?? story.title}’`;
       setNotice({ text: `Je ziet voortaan minder van ${what}.` });
-      setSuggestReload((r) => r + 1);
       if (!data?.items.some((item) => item.id === story.id)) setReload((r) => r + 1);
       return true;
     } catch (e) {
       setData(previous);
-      setSuggestReload((r) => r + 1);
       setError(errorText(e));
     }
   }
@@ -297,11 +267,8 @@ export function ReadingWorkspace() {
     }
   }
 
-  // Een verhaal staat maar één keer op het scherm: de voorstellen halen hun ids uit de lijst.
-  const suggested = suggesting ? (suggestions?.items ?? []) : [];
-  const suggestedIds = new Set(suggested.map((story) => story.id));
-  const items = (data?.items ?? []).filter((story) => !suggestedIds.has(story.id));
-  const total = Math.max(0, (data?.total ?? 0) - suggestedIds.size);
+  const items = data?.items ?? [];
+  const total = data?.total ?? 0;
   const noSources = data ? !data.has_sources : !sources.length && !loading;
   return (
     <>
@@ -426,7 +393,7 @@ export function ReadingWorkspace() {
           <p className="muted" role="status">
             Artikelen laden…
           </p>
-        ) : items.length === 0 && suggested.length === 0 ? (
+        ) : items.length === 0 ? (
           <EmptyState
             icon={view === "foryou" ? Sparkles : view === "teletext" ? Tv : Newspaper}
             title={query ? "Niets gevonden" : "Geen artikelen"}
@@ -435,13 +402,6 @@ export function ReadingWorkspace() {
           />
         ) : (
           <>
-            {suggesting && suggestions && (
-              <ReadingSuggestions
-                suggestions={suggestions}
-                onOpen={(story) => openReader(story)}
-                onAction={(story, action, undo) => void act(story, action, undo)}
-              />
-            )}
             {view !== "teletext" && items.length > 0 && (
               <p className="muted reading-count">
                 {total === 1 ? "1 verhaal" : `${total} verhalen`}

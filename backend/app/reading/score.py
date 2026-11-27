@@ -11,7 +11,7 @@ There is no language model on the server; everything here is plain arithmetic.
 import math
 from datetime import UTC, timedelta
 
-from app.reading.text import fold, term_matches, title_tokens
+from app.reading.text import GENERIC_TOPICS, fold, term_matches, title_tokens
 
 HALF_LIFE_HOURS = 18
 LONG_HALF_LIFE_HOURS = 36
@@ -22,9 +22,9 @@ MAX_WEIGHTS = 400
 FRONT_SECTIONS = {"voorpagina", "home", "homepage", "top", "headlines", "frontpage"}
 LEARN = {
     # action: (source, section, each topic)
-    "open": (0.35, 0.25, 0.22),
-    "save": (0.65, 0.45, 0.35),
-    "read": (0.3, 0.22, 0.25),
+    "open": (0.25, 0.15, 0.15),
+    "save": (0.5, 0.35, 0.35),
+    "read": (0.25, 0.2, 0.2),
     "hide": (-0.25, -0.2, -0.15),
 }
 LESS = -1.5
@@ -45,7 +45,11 @@ def topic_key(topic):
 def keys_for(article):
     source = [source_key(article.source_id)] if article.source_id else []
     section = [section_key(article.section)] if (article.section or "").strip() else []
-    topics = [topic_key(t) for t in (article.topics or [])[:5] if str(t).strip()]
+    topics = [
+        topic_key(t)
+        for t in (article.topics or [])[:5]
+        if str(t).strip() and fold(t).strip() not in GENERIC_TOPICS
+    ]
     return source, section, topics
 
 
@@ -110,8 +114,11 @@ def story_haystack(articles):
     )
 
 
-def score_story(articles, profile, subscribed, now):
-    """{"score", "reasons", "muted"} for a story; ``articles`` all share one story_key."""
+def score_story(articles, profile, subscribed, now, *, patterns=None):
+    """{"score", "reasons", "muted"} for a story; ``articles`` all share one story_key.
+
+    ``patterns`` is the result of ``reading_patterns``: subjects the owner keeps coming back to.
+    """
     lead = articles[0]
     weights = (profile.weights if profile else None) or {}
     interests = (profile.interests if profile else None) or []
@@ -138,22 +145,32 @@ def score_story(articles, profile, subscribed, now):
         (weights.get(source_key(a.source_id), 0.0) for a in articles if a.source_id), default=0.0
     )
     total += 0.5 * source_weight
-    if source_weight >= 0.7:
+    if source_weight >= 1.0:
         reasons.append((0.5 * source_weight, "Van een bron die je vaak leest"))
     section = (lead.section or "").strip()
     section_weight = weights.get(section_key(section), 0.0) if section else 0.0
     total += 0.4 * section_weight
-    if section_weight >= 0.6:
+    if section_weight >= 0.8:
         reasons.append((0.4 * section_weight, f"Je leest vaak {section}"))
     topic_weights = sorted(
-        ((weights.get(topic_key(t), 0.0), str(t)) for t in (lead.topics or [])[:8]),
+        (
+            (weights.get(topic_key(t), 0.0), str(t))
+            for t in (lead.topics or [])[:8]
+            if fold(t).strip() not in GENERIC_TOPICS
+        ),
         reverse=True,
     )
     positive = [tw for tw in topic_weights if tw[0] > 0][:3]
     negative = sum(w for w, _ in topic_weights if w < 0)
     topic_points = 0.35 * sum(w for w, _ in positive) + 0.35 * negative
     total += topic_points
-    if positive and positive[0][0] >= 0.45:
+    pattern_bonus, pattern_reason, pattern_terms = pattern_match(
+        articles, patterns, weights, muted_terms
+    )
+    total += pattern_bonus
+    if pattern_reason:
+        reasons.append((pattern_bonus, pattern_reason))
+    if positive and positive[0][0] >= 0.55 and fold(positive[0][1]).strip() not in pattern_terms:
         reasons.append((0.35 * positive[0][0], f"Je leest vaak over {positive[0][1]}"))
 
     best = min(articles, key=lambda a: a.position)
@@ -264,22 +281,16 @@ def score_teletext(articles, profile, subscribed, now):
     }
 
 
-# ---------- Suggestions based on what the owner read ----------
+# ---------- Reading patterns: what the owner keeps coming back to ----------
 
-RECOMMEND_LIMIT = 5
-RECOMMEND_WINDOW = timedelta(hours=72)
-RECOMMEND_HALF_LIFE_HOURS = 24
 HISTORY_WINDOW = timedelta(days=30)
 HISTORY_LIMIT = 60
 HISTORY_RECENCY_DAYS = 10
-MATCH_MINIMUM = 0.8
-TOKEN_CAP = 2.0
-# Section-like categories say little about a story; they are left to the learned section weights.
-GENERIC_TOPICS = {
-    "nieuws", "algemeen", "binnenland", "buitenland", "economie", "politiek", "sport",
-    "opinie", "achtergrond", "voorpagina", "home", "homepage", "top", "headlines",
-    "frontpage", "teletekst", "onderzoek", "amsterdam", "utrecht", "ai",
-}  # fmt: skip
+PATTERN_MIN_READ = 2  # different read or saved stories about one subject
+PATTERN_MIN_OPENED = 3  # different opened stories about one subject
+PATTERN_BONUS_MAX = 1.6
+COMMON_MIN_STORIES = 20
+COMMON_SHARE = 0.12
 
 
 def interaction_time(article):
@@ -305,157 +316,122 @@ def interaction_strength(article):
     return 0.6
 
 
-def meaning(article):
-    """{folded term: (weight, shown text)}: topics count fully, title words less."""
+def story_terms(articles):
+    """{folded term: shown text}: the specific subjects of a story.
+
+    Topics of the lead article and longer title words. Generic words, section names and
+    numbers never count.
+    """
+    lead = articles[0]
+    section = fold(getattr(lead, "section", "") or "").strip()
     result = {}
-    section = fold(getattr(article, "section", "") or "").strip()
-    for topic in (article.topics or [])[:10]:
+    for topic in (lead.topics or [])[:10]:
         key = fold(topic).strip()
         if len(key) >= 3 and key not in GENERIC_TOPICS and key != section:
-            result.setdefault(key, (1.0, str(topic).strip()))
-    for word in sorted(title_tokens(article.title)):
-        if word not in GENERIC_TOPICS and word != section:
-            result.setdefault(word, (0.6, word))
+            result.setdefault(key, str(topic).strip())
+    for article in articles:
+        for word in sorted(title_tokens(article.title)):
+            if len(word) >= 5 and not word.isdigit() and word not in GENERIC_TOPICS:
+                if word != section:
+                    result.setdefault(word, word)
     return result
 
 
-def history_stories(history, now):
-    """The read, opened or saved articles as [(article, strength * recency, terms)], newest first.
+def common_terms(stories):
+    """Subjects in more than 12% of the recent stories: too general to be a reading pattern.
 
-    Hidden articles, articles older than 30 days and a second article of the same story
-    do not count. At most 60.
+    ``stories`` is a list of stories (lists of articles). With fewer than 20 stories the
+    share says too little and nothing is returned.
+    """
+    if len(stories) < COMMON_MIN_STORIES:
+        return set()
+    counts = {}
+    for articles in stories:
+        for key in story_terms(articles):
+            counts[key] = counts.get(key, 0) + 1
+    limit = COMMON_SHARE * len(stories)
+    return {key for key, count in counts.items() if count > limit}
+
+
+def reading_patterns(history, now, *, common_terms=()):
+    """{folded term: (score, shown text)} for subjects the owner reads about repeatedly.
+
+    Looks at read, saved or opened articles of the last 30 days (hidden ones and a second
+    article of the same story do not count; at most 60). A subject is a pattern only with
+    at least 2 different read or saved stories, or at least 3 different opened stories. One
+    single article never makes a pattern. Recent stories weigh more (half-life 10 days).
     """
     items, seen = [], set()
-    for article in history:
-        when = interaction_time(article)
-        if when is None or getattr(article, "hidden_at", None):
-            continue
-        age = (now - when).total_seconds() / 86400
-        if age > HISTORY_WINDOW.days:
-            continue
+    ordered = sorted(
+        (
+            (when, article)
+            for article in history
+            if (when := interaction_time(article)) is not None
+            and not getattr(article, "hidden_at", None)
+        ),
+        key=lambda item: item[0],
+        reverse=True,
+    )
+    for when, article in ordered:
+        age = max(0.0, (now - when).total_seconds() / 86400)
         key = getattr(article, "story_key", None) or id(article)
-        items.append((when, key, article, age))
-    items.sort(key=lambda item: item[0], reverse=True)
-    result = []
-    for _, key, article, age in items:
-        if key in seen:
+        if age > HISTORY_WINDOW.days or key in seen:
             continue
         seen.add(key)
-        recency = max(0.3, 0.5 ** (max(0.0, age) / HISTORY_RECENCY_DAYS))
-        factor = interaction_strength(article) * recency
-        result.append((article, factor, meaning(article)))
-        if len(result) >= HISTORY_LIMIT:
+        items.append((article, age))
+        if len(items) >= HISTORY_LIMIT:
             break
-    return result
-
-
-def history_topics(history, now, limit=5):
-    """What the owner reads about: the heaviest topics in the history, as shown text."""
-    totals, shown = {}, {}
-    for _, factor, terms in history_stories(history, now):
-        for key, (weight, text) in terms.items():
-            if weight >= 1.0:
-                totals[key] = totals.get(key, 0.0) + factor
-                shown.setdefault(key, text)
-    ranked_terms = sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))
-    return [shown[key] for key, _ in ranked_terms[:limit]]
-
-
-def short_title(title, limit=60):
-    title = " ".join(str(title).split())
-    if len(title) <= limit:
-        return title
-    cut = title[:limit].rsplit(" ", 1)[0].rstrip(",.:;–-")
-    return cut + "…"
+    skip = {fold(term).strip() for term in common_terms}
+    engaged, opened, totals, shown = {}, {}, {}, {}
+    for article, age in items:
+        recency = max(0.3, 0.5 ** (age / HISTORY_RECENCY_DAYS))
+        is_engaged = bool(getattr(article, "read_at", None) or getattr(article, "saved_at", None))
+        is_opened = bool(getattr(article, "opened_at", None))
+        for key, text in story_terms([article]).items():
+            if key in skip:
+                continue
+            if is_engaged:
+                engaged[key] = engaged.get(key, 0) + 1
+            if is_opened:
+                opened[key] = opened.get(key, 0) + 1
+            totals[key] = totals.get(key, 0.0) + interaction_strength(article) * recency
+            shown.setdefault(key, text)
+    return {
+        key: (round(totals[key], 4), shown[key])
+        for key in totals
+        if engaged.get(key, 0) >= PATTERN_MIN_READ or opened.get(key, 0) >= PATTERN_MIN_OPENED
+    }
 
 
 def join_terms(terms):
     return terms[0] if len(terms) == 1 else ", ".join(terms[:-1]) + " en " + terms[-1]
 
 
-def recommend_stories(candidates, history, profile, subscribed, now):
-    """Unread stories that match what the owner read, opened or saved, best first (at most 5).
+def pattern_match(articles, patterns, weights, muted_terms):
+    """(bonus, reason, folded terms) of a story that fits a reading pattern; calm and limited.
 
-    ``candidates`` is a list of stories (lists of articles sharing a story_key); ``history`` the
-    owner's recent read, opened or saved articles. A story needs a real match with the history:
-    shared topics or title words (read and saved count most, opened a bit less, recent more
-    than old). Learned weights for topic, section and source only support a match; the
-    result fades with age. Without a match or without history nothing is returned.
-    Returns [{"articles", "score", "reason", "matched"}].
+    Stories the owner already touched, subjects with a negative learned weight (Minder
+    hiervan) and muted subjects get nothing.
     """
-    past = history_stories(history, now)
-    if not past:
-        return []
-    weights = (profile.weights if profile else None) or {}
-    muted_terms = (profile.muted if profile else None) or []
-    past_keys = {getattr(article, "story_key", None) for article, _, _ in past} - {None}
-    result = []
-    for articles in candidates:
-        if not articles:
+    none = (0.0, None, set())
+    if not patterns:
+        return none
+    if any(
+        getattr(a, field, None) for a in articles for field in ("read_at", "opened_at", "saved_at")
+    ):
+        return none
+    hits = []
+    for key, text in story_terms(articles).items():
+        if key not in patterns or weights.get(topic_key(key), 0.0) < 0:
             continue
-        lead = articles[0]
-        if getattr(lead, "story_key", None) in past_keys:
+        if any(fold(m).strip() == key or term_matches(m, key) for m in muted_terms):
             continue
-        if any(
-            getattr(a, field, None)
-            for a in articles
-            for field in ("read_at", "opened_at", "saved_at", "hidden_at")
-        ):
-            continue
-        newest = max(aware(a.published_at) for a in articles)
-        hours = max(0.0, (now - newest).total_seconds() / 3600)
-        if hours > RECOMMEND_WINDOW.total_seconds() / 3600:
-            continue
-        haystack = story_haystack(articles)
-        if any(term_matches(term, haystack) for term in muted_terms):
-            continue
-        terms = {}
-        for article in articles:
-            for key, value in meaning(article).items():
-                if key not in terms or value[0] > terms[key][0]:
-                    terms[key] = value
-        contributions, best = {}, None  # best: ((count, factor), shared terms, article)
-        for article, factor, theirs in past:
-            shared = [key for key in terms if key in theirs]
-            for key in shared:
-                kind = min(terms[key][0], theirs[key][0])
-                contributions[key] = contributions.get(key, 0.0) + kind * factor
-            rank = (len(shared), factor)
-            if len(shared) >= 2 and (best is None or rank > best[0]):
-                best = (rank, shared, article)
-        match = sum(min(value, TOKEN_CAP) for value in contributions.values())
-        if match < MATCH_MINIMUM:
-            continue
-        positive = sorted(
-            (weights.get(topic_key(t), 0.0) for t in (lead.topics or [])[:8]), reverse=True
-        )
-        support = 0.3 * min(3.0, sum(w for w in positive[:3] if w > 0))
-        support += 0.15 * max(
-            (weights.get(source_key(a.source_id), 0.0) for a in articles if a.source_id),
-            default=0.0,
-        )
-        section = (lead.section or "").strip()
-        support += 0.1 * (weights.get(section_key(section), 0.0) if section else 0.0)
-        support = max(0.0, min(support, 1.5))
-        if any(a.source_id in subscribed for a in articles):
-            support += 0.15
-        value = (1.0 + match + support) * 0.5 ** (hours / RECOMMEND_HALF_LIFE_HOURS)
-        ordered = sorted(contributions, key=lambda key: (-contributions[key], key))
-        if best:
-            reason = f"Sluit aan bij: «{short_title(best[2].title)}»"
-            matched = [terms[key][1] for key in best[1]]
-        else:
-            top = set(ordered[:2])
-            matched = [text for key, (_, text) in terms.items() if key in top]
-            reason = f"Omdat je eerder las over {join_terms(matched)}"
-        result.append(
-            {
-                "articles": articles,
-                "score": round(value, 4),
-                "reason": reason,
-                "matched": matched,
-                "newest": newest,
-            }
-        )
-    result.sort(key=lambda item: (item["score"], item["newest"]), reverse=True)
-    return result[:RECOMMEND_LIMIT]
+        hits.append((patterns[key][0], text, key))
+    if not hits:
+        return none
+    hits.sort(key=lambda hit: (-hit[0], hit[2]))
+    top = hits[:2]
+    points = [min(PATTERN_BONUS_MAX, 0.6 + 0.4 * value) for value, _, _ in top]
+    bonus = min(PATTERN_BONUS_MAX, points[0] + 0.3 * sum(points[1:]))
+    reason = "Omdat je vaker las over " + join_terms([text for _, text, _ in top])
+    return round(bonus, 4), reason, {key for _, _, key in top}

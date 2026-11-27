@@ -29,6 +29,26 @@ STOPWORDS = set(
     live update updates video foto fotos podcast column opinie analyse interview
     """.split()
 )
+# Section-like labels and everyday news words that say nothing about one subject. They are never
+# a title topic and never count as something the owner reads about (see score.py).
+GENERIC_TOPICS = set(
+    """
+    nieuws algemeen binnenland buitenland economie politiek sport opinie achtergrond onderzoek
+    voorpagina home homepage top headlines frontpage teletekst ai
+    nederland nederlandse nederlanders holland europa europese wereld wereldwijd
+    amsterdam rotterdam utrecht haag brussel
+    kabinet regering minister ministers kamer tweede eerste laatste nieuwe grote kleine eigen
+    alleen steeds tijdens tussen tegen zonder binnen buiten verder terug samen volgens blijkt
+    blijft krijgt krijgen maakt maken komt komen staat staan vindt vinden zegt zeggen wordt
+    worden moeten kunnen zullen hebben waren vandaag gisteren morgen vorige volgende weken
+    maanden jaren miljoen miljard procent mensen kinderen jongeren vrouwen mannen burgers
+    bedrijf bedrijven landen steden regio cijfers rapport plannen regels vragen probleem
+    problemen gevolg gevolgen prijzen kosten zaken manier moment reden delen slachtoffers
+    politie rechter rechtbank
+    world people years report could would should first still under other about after their
+    there where which while
+    """.split()
+)
 GENERIC_PATH = {
     "nieuws",
     "news",
@@ -223,7 +243,13 @@ def topics_for(title, categories):
     for word in words(title):
         if len(result) >= 10:
             break
-        if word in STOPWORDS or len(word) < 5 or word.isdigit() or word in result:
+        if (
+            word in STOPWORDS
+            or word in GENERIC_TOPICS
+            or len(word) < 5
+            or word.isdigit()
+            or word in result
+        ):
             continue
         result.append(word)
     return result
