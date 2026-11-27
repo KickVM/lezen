@@ -16,6 +16,7 @@ Zelfstandige Nederlandstalige nieuws- en leesapp voor kranten, nieuwssites (incl
 - `frontend/`: Next.js App Router (TypeScript), same-origin `/api`-proxy naar de backend, UI-werkruimte, instellingen, PWA, Dockerfile en `railway.toml`.
 - `docs/LEZEN.md`: gebruikers- en ontwikkeldocumentatie.
 - `docker-compose.yml` en `.env.example`: lokale stack met PostgreSQL 16, backend en frontend.
+- `docker-compose.nas.yml` en `.env.nas.example`: [uitrol op een NAS met Tailscale](docs/LEZEN.md#uitrol-op-een-nas-met-tailscale).
 
 ## Lokaal starten
 

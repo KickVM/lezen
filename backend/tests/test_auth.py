@@ -2,11 +2,14 @@
 
 import json
 
+import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app import cli
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.database import SessionLocal
+from app.main import app
 from app.users.models import User
 
 ORIGIN = {"Origin": "http://localhost:3000"}
@@ -52,6 +55,39 @@ def test_login_origin_check_and_logout(client, login):
     out = client.post("/api/auth/logout", headers=ORIGIN)
     assert out.status_code == 204
     assert client.get("/api/auth/me").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "configured_origins",
+    [
+        "https://lezen.voorbeeld.ts.net",
+        "https://lezen.voorbeeld.ts.net/, https://lezen-alt.voorbeeld.ts.net",
+        '["https://lezen.voorbeeld.ts.net/"]',
+    ],
+)
+def test_production_origin_and_secure_cookie(monkeypatch, configured_origins):
+    origin = "https://lezen.voorbeeld.ts.net"
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("ALLOWED_ORIGINS", configured_origins)
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    production = Settings(_env_file=None)
+    assert production.environment == "production"
+    assert production.allowed_origins[0] == origin
+    assert production.cookie_secure is True
+    monkeypatch.setattr(get_settings(), "allowed_origins", production.allowed_origins)
+    monkeypatch.setattr(get_settings(), "cookie_secure", production.cookie_secure)
+
+    credentials = {"email": "eigenaar@voorbeeld.nl", "password": "test-wachtwoord-eigenaar"}
+    with TestClient(app, base_url=origin) as client:
+        rejected = client.post(
+            "/api/auth/login", json=credentials, headers={"Origin": "http://frontend:3000"}
+        )
+        assert rejected.status_code == 403
+        response = client.post("/api/auth/login", json=credentials, headers={"Origin": origin})
+        assert response.status_code == 200
+        cookie = response.headers["set-cookie"]
+        assert "Secure" in cookie and "HttpOnly" in cookie
+        assert client.get("/api/auth/me").status_code == 200
 
 
 def test_password_change_and_rate_limit(client, login):

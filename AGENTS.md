@@ -11,7 +11,7 @@ Lezen is een zelfstandige Nederlandstalige nieuws- en leesapp (kranten, nieuwssi
 
 ## Architectuur en uitgangspunten
 
-- **Stack**: Next.js App Router (TypeScript, standalone output + `/api`-proxy) frontend in `frontend/`, FastAPI + SQLAlchemy + PostgreSQL + Alembic backend in `backend/`, klaar voor Docker Compose (`docker-compose.yml`) lokaal en Railway (`backend/railway.toml`, `frontend/railway.toml`) in productie (publieke frontend, private backend, PostgreSQL).
+- **Stack**: Next.js App Router (TypeScript, standalone output + `/api`-proxy) frontend in `frontend/`, FastAPI + SQLAlchemy + PostgreSQL + Alembic backend in `backend/`. Lokaal via `docker-compose.yml`; in productie via `docker-compose.nas.yml` of Railway (`backend/railway.toml`, `frontend/railway.toml`).
 - **Modules (backend)**:
   - `app/core/`: instellingen (`config.py`), database (`database.py`), schemas, HTTP-helpers (`http.py`), rate limiting (`rate_limit.py`), slim zoeken (`search_query.py`) en job-registratie (`jobs.py`).
   - `app/users/` & `app/auth/`: `User`, `UserSession`, `AuditLog`, Argon2id-wachtwoorden, `HttpOnly`-sessiecookies, `Origin`-controle, wachtwoord wijzigen en privacy-export (`privacy.py`). Geen openbare registratie; accountbeheer via `python -m app.cli`.
@@ -32,5 +32,6 @@ Lezen is een zelfstandige Nederlandstalige nieuws- en leesapp (kranten, nieuwssi
 
 - Werk op een eigen branch `<assistent>/<omschrijving>-<jjjj-mm-dd>`, controleer `git status` en `origin/main` vooraf en merge afgerond werk na volledige lokale controles naar `main`.
 - GitHub Actions blijft uit tenzij de eigenaar daarom vraagt. Draai alle controles lokaal (`ruff`, `pytest`, `eslint`, `tsc`, `npm test`, `next build`).
+- De NAS-uitrol draait als Compose-project `lezen-nas` met eigen opslag en een eigen Tailscale-node. Publiceer geen hostpoorten. Bewaar `.env.nas` en `data/` buiten Git.
 - Migraties: één bestand per wijziging, oplopend genummerd (`0001_...`), altijd één Alembic-head (`0001_initial`).
 - Houd dit bestand actueel bij nieuwe modules of gewijzigde afspraken.

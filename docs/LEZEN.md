@@ -126,7 +126,7 @@ woord (*econom* vindt *economische*).
 - Licht, donker en systeemthema; bruikbaar op desktop en telefoon, volledig met het
   toetsenbord te bedienen en installeerbaar als PWA (de service worker cached geen `/api/`-antwoorden).
 
-## Deployment (Docker Compose en Railway)
+## Uitrol (Docker Compose en Railway)
 
 ### Lokaal met Docker Compose
 
@@ -142,6 +142,85 @@ woord (*econom* vindt *economische*).
    ```
 4. Open `http://localhost:3000`.
 
+### Uitrol op een NAS met Tailscale
+
+Gebruik Docker Engine en Docker Compose v5 op de NAS. Kies een eigen projectmap,
+bijvoorbeeld `/srv/lezen`, en plaats de Lezen-repository daarin. Compose gebruikt
+projectnaam `lezen-nas`. De frontend, backend en database publiceren geen hostpoorten.
+Tailscale Serve biedt de frontend op HTTPS-poort 443 binnen je tailnet aan.
+
+1. Schakel MagicDNS en HTTPS-certificaten in voor het tailnet. Kies een vrije machinenaam
+   voor Lezen, standaard `lezen`. Gebruik in de volgende stappen die naam en de
+   DNS-naam van het tailnet. [Tailscale HTTPS-certificaten](https://tailscale.com/kb/1153/enabling-https)
+2. Maak het configuratiebestand aan vanuit de projectmap.
+
+   ```bash
+   umask 077
+   cp .env.nas.example .env.nas
+   chmod 600 .env.nas
+   ```
+
+   Genereer voor elk van `POSTGRES_PASSWORD`, `SECRET_KEY` en
+   `READING_ENCRYPTION_KEY` een eigen URL-veilige base64-waarde van 32 willekeurige
+   bytes met `openssl rand -base64 32 | tr '+/' '-_'`. Compose gebruikt het
+   databasewachtwoord ook in de verbindings-URL.
+
+   Vul `LEZEN_TS_HOSTNAME` en `TS_TAILNET_DOMAIN` in, bijvoorbeeld `lezen` en
+   `voorbeeld.ts.net`. Compose staat het daaruit gevormde HTTPS-adres toe als
+   origin voor de backend en zet de sessiecookie op `Secure`.
+   `LEZEN_DATA_DIR` bepaalt de opslagmap voor PostgreSQL en de Tailscale-node.
+   De standaard is `./data`. Lezen draait geplande taken direct na het starten
+   van de worker en wacht daarna standaard 600 seconden na iedere ronde.
+   Pas dit aan met `JOBS_INTERVAL_SECONDS`.
+
+3. Bouw en start de stack.
+
+   ```bash
+   docker compose -f docker-compose.nas.yml --env-file .env.nas up -d --build
+   ```
+
+   Laat je `TS_AUTHKEY` leeg, haal dan de inloglink uit de logs en open die om
+   de node aan je tailnet toe te voegen.
+
+   ```bash
+   docker compose -f docker-compose.nas.yml --env-file .env.nas logs -f tailscale
+   ```
+
+   Optioneel kun je vooraf een Tailscale-authenticatiesleutel voor een
+   niet-ephemere node in `TS_AUTHKEY` zetten. De opgeslagen Tailscale-status
+   blijft bij een herstart behouden. Controleer na registratie in Tailscale of
+   de machinenaam en DNS-naam overeenkomen met de waarden in `.env.nas`.
+   Kies bij een naamconflict een vrije machinenaam en stel die zowel in
+   Tailscale als in `.env.nas` in. Voer daarna het startcommando opnieuw uit.
+
+4. Maak een Lezen-account aan en open vanuit je tailnet het HTTPS-adres,
+   bijvoorbeeld `https://lezen.voorbeeld.ts.net`.
+
+   ```bash
+   docker compose -f docker-compose.nas.yml --env-file .env.nas exec backend \
+     python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer" --password "<wachtwoord>"
+   ```
+
+Maak vóór een update een databaseback-up. Bewaar ook een beveiligde kopie van
+`.env.nas`, met daarin de sleutel die je nodig hebt om opgeslagen gegevens
+te ontsleutelen. Bewaar de back-up buiten de repository.
+
+```bash
+umask 077
+mkdir -p "$HOME/lezen-backups"
+docker compose -f docker-compose.nas.yml --env-file .env.nas exec -T db \
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
+  > "$HOME/lezen-backups/lezen-$(date +%F).dump"
+```
+
+Werk de repository bij vanuit de projectmap en bouw de containers opnieuw.
+De backend past databasemigraties toe bij het opstarten.
+
+```bash
+git pull --ff-only
+docker compose -f docker-compose.nas.yml --env-file .env.nas up -d --build
+```
+
 ### Productie op Railway
 
 - **PostgreSQL**: Railway Postgres-service.
@@ -152,7 +231,7 @@ woord (*econom* vindt *economische*).
   - `COOKIE_SECURE=true`, `ENVIRONMENT=production`.
   - Geplande taak (Railway Cron op dezelfde backend-image, elke 30 min): `python -m app.cli run-jobs`.
 - **Frontend** (`frontend/railway.toml`, publieke service):
-  - `BACKEND_INTERNAL_URL` naar de private Railway-URL van de backend (bijv. `http://backend.railway.internal:8000`).
+  - `BACKEND_INTERNAL_URL` naar de private Railway-URL van de backend (bijv. `http://backend.railway.internal:8000`). Stel deze variabele in voor zowel de Docker-build als het draaien van de frontend. Next.js legt de bestemming van `/api` tijdens de build vast.
 
 ## Voor ontwikkelaars
 

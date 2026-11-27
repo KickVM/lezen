@@ -20,6 +20,8 @@ frontend/out/
 .env
 .env.*
 !.env.example
+!.env.nas.example
+/data/
 
 # OS / IDE
 .DS_Store

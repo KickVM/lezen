@@ -1,0 +1,118 @@
+name: lezen-nas
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lezen}
+      POSTGRES_USER: ${POSTGRES_USER:-lezen}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Vul POSTGRES_PASSWORD in .env.nas in}
+    volumes:
+      - ${LEZEN_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    image: lezen-nas-backend:local
+    pull_policy: build
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env.nas
+        required: false
+    environment: &backend_environment
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-lezen}:${POSTGRES_PASSWORD:?Vul POSTGRES_PASSWORD in .env.nas in}@db:5432/${POSTGRES_DB:-lezen}
+      SECRET_KEY: ${SECRET_KEY:?Vul SECRET_KEY in .env.nas in}
+      READING_ENCRYPTION_KEY: ${READING_ENCRYPTION_KEY:?Vul READING_ENCRYPTION_KEY in .env.nas in}
+      ENVIRONMENT: production
+      COOKIE_SECURE: "true"
+      ALLOWED_ORIGINS: https://${LEZEN_TS_HOSTNAME:-lezen}.${TS_TAILNET_DOMAIN:?Vul TS_TAILNET_DOMAIN in .env.nas in}
+      # Alleen Tailscale heeft deze sleutel nodig.
+      TS_AUTHKEY: ""
+    expose: ["8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_INTERNAL_URL: http://backend:8000
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+    expose: ["3000"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health', { signal: AbortSignal.timeout(3000) }).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  jobs:
+    image: lezen-nas-backend:local
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      backend:
+        condition: service_healthy
+    env_file:
+      - path: .env.nas
+        required: false
+    environment:
+      <<: *backend_environment
+      JOBS_INTERVAL_SECONDS: ${JOBS_INTERVAL_SECONDS:-600}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        if ! [ "$$JOBS_INTERVAL_SECONDS" -gt 0 ] 2>/dev/null; then
+          echo 'JOBS_INTERVAL_SECONDS moet een positief geheel getal zijn.' >&2
+          exit 1
+        fi
+        trap 'kill "$$!" 2>/dev/null; wait "$$!" 2>/dev/null; exit 0' TERM INT
+        while true; do
+          python -m app.cli run-jobs &
+          wait "$$!" || echo 'run-jobs is mislukt. De volgende ronde start na het ingestelde interval.' >&2
+          sleep "$$JOBS_INTERVAL_SECONDS" &
+          wait "$$!"
+        done
+
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: lezen
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      TS_HOSTNAME: ${LEZEN_TS_HOSTNAME:-lezen}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/tailscale-serve.json
+      TS_AUTH_ONCE: "true"
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+    volumes:
+      - ${LEZEN_DATA_DIR:-./data}/tailscale:/var/lib/tailscale
+      - ./infrastructure/nas:/config:ro
