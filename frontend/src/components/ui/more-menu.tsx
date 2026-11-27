@@ -1,12 +1,11 @@
 "use client";
-import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
-import { LogOut, MoreHorizontal, Settings } from "lucide-react";
+import { LogOut, MoreHorizontal } from "lucide-react";
 import { logout } from "@/lib/session";
 import { ThemeToggle } from "../theme-toggle";
 
-/** Menu voor op de telefoon: instellingen, thema en uitloggen. Op een computer staan die in de kop. */
-export function MoreMenu({ page = "lezen" }: { page?: string }) {
+/** Menu voor op de telefoon: thema en uitloggen. Op een computer staan die in de kop. */
+export function MoreMenu({ userName }: { userName?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -32,7 +31,7 @@ export function MoreMenu({ page = "lezen" }: { page?: string }) {
   }, [open]);
 
   return (
-    <div className="more-menu" ref={root} data-page={page}>
+    <div className="more-menu" ref={root}>
       <button
         type="button"
         className="desk-secondary"
@@ -46,10 +45,7 @@ export function MoreMenu({ page = "lezen" }: { page?: string }) {
       </button>
       {open && (
         <div className="more-menu-panel" id={panelId}>
-          <Link href="/instellingen" onClick={() => setOpen(false)}>
-            <Settings size={16} aria-hidden="true" /> Instellingen
-          </Link>
-          <hr />
+          {userName && <p className="more-menu-user">Ingelogd als {userName}</p>}
           <ThemeToggle />
           <hr />
           <button

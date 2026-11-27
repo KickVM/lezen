@@ -50,6 +50,15 @@
   --panel-shadow: 0 1px 2px rgba(28, 26, 23, 0.06), 0 2px 10px rgba(28, 26, 23, 0.05);
   --focus-ring: 0 0 0 3px rgba(31, 77, 122, 0.4);
   --overlay: rgba(20, 19, 15, 0.55);
+
+  /* Veilige randen (notch, Dynamic Island, home-indicator); 0 in een gewone browser. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* Aanraakdoel en hoogte van de ondernavigatie op de telefoon. */
+  --tap: 44px;
+  --nav-height: 60px;
 }
 
 :root[data-theme="dark"] {
@@ -123,7 +132,11 @@ html {
 
 body {
   margin: 0;
+  min-height: 100vh;
   min-height: 100dvh;
+  overflow-wrap: break-word;
+  /* Vangnet: de pagina schuift nooit zijwaarts, ook niet bij onverwacht brede inhoud. */
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -171,8 +184,41 @@ ol {
   margin: 0;
 }
 
-img {
+img,
+video,
+iframe,
+embed,
+object,
+canvas {
   max-width: 100%;
+}
+img,
+video {
+  height: auto;
+}
+pre,
+code,
+kbd,
+samp {
+  max-width: 100%;
+}
+pre {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+a,
+button,
+input,
+select,
+textarea,
+summary,
+label {
+  touch-action: manipulation;
 }
 
 button {
@@ -252,6 +298,7 @@ small {
 /* Applicatieschil */
 
 .app-shell {
+  min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -262,6 +309,7 @@ small {
   top: 0;
   z-index: 20;
   border-bottom: 1px solid var(--border);
+  padding-top: var(--safe-top);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(8px);
 }
@@ -271,7 +319,7 @@ small {
   gap: var(--space-4);
   max-width: 1120px;
   margin: 0 auto;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-2) max(var(--space-4), var(--safe-right)) var(--space-2) max(var(--space-4), var(--safe-left));
   min-height: 56px;
 }
 .app-brand {
@@ -294,6 +342,7 @@ small {
   display: flex;
   gap: var(--space-1);
   flex: 1;
+  min-width: 0;
 }
 .app-nav a {
   display: inline-flex;
@@ -328,8 +377,9 @@ small {
   width: 100%;
   max-width: 1120px;
   margin: 0 auto;
-  padding: var(--space-5) var(--space-4) var(--space-6);
+  padding: var(--space-5) max(var(--space-4), var(--safe-right)) var(--space-6) max(var(--space-4), var(--safe-left));
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   align-content: start;
 }
@@ -345,6 +395,7 @@ small {
 }
 .settings-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   max-width: 980px;
   align-content: start;
@@ -359,6 +410,7 @@ small {
 }
 .settings-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 .appearance-heading {
@@ -371,6 +423,7 @@ small {
 
 .page-header {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 .page-header-row {
@@ -393,6 +446,7 @@ small {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .empty-state {
@@ -502,6 +556,7 @@ small {
 
 .desk-navigation {
   display: flex;
+  min-width: 0;
   gap: var(--space-1);
   padding: 4px;
   border: 1px solid var(--border);
@@ -641,7 +696,7 @@ input[type="radio"] {
 }
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: var(--space-3);
   max-width: 720px;
 }
@@ -705,7 +760,12 @@ input[type="radio"] {
   margin: -4px -8px 0 0;
 }
 .invoice-dialog-body {
+  min-width: 0;
   padding: var(--space-4);
+}
+/* De vaste onderbalk van een dialoog is er alleen op de telefoon (zie onderaan). */
+.invoice-dialog-footer {
+  display: none;
 }
 .invoice-dialog-body:has(> .reading-article-content) {
   padding: 0;
@@ -716,6 +776,7 @@ input[type="radio"] {
 .more-menu {
   position: relative;
   display: none;
+  margin-inline-start: auto;
 }
 .more-menu-panel {
   position: absolute;
@@ -725,6 +786,7 @@ input[type="radio"] {
   display: grid;
   gap: 2px;
   min-width: 220px;
+  max-width: calc(100vw - 24px);
   padding: var(--space-2);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -752,6 +814,13 @@ input[type="radio"] {
 .more-menu-panel a:hover,
 .more-menu-panel > button:hover {
   background: var(--surface-hover);
+}
+.more-menu-user {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
 }
 .more-menu-panel hr {
   width: 100%;
@@ -808,10 +877,12 @@ input[type="radio"] {
 /* Inloggen */
 
 .login-page {
+  min-height: 100vh;
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: var(--space-4);
+  padding: max(var(--space-4), var(--safe-top)) max(var(--space-4), var(--safe-right))
+    max(var(--space-4), var(--safe-bottom)) max(var(--space-4), var(--safe-left));
 }
 .login-card {
   width: min(420px, 100%);
@@ -860,9 +931,10 @@ input[type="radio"] {
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
-.mailbox-list li > div {
+.mailbox-list li > div:first-child {
   display: grid;
   min-width: 0;
+  flex: 1 1 200px;
   overflow-wrap: anywhere;
 }
 .mailbox-actions {
@@ -872,21 +944,32 @@ input[type="radio"] {
   gap: var(--space-2);
 }
 
-/* Telefoon */
+/* Ondernavigatie (alleen op de telefoon) */
+
+.mobile-nav {
+  display: none;
+}
+
+/* Telefoon (iPhone 13: 390 x 844 CSS-px is het uitgangspunt) */
 
 @media (max-width: 720px) {
   .app-header-inner {
     gap: var(--space-2);
-    padding-inline: var(--space-3);
+    min-height: 52px;
+    padding-inline: max(var(--space-3), var(--safe-left)) max(var(--space-3), var(--safe-right));
   }
-  .app-brand span {
-    display: none;
-  }
+  .app-nav,
   .app-header-tools {
     display: none;
   }
+  .app-header {
+    background: var(--surface);
+    backdrop-filter: none;
+  }
   .app-main {
-    padding: var(--space-4) var(--space-3) var(--space-5);
+    /* Ruimte voor de vaste ondernavigatie en de home-indicator. */
+    padding: var(--space-4) max(var(--space-3), var(--safe-right))
+      calc(var(--nav-height) + var(--safe-bottom) + var(--space-5)) max(var(--space-3), var(--safe-left));
   }
   .card {
     padding: var(--space-4);
@@ -897,13 +980,141 @@ input[type="radio"] {
   h1 {
     font-size: 1.5rem;
   }
+  .page-header-text p {
+    display: none;
+  }
+
+  .mobile-nav {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 25;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+    border-top: 1px solid var(--border-strong);
+    background: var(--surface);
+  }
+  .mobile-nav a {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    min-height: var(--nav-height);
+    padding: 6px 1px 4px;
+    color: var(--text-secondary);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.15;
+    text-align: center;
+    text-decoration: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mobile-nav a span {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .mobile-nav a[aria-current="page"] {
+    color: var(--brand);
+  }
+  .mobile-nav a[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    inset-inline: 18%;
+    top: 0;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: var(--brand);
+  }
+  .mobile-nav a:active {
+    background: var(--surface-hover);
+  }
+  .mobile-nav a:focus-visible {
+    outline: none;
+    box-shadow: inset var(--focus-ring);
+  }
+  /* De weergavebalk in de kop van Lezen is er op de telefoon al als ondernavigatie. */
+  .reading-views {
+    display: none;
+  }
 }
 
-@media (max-width: 400px) {
+@media (max-width: 380px) {
+  .mobile-nav a {
+    font-size: 0.625rem;
+  }
   .app-nav a {
     padding: 0 var(--space-2);
   }
   .desk-navigation button {
     padding: 0 10px;
+  }
+}
+
+/* Aanraakbediening: grote doelen, 16px in invoervelden (anders zoomt iOS in) en ruimte ertussen. */
+
+@media (max-width: 720px), (pointer: coarse) {
+  .desk-primary,
+  .desk-secondary {
+    min-height: var(--tap);
+  }
+  .icon-button {
+    width: var(--tap);
+    height: var(--tap);
+  }
+  .app-nav a,
+  .desk-navigation button,
+  .desk-navigation a {
+    min-height: var(--tap);
+  }
+  .app-brand {
+    min-height: var(--tap);
+  }
+  .theme-toggle button {
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+  .form-actions,
+  .mailbox-actions {
+    gap: var(--space-3) var(--space-2);
+  }
+  .form-check,
+  .reading-check {
+    min-height: var(--tap);
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+  }
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    min-height: var(--tap);
+    font-size: 1rem;
+  }
+  .reading-check input {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+@media (max-width: 720px) {
+  .invoice-dialog {
+    overscroll-behavior: contain;
+  }
+  .invoice-dialog-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: block;
+    padding: var(--space-2) max(var(--space-3), var(--safe-right))
+      calc(var(--space-2) + var(--safe-bottom)) max(var(--space-3), var(--safe-left));
+    border-top: 1px solid var(--border);
+    background: var(--surface);
   }
 }

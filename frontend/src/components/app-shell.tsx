@@ -2,16 +2,22 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LogOut, Newspaper, Settings } from "lucide-react";
+import { Suspense, type ReactNode } from "react";
 import { logout } from "@/lib/session";
+import { MobileNav } from "./mobile-nav";
 import { ThemeToggle } from "./theme-toggle";
-import type { ReactNode } from "react";
+import { MoreMenu } from "./ui/more-menu";
 
 const LINKS = [
   { href: "/", label: "Lezen", Icon: Newspaper },
   { href: "/instellingen", label: "Instellingen", Icon: Settings },
 ] as const;
 
-/** Rustige kop met navigatie, thema en gebruiker rond de paginainhoud. */
+/**
+ * Rustige kop met navigatie, thema en gebruiker rond de paginainhoud. Op de
+ * telefoon vervangt een vaste ondernavigatie de navigatie in de kop en staan
+ * thema en uitloggen in het menu rechtsboven.
+ */
 export function AppShell({ userName, children }: { userName: string; children: ReactNode }) {
   const pathname = usePathname();
   return (
@@ -44,11 +50,15 @@ export function AppShell({ userName, children }: { userName: string; children: R
               <LogOut size={15} aria-hidden="true" /> Uitloggen
             </button>
           </div>
+          <MoreMenu userName={userName} />
         </div>
       </header>
       <main id="inhoud" className="app-main" tabIndex={-1}>
         {children}
       </main>
+      <Suspense fallback={null}>
+        <MobileNav />
+      </Suspense>
     </div>
   );
 }

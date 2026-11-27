@@ -12,6 +12,7 @@ export function Dialog({
   close,
   busy = false,
   className = "",
+  footer,
   children,
 }: {
   title: string;
@@ -19,6 +20,8 @@ export function Dialog({
   /** Tijdens een lopende actie kan de dialoog niet worden gesloten. */
   busy?: boolean;
   className?: string;
+  /** Vaste balk onderaan (op de telefoon bereikbaar met de duim), bijvoorbeeld een terugknop. */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -56,6 +59,7 @@ export function Dialog({
         </button>
       </header>
       <div className="invoice-dialog-body">{children}</div>
+      {footer && <footer className="invoice-dialog-footer">{footer}</footer>}
     </dialog>
   );
 }

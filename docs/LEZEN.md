@@ -126,6 +126,34 @@ woord (*econom* vindt *economische*).
 - Licht, donker en systeemthema; bruikbaar op desktop en telefoon, volledig met het
   toetsenbord te bedienen en installeerbaar als PWA (de service worker cached geen `/api/`-antwoorden).
 
+### Telefoon (iPhone, website en PWA)
+
+De telefoonweergave geldt tot 720 px breed en is ontworpen voor een iPhone 13 (390 × 844 CSS-px).
+
+- **Navigatie**: een vaste ondernavigatie onderaan met de zes bestemmingen Voor jou, Nieuwste,
+  Per krant, Later lezen, Gelezen en Instellingen (`components/mobile-nav.tsx`, logica in
+  `lib/navigation.ts`). De kop toont alleen merk en een menu (thema en uitloggen). Op een computer
+  blijven de kop-navigatie en de weergavebalk zoals ze waren.
+- **Veilige randen**: het viewport heeft `viewport-fit=cover`; de kop, ondernavigatie, leesweergave en
+  het inlogscherm houden rekening met `env(safe-area-inset-*)` (de variabelen `--safe-*` in
+  `globals.css`). Hoogtes gebruiken `100dvh`, zodat de Safari-adresbalk niets afknipt.
+- **Aanraken**: knoppen, links en invoer zijn minstens 44 px hoog (`--tap`), invoervelden hebben
+  16 px lettergrootte (anders zoomt iOS in) en acties hebben 8 px ruimte ertussen.
+- **Lijst**: per artikel staat "Lezen" links en staan Later lezen, Gelezen en Minder hiervan rechts als
+  iconen. Bij Per krant schuift de bronkeuze zijwaarts in een eigen rij. "Ongedaan maken" staat als
+  melding boven de ondernavigatie, ook als je ver naar beneden bent gescrold.
+- **Leesweergave**: een scherm vol met vaste kop en een vaste onderbalk (**Terug**, Later lezen,
+  Gelezen) binnen duimbereik; tekst 18 px met regelafstand 1,65 (circa 38 tekens per regel).
+  Keuzemenu's (Minder hiervan, Kies krant) komen als onderblad omhoog.
+- **Past in het scherm**: geen horizontale scroll. Lange woorden en URL's breken af; afbeeldingen,
+  tabellen, `pre`/code en embeds blijven binnen de kolom of scrollen in hun eigen blok.
+  `body` heeft `overflow-x: clip` als vangnet.
+
+Controleer bij wijzigingen aan de opmaak op 390 × 844 (WebKit, iPhone 13), 375 × 667 en 360 × 800 dat
+`document.documentElement.scrollWidth <= window.innerWidth` geldt op `/inloggen`, `/`
+(alle weergaven), `/instellingen` en in de leesweergave, in licht en donker. Gebruik daarvoor
+nagemaakte gegevens, nooit echte accounts of nieuwsbrieven.
+
 ## Uitrol (Docker Compose en Railway)
 
 ### Lokaal met Docker Compose

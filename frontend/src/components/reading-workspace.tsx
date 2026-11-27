@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowLeft,
   BookmarkCheck,
   BookmarkPlus,
   Check,
@@ -35,7 +36,6 @@ import {
   type StoryPage,
 } from "@/lib/reading";
 import { PageHeader } from "./ui/page-header";
-import { MoreMenu } from "./ui/more-menu";
 import { EmptyState } from "./ui/empty-state";
 import { Dialog } from "./ui/dialog";
 
@@ -245,7 +245,7 @@ export function ReadingWorkspace() {
         title="Lezen"
         description="Artikelen van je kranten en nieuwsbrieven, de interessantste bovenaan."
         lead={
-          <nav className="desk-navigation" aria-label="Weergaven van Lezen">
+          <nav className="desk-navigation reading-views" aria-label="Weergaven van Lezen">
             {READING_VIEWS.map(([id, label]) => {
               const Icon = viewIcons[id];
               return (
@@ -274,7 +274,6 @@ export function ReadingWorkspace() {
               <RefreshCw size={15} className={refreshing ? "spin" : ""} aria-hidden="true" />
               {refreshing ? "Verversen…" : "Nu verversen"}
             </button>
-            <MoreMenu page="lezen" />
           </>
         }
       />
@@ -598,7 +597,34 @@ function ArticleReader({
   }
 
   return (
-    <Dialog title={article?.title ?? "Artikel lezen"} close={close} className="reading-article-dialog">
+    <Dialog
+      title={article?.title ?? "Artikel lezen"}
+      close={close}
+      className="reading-article-dialog"
+      footer={
+        <div className="reading-article-bar">
+          <button type="button" className="desk-secondary reading-back" onClick={close}>
+            <ArrowLeft size={16} aria-hidden="true" /> Terug
+          </button>
+          {article && (
+            <>
+              <button type="button" className="desk-secondary" disabled={changing}
+                aria-pressed={article.saved} aria-label="Later lezen"
+                onClick={() => void change(article.saved ? "unsave" : "save")}>
+                <BookmarkPlus size={16} aria-hidden="true" />
+                <span className="reading-bar-label">Later lezen</span>
+              </button>
+              <button type="button" className="desk-secondary" disabled={changing}
+                aria-pressed={article.read} aria-label="Gelezen"
+                onClick={() => void change(article.read ? "unread" : "read")}>
+                <Check size={16} aria-hidden="true" />
+                <span className="reading-bar-label">Gelezen</span>
+              </button>
+            </>
+          )}
+        </div>
+      }
+    >
       <div className="reading-article-content">
         {(problem || error) && <p role="alert" className="fin-error">{problem || error}</p>}
         {!article && !problem && <p role="status">Artikel laden…</p>}
@@ -612,11 +638,11 @@ function ArticleReader({
               {article.body.minutes && <span>{article.body.minutes} min leestijd</span>}
             </p>
             <div className="reading-actions">
-              <button type="button" className="desk-secondary" disabled={changing}
+              <button type="button" className="desk-secondary reading-top-toggle" disabled={changing}
                 aria-pressed={article.saved} onClick={() => void change(article.saved ? "unsave" : "save")}>
                 <BookmarkPlus size={15} aria-hidden /> Later lezen
               </button>
-              <button type="button" className="desk-secondary" disabled={changing}
+              <button type="button" className="desk-secondary reading-top-toggle" disabled={changing}
                 aria-pressed={article.read} onClick={() => void change(article.read ? "unread" : "read")}>
                 <Check size={15} aria-hidden /> Gelezen
               </button>

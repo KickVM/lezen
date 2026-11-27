@@ -20,13 +20,13 @@ Lezen is een zelfstandige Nederlandstalige nieuws- en leesapp (kranten, nieuwssi
   - `app/cli.py`: accountbeheer (`create-user`, `reset-password`, `list-users`, `delete-user`) en geplande taak (`run-jobs`).
 - **Modules (frontend)**:
   - `src/app/`: routes (`/`, `/inloggen`, `/instellingen`, redirects `/lezen` en `/instellingen/lezen`), PWA-manifest (`manifest.ts`), licht/donker/systeemthema (`globals.css`, `reading.css`).
-  - `src/components/`: leeswerkruimte (`reading-workspace.tsx`), bronnen/interesses (`reading-settings.tsx`), IMAP-mailboxbeheer (`mailbox-settings.tsx`), account & privacy-export (`account-settings.tsx`), app-shell en toegankelijke UI-componenten.
+  - `src/components/`: leeswerkruimte (`reading-workspace.tsx`), bronnen/interesses (`reading-settings.tsx`), IMAP-mailboxbeheer (`mailbox-settings.tsx`), account & privacy-export (`account-settings.tsx`), app-shell met vaste ondernavigatie voor de telefoon (`app-shell.tsx`, `mobile-nav.tsx`, `lib/navigation.ts`) en toegankelijke UI-componenten.
   - `public/sw.js`: service worker die nooit `/api/`-antwoorden cachet.
 - **Veiligheid en privacy**:
   - Veilige downloads via `net.py` (gecontroleerde publieke IP's, http/https, poort 80/443, byte- en redirectlimieten) en publieke-IP-controle voor IMAP in `mail/imap.py`.
   - Versleutelde krantenlogins, cookies, IMAP-wachtwoorden en artikeltekst eigenaargebonden opslaan; stoppen bij captcha, tweestapsverificatie en botcontroles; nooit inloggegevens of cookies in API-antwoorden, logs of privacy-export.
   - Geen kliklinks uit nieuwsbrieven volgen; alleen gecontroleerde openbare feeds in de catalogus.
-- **UI**: Nederlandstalige labels, themawaarden voor licht en donker, desktop- én telefoonweergave, toetsenbordtoegankelijk.
+- **UI**: Nederlandstalige labels, themawaarden voor licht en donker, desktop- én telefoonweergave, toetsenbordtoegankelijk. Telefoon (iPhone 13, 390 × 844) is het uitgangspunt: geen horizontale scroll, aanraakdoelen van 44 px, invoer van 16 px, veilige randen via `--safe-*` en `100dvh`.
 
 ## Workflow
 
