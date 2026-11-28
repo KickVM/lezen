@@ -139,7 +139,7 @@ class ReadingProfile(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     interests: Mapped[list] = mapped_column(JSON, default=list)
     muted: Mapped[list] = mapped_column(JSON, default=list)
-    # Learned from behaviour: {"source:<id>": 1.2, "section:opinie": -0.5, "topic:ai": 0.8}.
+    # Learned weights and explicit feedback, e.g. {"topic:klimaat": 0.8, "less:topic:gaza": -1.5}.
     weights: Mapped[dict] = mapped_column(JSON, default=dict)
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

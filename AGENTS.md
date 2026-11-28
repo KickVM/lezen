@@ -27,11 +27,12 @@ Lezen is een zelfstandige Nederlandstalige nieuws- en leesapp (kranten, nieuwssi
   - Versleutelde krantenlogins, cookies, IMAP-wachtwoorden en artikeltekst eigenaargebonden opslaan; stoppen bij captcha, tweestapsverificatie en botcontroles; nooit inloggegevens of cookies in API-antwoorden, logs of privacy-export.
   - Geen kliklinks uit nieuwsbrieven volgen; alleen gecontroleerde openbare feeds in de catalogus.
 - **UI**: Nederlandstalige labels, themawaarden voor licht en donker, desktop- én telefoonweergave, toetsenbordtoegankelijk. Telefoon (iPhone 13, 390 × 844) is het uitgangspunt: geen horizontale scroll, aanraakdoelen van 44 px, invoer van 16 px, veilige randen via `--safe-*` en `100dvh`.
+- **Minder hiervan**: `topic_choices` rangschikt maximaal vier opties met namen, plaatsen en conflicten uit titel en intro vooraan. De menuopties voor verhaal, bron en sectie blijven beschikbaar waar van toepassing. `score.py` houdt expliciete afzwakking in `less:`-sleutels in het leesprofiel. De score daalt begrensd en de reden blijft zichtbaar in Voor jou, Nieuwste en Per krant. Ongedaan maken herstelt het vorige gewicht. Instellingen kan voorkeuren wissen.
 
 ## Workflow
 
 - Werk op een eigen branch `<assistent>/<omschrijving>-<jjjj-mm-dd>`, controleer `git status` en `origin/main` vooraf en merge afgerond werk na volledige lokale controles naar `main`.
 - GitHub Actions blijft uit tenzij de eigenaar daarom vraagt. Draai alle controles lokaal (`ruff`, `pytest`, `eslint`, `tsc`, `npm test`, `next build`).
 - De NAS-uitrol draait als Compose-project `lezen-nas` met eigen opslag en een eigen Tailscale-node. Publiceer geen hostpoorten. Bewaar `.env.nas` en `data/` buiten Git.
-- Migraties: één bestand per wijziging, oplopend genummerd (`0001_...`), altijd één Alembic-head (`0001_initial`).
+- Migraties: één bestand per wijziging, oplopend genummerd, altijd één Alembic-head (`0002_less_reduces`).
 - Houd dit bestand actueel bij nieuwe modules of gewijzigde afspraken.

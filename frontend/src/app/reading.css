@@ -331,6 +331,7 @@
 }
 .reading-choice-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 0;
   padding: 12px;
@@ -364,6 +365,9 @@
 }
 .reading-choice-list svg {
   flex: none;
+}
+.reading-choice-list :is(a, button) > span {
+  min-width: 0;
 }
 .reading-choice-list small {
   display: block;

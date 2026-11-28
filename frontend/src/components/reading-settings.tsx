@@ -833,7 +833,7 @@ function InterestSettings({
         Voor jou zet artikelen bovenaan die passen bij je interesses, die
         meerdere kranten brengen, die hoog in een feed staan en die je
         abonnementen publiceren. Lezen leert ook van wat je opent, bewaart en
-        wegklikt.
+        met Minder hiervan lager zet.
       </p>
       <form className="reading-form" onSubmit={save}>
         <div className="reading-form-grid">
@@ -877,7 +877,7 @@ function InterestSettings({
       <h3 className="appearance-heading">Wat Lezen heeft geleerd</h3>
       {profile.learned.length === 0 ? (
         <p className="muted">
-          Nog niets. Open, bewaar of klik artikelen weg; dan verschijnt hier wat
+          Nog niets. Open of bewaar artikelen of kies Minder hiervan. Hier verschijnt wat
           Lezen onthoudt.
         </p>
       ) : (
@@ -895,7 +895,9 @@ function InterestSettings({
                     ? "Bron"
                     : item.kind === "section"
                       ? "Sectie"
-                      : "Over"}{" "}
+                      : item.kind === "story"
+                        ? "Verhaal"
+                        : "Over"}{" "}
                   <strong>{item.label}</strong>
                 </span>
                 <button

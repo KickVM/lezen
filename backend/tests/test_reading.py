@@ -28,7 +28,7 @@ from app.reading.fulltext import body_context
 from app.reading.models import ReadingArticle, ReadingProfile, ReadingSource
 from app.reading.security import seal
 from app.reading.store import FUTURE, aware, cleanup, store_items
-from app.users.models import User, utcnow
+from app.users.models import AuditLog, User, utcnow
 from app.users.privacy import privacy_export
 
 ORIGIN = {"Origin": "http://localhost:3000"}
@@ -494,11 +494,12 @@ def test_actions_learn_and_interests_rank(client, login, fake_web):
     less = client.post(
         f"/api/reading/articles/{soup['id']}/less", json={"target": "source"}, headers=ORIGIN
     )
-    assert less.status_code == 200 and less.json()["article"]["hidden"] is True
+    assert less.status_code == 200 and less.json()["article"]["hidden"] is False
     learned = less.json()["profile"]["learned"]
     assert any(item["kind"] == "source" and item["weight"] < 0 for item in learned)
     remaining = client.get("/api/reading/articles").json()["items"]
-    assert not any("soep" in i["title"] for i in remaining)
+    soup_after = next(i for i in remaining if "soep" in i["title"])
+    assert "Minder van deze bron" in soup_after["reasons"]
 
     profile = client.get("/api/reading/profile").json()
     updated = client.put(
@@ -768,8 +769,8 @@ def test_score_explains_itself_and_fades():
     assert old["score"] < plain["score"]
     weights = score.learn({}, article(section="Opinie", topics=["klimaat"]), "save")
     assert weights == {"source:s1": 0.5, "section:opinie": 0.35, "topic:klimaat": 0.35}
-    weights = score.less(weights, article(section="Opinie"), "section")
-    assert weights["section:opinie"] == -1.5
+    weights = score.less(weights, score.less_key(article(section="Opinie"), "section"))
+    assert weights["less:section:opinie"] == -1.5
     profile.weights = {"source:s1": 3.0}
     assert (
         "Van een bron die je vaak leest"
@@ -1773,8 +1774,130 @@ def test_repeated_reading_gives_a_suggestion_in_foryou_until_less(client, login)
     )
     assert response.status_code == 200, response.text
     after = foryou(client)
-    assert after["Nog een plan voor het net"]["reasons"] == []
+    assert after["Nog een plan voor het net"]["reasons"] == ["Minder van dit onderwerp"]
+    assert "Nieuw plan voor het net" in after
     assert after["Nog een plan voor het net"]["score"] < items["Nog een plan voor het net"]["score"]
+
+
+def test_gaza_feedback_prioritises_names_and_reorders_without_hiding(client, login):
+    login()
+    source = add(client, "nos")
+    title = "Bewakers houden toegang tot grenspost in Gaza dicht"
+    with SessionLocal() as db:
+        insert_story(
+            db, "g", title, source_id=source["id"], position=0,
+            summary="De grenspost in Gaza blijft dicht na overleg met Israël.",
+            topics=["buitenland", "bewakers", "toegang"],
+        )
+        insert_story(db, "x", "Ontruiming van bibliotheek", source_id=source["id"])
+        insert_story(db, "y", "Rode Kruis stuurt hulp naar Gaza")
+    initial = foryou(client)
+    story = initial[title]
+    assert next(iter(initial)) == title
+    assert story["less_topics"][:2] == ["Gaza", "Israël"]
+    assert "bewakers" not in story["less_topics"]
+    path = f"/api/reading/articles/{story['id']}/less"
+    assert client.post(path, json={"target": "topic", "topic": "bewakers"},
+                       headers=ORIGIN).status_code == 422
+    previous = story["score"]
+    for index in range(5):
+        response = client.post(
+            path, json={"target": "topic", "topic": "Gaza", "version": story["version"]},
+            headers=ORIGIN,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["article"]["hidden"] is False
+        after = foryou(client)
+        assert set(after) == set(initial)
+        assert next(iter(after)) == "Ontruiming van bibliotheek"
+        assert after["Rode Kruis stuurt hulp naar Gaza"]["score"] < initial[
+            "Rode Kruis stuurt hulp naar Gaza"
+        ]["score"]
+        current = after[title]["score"]
+        if index < 4:
+            assert 0 < current < previous
+            undo = response.json()["undo"]
+        else:
+            assert current == previous
+            assert response.json()["undo"] is None
+        previous = current
+    for view in ("latest", f"sources&source_id={source['id']}"):
+        items = client.get(f"/api/reading/articles?view={view}").json()["items"]
+        item = next(item for item in items if item["id"] == story["id"])
+        assert item["reasons"] == ["Minder van dit onderwerp"]
+
+    response = client.post("/api/reading/profile/undo-less", json=undo, headers=ORIGIN)
+    assert response.status_code == 200, response.text
+    assert foryou(client)[title]["score"] > previous
+    assert client.post("/api/reading/profile/undo-less", json=undo,
+                       headers=ORIGIN).status_code == 409
+    profile = response.json()
+    assert next(item for item in profile["learned"] if item["key"] == "less:topic:gaza")[
+        "weight"
+    ] == -4.5
+    response = client.post(
+        "/api/reading/profile/forget",
+        json={"key": "less:topic:gaza", "version": profile["version"]}, headers=ORIGIN,
+    )
+    assert response.status_code == 200, response.text
+    assert next(iter(foryou(client))) == title
+
+
+def test_less_story_applies_to_every_article_in_the_story(client, login):
+    login()
+    with SessionLocal() as db:
+        insert_story(db, "x", "Nieuw akkoord over windmolens", sources=("Krant A", "Krant B"))
+        insert_story(db, "y", "Beraad over windmolens")
+    title = "Nieuw akkoord over windmolens"
+    before = foryou(client)
+    story = before[title]
+    alternative = next(source for source in story["sources"] if source["article_id"] != story["id"])
+    response = client.post(
+        f"/api/reading/articles/{alternative['article_id']}/less",
+        json={"target": "story"}, headers=ORIGIN,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["profile"]["learned"][0]["label"] == title
+    after = foryou(client)
+    assert after[title]["score"] < story["score"]
+    assert "Minder van dit verhaal" in after[title]["reasons"]
+    assert after["Beraad over windmolens"]["reasons"] == before["Beraad over windmolens"]["reasons"]
+
+
+def test_migration_restores_stories_hidden_by_less(test_db):
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+
+    revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision("0002_less_reduces")
+    now = utcnow()
+    with SessionLocal() as db:
+        restored = insert_story(
+            db, "less", "Grensoverleg over Gaza", sources=("Krant A", "Krant B"), hidden_at=now,
+        )
+        hidden = insert_story(db, "hide", "Verslag uit de haven", hidden_at=now)[0]
+        db.add(ReadingProfile(user_id=OWNER, weights={"topic:gaza": -3, "topic:boeken": 1.2}))
+        for action, target, delay in (
+            ("less", restored[1], 1),
+            ("hide", hidden, 1),
+            ("less", hidden, 2),
+        ):
+            db.add(AuditLog(
+                user_id=OWNER, action=f"reading.article_{action}", target_id=target.id,
+                created_at=now + timedelta(seconds=delay),
+            ))
+        db.commit()
+    with test_db.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+        revision.module.upgrade()
+    with SessionLocal() as db:
+        rows = db.scalars(select(ReadingArticle)).all()
+        assert {row.story_key for row in rows if row.hidden_at} == {"hide"}
+        profile = db.scalar(select(ReadingProfile))
+        assert profile.weights == {
+            "less:topic:gaza": -3, "topic:boeken": 1.2, "less:story:less": -1.5,
+        }
+        assert min(row.version for row in rows if row.story_key == "less") == 2
 
 
 def test_three_opened_articles_make_a_pattern_in_foryou(client, login):

@@ -12,7 +12,7 @@ Zelfstandige Nederlandstalige nieuws- en leesapp voor kranten, nieuwssites (incl
 
 ## Structuur
 
-- `backend/`: FastAPI, SQLAlchemy, Alembic (`0001_initial`), PostgreSQL/SQLite, eigen authenticatie (`app/auth`, `app/users`), alleen-lezen IMAP (`app/mail`), leesmodule (`app/reading`), beheer-CLI (`app/cli.py`), Dockerfile en `railway.toml`.
+- `backend/`: FastAPI, SQLAlchemy, Alembic, PostgreSQL/SQLite, eigen authenticatie (`app/auth`, `app/users`), alleen-lezen IMAP (`app/mail`), leesmodule (`app/reading`), beheer-CLI (`app/cli.py`), Dockerfile en `railway.toml`.
 - `frontend/`: Next.js App Router (TypeScript), same-origin `/api`-proxy naar de backend, UI-werkruimte, instellingen, PWA, Dockerfile en `railway.toml`.
 - `docs/LEZEN.md`: gebruikers- en ontwikkeldocumentatie.
 - `docker-compose.yml` en `.env.example`: lokale stack met PostgreSQL 16, backend en frontend.

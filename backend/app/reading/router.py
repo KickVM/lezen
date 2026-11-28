@@ -35,7 +35,7 @@ from app.reading import (
 from app.reading.extract import image_url, minutes
 from app.reading.models import ReadingArticle, ReadingLogin, ReadingProfile, ReadingSource
 from app.reading.security import SealError, configured, seal
-from app.reading.text import fold, url_key
+from app.reading.text import fold, topic_choices, url_key
 from app.users.models import User
 
 router = APIRouter(prefix="/reading", tags=["reading"])
@@ -400,6 +400,12 @@ class Forget(InputModel):
     key: str | None = Field(default=None, max_length=80)
 
 
+class UndoLess(InputModel):
+    version: int = Field(ge=1)
+    key: str = Field(max_length=80, pattern=r"^less:")
+    previous: float = Field(ge=-score.WEIGHT_LIMIT, le=0)
+
+
 def terms(values):
     result, seen = [], set()
     for value in values:
@@ -412,8 +418,10 @@ def terms(values):
     return result
 
 
-def learned_label(key, names):
+def learned_label(key, names, titles):
     kind, _, value = key.partition(":")
+    if kind == "story":
+        return {"kind": "story", "label": titles.get(value, "Ouder verhaal")}
     if kind == "source":
         return {"kind": "source", "label": names.get(value)}
     if kind == "section":
@@ -427,16 +435,30 @@ def profile_output(db, user_id, row):
             select(ReadingSource.id, ReadingSource.name).where(ReadingSource.user_id == user_id)
         ).all()
     )
-    learned = []
+    weights = (row.weights if row else None) or {}
+    story_keys = [
+        key.removeprefix("less:story:") for key in weights if key.startswith("less:story:")
+    ]
+    titles = dict(
+        db.execute(
+            select(ReadingArticle.story_key, func.min(ReadingArticle.title))
+            .where(ReadingArticle.user_id == user_id, ReadingArticle.story_key.in_(story_keys))
+            .group_by(ReadingArticle.story_key)
+        ).all()
+    ) if story_keys else {}
+    learned, ordinary = [], 0
     for key, weight in sorted(
-        ((row.weights or {}) if row else {}).items(), key=lambda kv: abs(kv[1]), reverse=True
+        weights.items(), key=lambda kv: abs(kv[1]), reverse=True
     ):
-        label = learned_label(key, names)
-        if not label["label"] or abs(weight) < 0.5:
-            continue
+        explicit = key.startswith(score.LESS_PREFIX)
+        label = learned_label(key.removeprefix(score.LESS_PREFIX), names, titles)
+        if explicit:
+            label["label"] = label["label"] or "Verwijderde bron"
+        else:
+            if not label["label"] or abs(weight) < 0.5 or ordinary >= 16:
+                continue
+            ordinary += 1
         learned.append({"key": key, **label, "weight": weight})
-        if len(learned) >= 16:
-            break
     return {
         "version": row.version if row else None,
         "interests": (row.interests if row else None) or [],
@@ -449,9 +471,13 @@ def profile_for(db, user_id, lock=False):
     statement = select(ReadingProfile).where(ReadingProfile.user_id == user_id)
     row = db.scalar(statement.with_for_update() if lock else statement)
     if row is None and lock:
-        row = ReadingProfile(user_id=user_id, interests=[], muted=[], weights={}, version=1)
-        db.add(row)
-        db.flush()
+        # Serialise concurrent creation when there is no profile row to lock yet.
+        db.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+        row = db.scalar(statement.with_for_update())
+        if row is None:
+            row = ReadingProfile(user_id=user_id, interests=[], muted=[], weights={}, version=1)
+            db.add(row)
+            db.flush()
     return row
 
 
@@ -464,14 +490,12 @@ def profile(user: User = Depends(current_user), db: Session = Depends(get_db)):
 def save_profile(
     body: ProfileUpdate, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
-    existing = profile_for(db, user.id)
-    if existing and body.version != existing.version:
-        raise HTTPException(409, CHANGED)
     row = profile_for(db, user.id, lock=True)
+    if body.version != row.version and not (body.version is None and row.version == 1):
+        raise HTTPException(409, CHANGED)
     row.interests = terms(body.interests)
     row.muted = terms(body.muted)
-    if existing:
-        row.version += 1
+    row.version += 1
     row.updated_at = utcnow()
     audit(db, user.id, "reading.profile_updated", row.id)
     commit(db)
@@ -493,6 +517,24 @@ def forget(body: Forget, user: User = Depends(current_user), db: Session = Depen
     return profile_output(db, user.id, row)
 
 
+@router.post("/profile/undo-less", dependencies=mutations)
+def undo_less(body: UndoLess, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = profile_for(db, user.id, lock=True)
+    weights = dict(row.weights or {})
+    if row.version != body.version or weights.get(body.key, 0) >= body.previous:
+        raise HTTPException(409, CHANGED)
+    if body.previous:
+        weights[body.key] = body.previous
+    else:
+        weights.pop(body.key)
+    row.weights = weights
+    row.version += 1
+    row.updated_at = utcnow()
+    audit(db, user.id, "reading.article_less_undone", row.id)
+    commit(db)
+    return profile_output(db, user.id, row)
+
+
 # ---------- Articles ----------
 
 
@@ -503,7 +545,7 @@ class StateChange(InputModel):
 
 
 class Less(InputModel):
-    target: Literal["source", "section", "topic"]
+    target: Literal["source", "section", "story", "topic"]
     topic: str | None = Field(default=None, max_length=60)
     version: int | None = Field(default=None, ge=1)
 
@@ -616,6 +658,7 @@ def group_output(articles, lead, ranking=None):
         "published_at": aware(lead.published_at),
         "long_read": lead.long_read,
         "topics": (lead.topics or [])[:6],
+        "less_topics": topic_choices(lead.title, lead.summary, lead.topics, lead.section),
         "opened": any(a.opened_at for a in articles),
         "saved": any(a.saved_at for a in articles),
         "read": any(a.read_at for a in articles),
@@ -824,6 +867,8 @@ def articles(
             for row in db.scalars(statement.order_by(ReadingArticle.id)):
                 members.setdefault(row.story_key, {})[row.id] = row
         subscribed = subscribed_ids(db, user_id)
+        profile_row = profile_for(db, user_id)
+        weights = (profile_row.weights or {}) if profile_row else {}
         items = []
         for story_articles in page:
             full = {a.id: a for a in story_articles} | members.get(story_articles[0].story_key, {})
@@ -831,7 +876,9 @@ def articles(
                 lead = pick_lead(story_articles, subscribed, source_ids=source_ids)
             else:
                 lead = story_articles[0]
-            items.append(group_output(list(full.values()), lead))
+            articles_list = list(full.values())
+            _, reasons = score.reduction(articles_list, weights)
+            items.append(group_output(articles_list, lead, {"score": None, "reasons": reasons}))
     counts = db.execute(
         select(
             func.count(ReadingSource.id),
@@ -951,7 +998,7 @@ def less(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """'Minder hiervan': lower the weight of the source, section or topic and hide the story."""
+    """Lower the ranking of matching articles and return the previous preference for undo."""
     user_id = user.id
     article = owned(db, ReadingArticle, article_id, user_id, lock=True)
     if body.version is not None and body.version != article.version:
@@ -960,14 +1007,35 @@ def less(
         raise HTTPException(422, "Dit artikel heeft geen sectie.")
     if body.target == "source" and not article.source_id:
         raise HTTPException(422, "De bron van dit artikel bestaat niet meer.")
-    members = story(db, user_id, article)
-    apply(members, "hide", utcnow())
+    topic = body.topic
+    if body.target == "topic":
+        choices = topic_choices(article.title, article.summary, article.topics, article.section)
+        topic = topic or (choices[0] if choices else None)
+        if not topic or fold(topic) not in {fold(choice) for choice in choices}:
+            raise HTTPException(422, "Kies een onderwerp uit dit artikel.")
+    key = score.less_key(article, body.target, topic)
+    members = db.scalars(
+        select(ReadingArticle).where(
+            ReadingArticle.user_id == user_id, ReadingArticle.story_key == article.story_key
+        )
+    ).all()
     row = profile_for(db, user_id, lock=True)
-    row.weights = score.less(row.weights, article, body.target, body.topic)
-    row.updated_at = utcnow()
-    audit(db, user_id, "reading.article_less", article.id)
+    previous = (row.weights or {}).get(key, 0)
+    weights = score.less(row.weights, key)
+    undo = None
+    if weights[key] != previous:
+        row.weights = weights
+        row.version += 1
+        row.updated_at = utcnow()
+        undo = {"key": key, "previous": previous, "version": row.version}
+        audit(db, user_id, "reading.article_less", article.id)
     commit(db)
-    return {"article": group_output(members, article), "profile": profile_output(db, user_id, row)}
+    _, reasons = score.reduction(members, weights)
+    return {
+        "article": group_output(members, article, {"score": None, "reasons": reasons}),
+        "profile": profile_output(db, user_id, row),
+        "undo": undo,
+    }
 
 
 @router.get("/summary")

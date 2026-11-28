@@ -28,6 +28,8 @@ LEARN = {
     "hide": (-0.25, -0.2, -0.15),
 }
 LESS = -1.5
+LESS_PREFIX = "less:"
+MAX_REDUCTION = 10.0
 
 
 def source_key(source_id):
@@ -54,12 +56,14 @@ def keys_for(article):
 
 
 def _bounded(weights):
+    explicit = {key: value for key, value in weights.items() if key.startswith(LESS_PREFIX)}
+    weights = {key: value for key, value in weights.items() if key not in explicit}
     weights = {k: round(max(-WEIGHT_LIMIT, min(WEIGHT_LIMIT, v)), 3) for k, v in weights.items()}
     weights = {k: v for k, v in weights.items() if abs(v) >= 0.01}
     if len(weights) > MAX_WEIGHTS:
         kept = sorted(weights.items(), key=lambda kv: abs(kv[1]), reverse=True)[:MAX_WEIGHTS]
         weights = dict(kept)
-    return weights
+    return weights | explicit
 
 
 def learn(weights, article, action):
@@ -74,20 +78,59 @@ def learn(weights, article, action):
     return _bounded(result)
 
 
-def less(weights, article, target, topic=None):
-    """'Minder hiervan' for the source, the section or one topic of an article."""
-    source, section, topics = keys_for(article)
+def less_key(article, target, topic=None):
     if target == "source":
-        keys = source
-    elif target == "section":
-        keys = section
-    else:
-        wanted = topic_key(topic) if topic else (topics[0] if topics else None)
-        keys = [wanted] if wanted else []
+        return LESS_PREFIX + source_key(article.source_id)
+    if target == "section":
+        return LESS_PREFIX + section_key(article.section)
+    if target == "story":
+        return f"{LESS_PREFIX}story:{article.story_key}"
+    return LESS_PREFIX + topic_key(topic)
+
+
+def less(weights, key):
+    """Keep explicit feedback separate from weights learned by opening or reading."""
     result = dict(weights or {})
-    for key in keys:
-        result[key] = min(result.get(key, 0.0), 0.0) + LESS
-    return _bounded(result)
+    result[key] = max(-WEIGHT_LIMIT, result.get(key, 0.0) + LESS)
+    return result
+
+
+def reduction(articles, weights):
+    """Return the multiplier and explanation for matching explicit preferences."""
+    preferences = [
+        (key.removeprefix(LESS_PREFIX), weight)
+        for key, weight in weights.items()
+        if key.startswith(LESS_PREFIX) and weight < 0
+    ]
+    if not preferences:
+        return 1.0, []
+    article_keys = set()
+    texts = []
+    for article in articles:
+        if article.source_id:
+            article_keys.add(source_key(article.source_id))
+        article_keys.update(
+            source_key(item["source_id"]) for item in article.also or [] if item.get("source_id")
+        )
+        if article.section:
+            article_keys.add(section_key(article.section))
+        article_keys.add(f"story:{getattr(article, 'story_key', '')}")
+        texts.extend([article.title, article.summary or "", *(article.topics or [])])
+    haystack = fold("\n".join(texts))
+    labels = {
+        "story": "Minder van dit verhaal",
+        "source": "Minder van deze bron",
+        "section": "Minder uit deze sectie",
+        "topic": "Minder van dit onderwerp",
+    }
+    hits = []
+    for key, weight in preferences:
+        kind, _, value = key.partition(":")
+        if key in article_keys or (kind == "topic" and term_matches(value, haystack)):
+            hits.append((-weight, labels[kind]))
+    strength = min(MAX_REDUCTION, sum(value for value, _ in hits))
+    hits.sort(reverse=True)
+    return 1 / (1 + strength), list(dict.fromkeys(label for _, label in hits))
 
 
 def aware(value):
@@ -164,8 +207,9 @@ def score_story(articles, profile, subscribed, now, *, patterns=None):
     negative = sum(w for w, _ in topic_weights if w < 0)
     topic_points = 0.35 * sum(w for w, _ in positive) + 0.35 * negative
     total += topic_points
+    multiplier, less_reasons = reduction(articles, weights)
     pattern_bonus, pattern_reason, pattern_terms = pattern_match(
-        articles, patterns, weights, muted_terms
+        articles, patterns if not less_reasons else None, weights, muted_terms
     )
     total += pattern_bonus
     if pattern_reason:
@@ -198,13 +242,13 @@ def score_story(articles, profile, subscribed, now, *, patterns=None):
         reasons.append((0.3, "Net verschenen"))
     half_life = LONG_HALF_LIFE_HOURS if long_read else HALF_LIFE_HOURS
     decay = 0.5 ** (hours / half_life)
-    value = max(0.1, 1.0 + total) * decay
+    value = max(0.1, 1.0 + total) * decay * multiplier
     if muted:
         value *= 0.05
     reasons.sort(key=lambda r: r[0], reverse=True)
     return {
         "score": round(value, 4),
-        "reasons": [text for points, text in reasons if points >= 0.3][:3],
+        "reasons": (less_reasons + [text for points, text in reasons if points >= 0.3])[:3],
         "muted": muted,
     }
 

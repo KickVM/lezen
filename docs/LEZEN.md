@@ -127,12 +127,23 @@ kort waarom het hoog staat:
 | *Achtergrond of analyse* | Opinie, analyse, interview, verdieping en dergelijke secties |
 | *Uit je abonnement* | De bron heeft *Ik heb een abonnement* |
 | *Net verschenen* | Minder dan twee uur oud |
+| *Minder van dit onderwerp* / *Minder van deze bron* | Een keuze via de duim omlaag verlaagt de score |
 
-**Leren** (rustig: één los artikel geeft nog geen reden, pas na enkele gelezen artikelen van dezelfde bron, sectie of onderwerp): openen, *Later lezen* en *Markeer gelezen* tellen positief mee voor de bron, de
-sectie en de onderwerpen van het artikel; verbergen licht negatief. **Minder hiervan** kiest
-de krant, de sectie of het onderwerp, verlaagt dat flink en verbergt het verhaal. Onder
-**Wat Lezen heeft geleerd** in Instellingen zie je de sterkste voorkeuren en kun je ze
-één voor één of allemaal vergeten.
+**Leren**: openen, *Later lezen* en *Markeer gelezen* tellen positief mee voor de bron, de sectie
+en de onderwerpen van het artikel. De uitleg noemt die voorkeur pas bij herhaling.
+
+**Minder hiervan** biedt maximaal vier onderwerpen uit titel, intro en feedlabels. Herkenbare
+namen, plaatsen en conflicten krijgen voorrang. Bij een kop over bewakers bij een grenspost
+in Gaza verschijnen bijvoorbeeld *Gaza* en *Israël*. Je kunt ook *Dit verhaal*, *Deze bron*
+of een beschikbare sectie kiezen. Bij elke herhaalde keuze wordt de score verder verlaagd
+tot een ondergrens. Artikelen blijven beschikbaar in **Voor jou**, **Nieuwste** en **Per krant**.
+Voor jou zet ze lager. Nieuwste en Per krant houden de volgorde op datum en tonen de reden
+bij het artikel. Met **Ongedaan maken** herstel je het gewicht van vóór de laatste klik.
+Onder **Wat Lezen heeft geleerd** in Instellingen kun je voorkeuren één voor één of
+allemaal vergeten.
+
+Migratie `0002_less_reduces` neemt bestaande negatieve gewichten over en maakt verhalen die
+door een oude duim omlaag waren verborgen weer zichtbaar met een lagere score.
 
 **Voorstellen in Voor jou**: er is geen apart voorstelblok en geen `/recommendations`-endpoint.
 Leesvoorstellen zitten rustig in Voor jou zelf, als bonus met een reden (`reading_patterns` en
@@ -144,9 +155,10 @@ dagen). Eén los artikel, bijvoorbeeld één over Gaza, geeft nooit een voorstel
 verhaal over zo'n onderwerp krijgt een gematigde bonus (ongeveer +0,8 tot +1,6 punt, voor het
 verval met de tijd) en de reden *Omdat je vaker las over netcongestie* (maximaal twee
 onderwerpen). Na **Minder hiervan** op dat onderwerp, of als het onderwerp bij *Liever niet*
-staat, verdwijnt de bonus direct. Algemene woorden (*nederland*, *kabinet*, *minister*,
-*miljoen*, *volgens*, sectienamen, plaatsnamen als *amsterdam* enzovoort; `GENERIC_TOPICS` in
-`reading/text.py`) tellen nooit als onderwerp, ook niet voor het leren van voorkeuren. Is er
+staat, verdwijnt de bonus direct. Algemene woorden (*kabinet*, *minister*, *bewakers*,
+*miljoen*, *volgens*, sectienamen en algemene namen als *Nederland*; `GENERIC_TOPICS` in
+`reading/text.py`) tellen niet mee voor het leren van voorkeuren. Plaatsnamen en landnamen
+kun je wel expliciet kiezen in het menu **Minder hiervan**. Is er
 voldoende nieuws (minstens 20 recente verhalen), dan wordt ook elk onderwerp genegeerd dat in
 meer dan 12% van die verhalen voorkomt.
 
@@ -344,7 +356,7 @@ docker compose -f docker-compose.nas.yml --env-file .env.nas up -d --build
 ## Voor ontwikkelaars
 
 - Backend: `backend/app/` (`core/`, `users/`, `auth/`, `mail/`, `reading/`, `cli.py`, `main.py`).
-- Migraties: `backend/alembic/versions/0001_initial.py` (één Alembic-head).
+- Migraties: `backend/alembic/versions/`, met `0002_less_reduces` als enige Alembic-head.
 - Frontend: `frontend/src/` (`app/`, `components/`, `lib/`).
 - Voeg alleen feeds aan de catalogus toe die de uitgever openbaar aanbiedt en die je zelf
   hebt opgehaald.

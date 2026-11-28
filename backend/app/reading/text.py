@@ -30,13 +30,15 @@ STOPWORDS = set(
     """.split()
 )
 # Section-like labels and everyday news words that say nothing about one subject. They are never
-# a title topic and never count as something the owner reads about (see score.py).
+# a learned topic. Common place names can still be selected explicitly (see topic_choices).
+COMMON_PLACES = {
+    "nederland", "holland", "europa", "amsterdam", "rotterdam", "utrecht", "haag", "brussel"
+}
 GENERIC_TOPICS = set(
     """
     nieuws algemeen binnenland buitenland economie politiek sport opinie achtergrond onderzoek
     voorpagina home homepage top headlines frontpage teletekst ai
-    nederland nederlandse nederlanders holland europa europese wereld wereldwijd
-    amsterdam rotterdam utrecht haag brussel
+    nederlandse nederlanders europese wereld wereldwijd
     kabinet regering minister ministers kamer tweede eerste laatste nieuwe grote kleine eigen
     alleen steeds tijdens tussen tegen zonder binnen buiten verder terug samen volgens blijkt
     blijft krijgt krijgen maakt maken komt komen staat staan vindt vinden zegt zeggen wordt
@@ -44,11 +46,12 @@ GENERIC_TOPICS = set(
     maanden jaren miljoen miljard procent mensen kinderen jongeren vrouwen mannen burgers
     bedrijf bedrijven landen steden regio cijfers rapport plannen regels vragen probleem
     problemen gevolg gevolgen prijzen kosten zaken manier moment reden delen slachtoffers
-    politie rechter rechtbank
+    politie rechter rechtbank bewaker bewakers autoriteiten betrokkenen woordvoerder
+    woordvoerders functionaris functionarissen bronnen berichten melding meldingen
     world people years report could would should first still under other about after their
     there where which while
     """.split()
-)
+) | COMMON_PLACES
 GENERIC_PATH = {
     "nieuws",
     "news",
@@ -253,6 +256,70 @@ def topics_for(title, categories):
             continue
         result.append(word)
     return result
+
+
+TOPIC_WORD = re.compile(r"[^\W\d_]+(?:[-’'][^\W\d_]+)*")
+SENTENCE_END = re.compile(r"[.!?]\s+")
+CONFLICT_TOPICS = {"burgeroorlog", "staakt-het-vuren", "vredesakkoord"}
+
+
+def topic_choices(title, summary, topics, section):
+    """Suggest up to four subjects, using the case and position of names in the text."""
+    skip = STOPWORDS | (GENERIC_TOPICS - COMMON_PLACES) | {fold(section).strip()}
+    ranked = {}
+    lead_words = {fold(match.group()) for match in TOPIC_WORD.finditer(summary or "")}
+
+    def offer(label, priority):
+        key = fold(label)
+        if not 2 <= len(key) <= 60 or key in skip or not any(c.isalpha() for c in key):
+            return
+        if key not in ranked or priority > ranked[key][0]:
+            ranked[key] = (priority, label)
+
+    for content, in_title in ((title, True), (summary, False)):
+        for sentence in SENTENCE_END.split(content or ""):
+            matches = list(TOPIC_WORD.finditer(sentence))
+            index = 0
+            while index < len(matches):
+                match = matches[index]
+                label = match.group()
+                key = fold(label)
+                if label[0].isupper() and key not in skip:
+                    # Keep adjacent capitalised words together (e.g. Rode Kruis).
+                    end = index + 1
+                    while end < len(matches):
+                        following = matches[end]
+                        if (
+                            not following.group()[0].isupper()
+                            or fold(following.group()) in skip
+                            or sentence[matches[end - 1].end() : following.start()] != " "
+                        ):
+                            break
+                        end += 1
+                    if end > index + 1:
+                        label = sentence[match.start() : matches[end - 1].end()]
+                    # At a sentence start, an initial capital alone is weak evidence.
+                    clear_name = (
+                        index > 0
+                        or end > index + 1
+                        or label.isupper()
+                        or key in COMMON_PLACES
+                        or key.endswith("-oorlog")
+                        or (in_title and key in lead_words)
+                        or sentence[match.end():].startswith(":")
+                    )
+                    offer(label, (5 if clear_name else 2) + in_title)
+                    index = end
+                    continue
+                if key in CONFLICT_TOPICS or key.endswith("-oorlog"):
+                    offer(label, 4)
+                elif in_title and len(key) >= 5:
+                    offer(key, 1)
+                index += 1
+
+    for topic in topics or []:
+        offer(str(topic).strip(), 2)
+    return [label for _, label in sorted(ranked.values(), key=lambda item: -item[0])[:4]]
 
 
 def is_long_read(section, categories, title):

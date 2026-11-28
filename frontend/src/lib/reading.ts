@@ -38,6 +38,7 @@ export type Story = {
   published_at: string;
   long_read: boolean;
   topics: string[];
+  less_topics?: string[];
   opened: boolean;
   saved: boolean;
   read: boolean;
@@ -176,7 +177,7 @@ export type SourcesOverview = {
 
 export type Learned = {
   key: string;
-  kind: "source" | "section" | "topic";
+  kind: "source" | "section" | "story" | "topic";
   label: string;
   weight: number;
 };
@@ -339,11 +340,11 @@ export function siteOf(url: string): string {
   }
 }
 
-export const LESS_TARGETS = [
-  ["source", "Minder van deze krant"],
-  ["section", "Minder uit deze sectie"],
-  ["topic", "Minder over dit onderwerp"],
-] as const;
+export type LessChoice =
+  | { target: "topic"; topic: string }
+  | { target: "story" | "source" | "section"; topic?: never };
+
+export type LessUndo = { key: string; previous: number; version: number };
 
 export type SourceGroup = {
   /** Publisher from the catalog; own feeds and newsletters stand alone under their name. */

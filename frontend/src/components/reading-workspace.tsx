@@ -19,7 +19,6 @@ import {
 import { api, send } from "@/lib/api";
 import { useListState, useScrollMemory } from "@/lib/use-list-state";
 import {
-  LESS_TARGETS,
   READING_VIEWS,
   ago,
   appLabel,
@@ -38,6 +37,8 @@ import {
   staysInView,
   type ArticleBlock,
   type CatalogItem,
+  type LessChoice,
+  type LessUndo,
   type ReadingArticle,
   type ReadingSource,
   type ReadingView,
@@ -218,26 +219,39 @@ export function ReadingWorkspace() {
     }
   }
 
-  async function less(story: Story, target: (typeof LESS_TARGETS)[number][0]) {
+  async function less(story: Story, choice: LessChoice) {
     setError("");
-    const previous = data;
-    replace(applyAction(story, "hide"));
     try {
-      await api(
+      const { undo } = await api<{ undo: LessUndo | null }>(
         `/reading/articles/${story.id}/less`,
-        send("POST", { target, version: story.version }),
+        send("POST", { ...choice, version: story.version }),
       );
       const what =
-        target === "source"
+        choice.target === "source"
           ? story.source_name
-          : target === "section"
+          : choice.target === "section"
             ? `de sectie ${story.section}`
-            : `‘${story.topics[0] ?? story.title}’`;
-      setNotice({ text: `Je ziet voortaan minder van ${what}.` });
-      if (!data?.items.some((item) => item.id === story.id)) setReload((r) => r + 1);
+            : choice.target === "story"
+              ? "dit verhaal"
+              : `‘${choice.topic}’`;
+      setNotice({
+        text: `Minder van ${what}.`,
+        undo: undo ? () => void undoLess(undo) : undefined,
+      });
+      setReload((r) => r + 1);
       return true;
     } catch (e) {
-      setData(previous);
+      setError(errorText(e));
+    }
+  }
+
+  async function undoLess(undo: LessUndo) {
+    setError("");
+    try {
+      await api("/reading/profile/undo-less", send("POST", undo));
+      setNotice({ text: "Voorkeur hersteld." });
+      setReload((r) => r + 1);
+    } catch (e) {
       setError(errorText(e));
     }
   }
@@ -523,7 +537,7 @@ function StoryCard({
   view: ReadingView;
   onOpen: (articleId?: string) => void;
   onAction: (action: StoryAction, undo?: StoryAction, openedArticleId?: string) => void;
-  onLess: (target: (typeof LESS_TARGETS)[number][0]) => void;
+  onLess: (choice: LessChoice) => void;
 }) {
   const links = storyLinks(story.sources);
   const [choosing, setChoosing] = useState(false);
@@ -565,7 +579,7 @@ function StoryCard({
         </h3>
         {story.summary && <p className="reading-intro">{story.summary}</p>}
         {story.reasons.length > 0 && (
-          <ul className="reading-reasons" aria-label="Waarom dit bovenaan staat">
+          <ul className="reading-reasons" aria-label="Waarom je dit op deze plek ziet">
             {story.reasons.map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
@@ -686,7 +700,7 @@ function ArticleReader({
   close: () => void;
   error: string;
   onAction: (story: Story, action: StoryAction, undo?: StoryAction) => Promise<Story | undefined>;
-  onLess: (story: Story, target: (typeof LESS_TARGETS)[number][0]) => Promise<void>;
+  onLess: (story: Story, choice: LessChoice) => Promise<void>;
 }) {
   const [article, setArticle] = useState<ReadingArticle | null>(null);
   const [fetching, setFetching] = useState(false);
@@ -990,16 +1004,18 @@ function LessMenu({
 }: {
   story: Story;
   disabled?: boolean;
-  onLess: (target: (typeof LESS_TARGETS)[number][0]) => void;
+  onLess: (choice: LessChoice) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const options = LESS_TARGETS.filter(
-    ([target]) =>
-      (target !== "section" || story.section) &&
-      (target !== "source" || story.source_id) &&
-      (target !== "topic" || story.topics.length),
-  );
-  if (!options.length) return null;
+  const options: { choice: LessChoice; label: string; detail?: string }[] =
+    (story.less_topics ?? []).map((topic) => ({ choice: { target: "topic", topic }, label: topic }));
+  options.push({ choice: { target: "story" }, label: "Dit verhaal" });
+  if (story.source_id) {
+    options.push({ choice: { target: "source" }, label: "Deze bron", detail: story.source_name });
+  }
+  if (story.section) {
+    options.push({ choice: { target: "section" }, label: "Deze sectie", detail: story.section });
+  }
   return (
     <>
       <button type="button" className="desk-secondary" aria-label="Minder hiervan"
@@ -1010,17 +1026,15 @@ function LessMenu({
       {open && (
         <Dialog title="Minder hiervan" close={() => setOpen(false)} className="reading-choice-dialog">
           <ul className="reading-choice-list">
-            {options.map(([target, label]) => (
-              <li key={target}>
+            {options.map(({ choice, label, detail }) => (
+              <li key={choice.topic ?? choice.target}>
                 <button type="button" onClick={() => {
                   setOpen(false);
-                  onLess(target);
+                  onLess(choice);
                 }}>
                   <span>
                     {label}
-                    <small>
-                      {target === "source" ? story.source_name : target === "section" ? story.section : story.topics[0]}
-                    </small>
+                    {detail && <small>{detail}</small>}
                   </span>
                 </button>
               </li>
