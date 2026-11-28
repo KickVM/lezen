@@ -1303,6 +1303,28 @@ def teletext_items(client, query=""):
     return response.json()
 
 
+def test_read_story_leaves_the_feeds_and_appears_in_read(client, login):
+    login()
+    with SessionLocal() as db:
+        insert_story(db, "gelezen", "Gelezen verhaal", hours=1, read_at=utcnow())
+        insert_story(db, "bewaard", "Bewaard en gelezen", hours=2, read_at=utcnow(),
+                     saved_at=utcnow())
+        insert_story(db, "nieuw", "Nog ongelezen verhaal", hours=3)
+
+    def titles(query):
+        response = client.get(f"/api/reading/articles?{query}")
+        assert response.status_code == 200, response.text
+        return {i["title"] for i in response.json()["items"]}
+
+    for query in ("view=foryou", "view=latest", "view=sources"):
+        assert titles(query) == {"Nog ongelezen verhaal"}, query
+    page = client.get("/api/reading/articles?view=latest").json()
+    assert page["total"] == 1
+    assert titles("view=read") == {"Gelezen verhaal", "Bewaard en gelezen"}
+    assert titles("view=saved") == {"Bewaard en gelezen"}
+    assert titles("view=teletext") >= {"Gelezen verhaal"}
+
+
 def test_teletext_view_selects_important_stories_in_24_hours(client, login):
     login()
     with SessionLocal() as db:

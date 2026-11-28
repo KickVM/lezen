@@ -288,10 +288,46 @@ export function staysInView(story: Story, view: ReadingView): boolean {
   // Teletekst houdt gelezen verhalen zichtbaar, zodat de paginanummers niet verspringen.
   if (view === "teletext") return !story.hidden;
   if (story.hidden && view !== "saved" && view !== "read") return false;
-  if (view === "foryou") return !story.read;
   if (view === "saved") return story.saved;
   if (view === "read") return story.read;
-  return true;
+  // Voor jou, Nieuwste en Per krant: gelezen artikelen verhuizen naar Gelezen.
+  return !story.read;
+}
+
+/** Afstand tot de onderkant (px) waarbinnen een artikel als helemaal uitgelezen telt. */
+export const END_MARGIN = 64;
+/** Speling (px): zo weinig scrollruimte heeft een artikel dat al in het scherm past. */
+export const SCROLL_SLACK = 24;
+/** Leestijd (ms) voordat een kort artikel zonder scrollen als uitgelezen telt. */
+export const SHORT_READ_MS = 1500;
+
+export interface ScrollMetrics {
+  scrollTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+}
+
+/** Past het artikel niet in het scherm, dan moet de lezer omlaag scrollen. */
+export function isScrollable(metrics: ScrollMetrics): boolean {
+  return metrics.scrollHeight > metrics.clientHeight + SCROLL_SLACK;
+}
+
+/** De lezer is onderaan een scrollbaar artikel gekomen. */
+export function reachedArticleEnd(metrics: ScrollMetrics): boolean {
+  return (
+    isScrollable(metrics) &&
+    metrics.scrollTop + metrics.clientHeight >= metrics.scrollHeight - END_MARGIN
+  );
+}
+
+/** Of sluiten het artikel automatisch als gelezen markeert. */
+export function shouldAutoMarkRead(state: {
+  loaded: boolean;
+  read: boolean;
+  reachedEnd: boolean;
+  manualUnread: boolean;
+}): boolean {
+  return state.loaded && !state.read && state.reachedEnd && !state.manualUnread;
 }
 
 /** Where the address of an article points to, shown as "nrc.nl". */

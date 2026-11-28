@@ -19,6 +19,9 @@ import {
   siteOf,
   sourceLine,
   staysInView,
+  isScrollable,
+  reachedArticleEnd,
+  shouldAutoMarkRead,
   storyLinks,
   teletextClock,
   teletextNeighbours,
@@ -96,8 +99,11 @@ test("actions update a story and decide whether it stays in a view", () => {
   const read = applyAction(story, "read");
   assert.equal(read.read, true);
   assert.equal(staysInView(read, "foryou"), false);
-  assert.equal(staysInView(read, "latest"), true);
+  assert.equal(staysInView(read, "latest"), false);
+  assert.equal(staysInView(read, "sources"), false);
   assert.equal(staysInView(read, "read"), true);
+  assert.equal(staysInView(story, "latest"), true);
+  assert.equal(staysInView(story, "sources"), true);
   const saved = applyAction(story, "save");
   assert.equal(staysInView(saved, "saved"), true);
   assert.equal(staysInView(applyAction(saved, "unsave"), "saved"), false);
@@ -345,4 +351,36 @@ test("appLabel: korte naam van de krant voor de knop", () => {
   assert.equal(appLabel("AD"), "AD");
   assert.equal(appLabel("Financial Times (feed)"), "Financial Times");
   assert.equal(appLabel("de"), "de");
+});
+
+test("a read story leaves the feeds but stays in saved, read and Teletekst", () => {
+  const savedRead = applyAction(applyAction(story, "save"), "read");
+  for (const view of ["foryou", "latest", "sources"]) {
+    assert.equal(staysInView(savedRead, view), false);
+  }
+  assert.equal(staysInView(savedRead, "saved"), true);
+  assert.equal(staysInView(savedRead, "read"), true);
+  assert.equal(staysInView(savedRead, "teletext"), true);
+});
+
+test("the end of an article is reached only when scrolled to the bottom", () => {
+  const long = { scrollTop: 0, clientHeight: 800, scrollHeight: 3000 };
+  assert.equal(isScrollable(long), true);
+  assert.equal(reachedArticleEnd(long), false);
+  assert.equal(reachedArticleEnd({ ...long, scrollTop: 1500 }), false);
+  assert.equal(reachedArticleEnd({ ...long, scrollTop: 2140 }), true);
+  assert.equal(reachedArticleEnd({ ...long, scrollTop: 2200 }), true);
+  // Een kort artikel telt hier niet: dat gaat via de korte leestijd.
+  const short = { scrollTop: 0, clientHeight: 800, scrollHeight: 810 };
+  assert.equal(isScrollable(short), false);
+  assert.equal(reachedArticleEnd(short), false);
+});
+
+test("closing marks an article as read only after reading to the end", () => {
+  const base = { loaded: true, read: false, reachedEnd: true, manualUnread: false };
+  assert.equal(shouldAutoMarkRead(base), true);
+  assert.equal(shouldAutoMarkRead({ ...base, reachedEnd: false }), false);
+  assert.equal(shouldAutoMarkRead({ ...base, read: true }), false);
+  assert.equal(shouldAutoMarkRead({ ...base, manualUnread: true }), false);
+  assert.equal(shouldAutoMarkRead({ ...base, loaded: false }), false);
 });

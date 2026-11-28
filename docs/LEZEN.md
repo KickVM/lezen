@@ -159,6 +159,17 @@ woord (*econom* vindt *economische*).
 
 - **Voor jou** (gerangschikt, ongelezen, laatste drie dagen), **Teletekst**, **Nieuwste**,
   **Per krant**, **Later lezen** en **Gelezen**. Tabblad, zoekterm en gekozen krant staan in de URL.
+- **Gelezen verdwijnt uit de feeds**: een gelezen artikel staat niet meer in Voor jou, Nieuwste en Per
+  krant en is terug te vinden onder **Gelezen**. Later lezen houdt bewaarde artikelen tot je ze
+  eruit haalt; Teletekst houdt gelezen koppen (gedimd), zodat de paginanummers 102–116 stabiel blijven.
+  De teller daalt direct mee en *Ongedaan maken* zet het artikel terug.
+- **Automatisch gelezen**: sluit je een artikel nadat je onderaan bent gekomen (scrollen tot het
+  onzichtbare eindpunt in beeld is, op iOS Safari met een scrollcontrole als vangnet), dan markeert Lezen
+  het als gelezen en verschijnt *Gemarkeerd als gelezen. Ongedaan maken*. Past een kort artikel al in
+  het scherm, dan telt het na 1,5 seconde leestijd. Pas als de volledige tekst is geladen telt de
+  detectie; per ongeluk openen en weer wegklikken markeert niets. Alle sluitroutes (Terug, ×, Escape,
+  buiten klikken) doen hetzelfde. Zet je het artikel zelf terug op ongelezen, dan blijft het ongelezen.
+  Artikelen die alleen in de eigen app of browser van de krant openen, worden niet automatisch gemarkeerd.
 - **Per krant** toont korte knoppen (*FD*, *FT*, *FTM*, *Volkskrant*, *NOS*, *AD*, …); alle
   ingeschakelde secties van één krant staan onder één knop. Onder de balk staat de volledige
   naam (*Het Financieele Dagblad*, *de Volkskrant*) en, bij kranten met meer secties, een

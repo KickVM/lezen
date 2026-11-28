@@ -798,8 +798,10 @@ def articles(
             filters.append(ReadingArticle.read_at.is_not(None))
             order = [ReadingArticle.read_at.desc()]
         else:
+            # Gelezen artikelen verdwijnen uit Nieuwste en Per krant en staan onder Gelezen.
             filters += [
                 ReadingArticle.hidden_at.is_(None),
+                ReadingArticle.read_at.is_(None),
                 ReadingArticle.published_at >= now - LIST_WINDOW,
             ]
             order = [ReadingArticle.published_at.desc()]

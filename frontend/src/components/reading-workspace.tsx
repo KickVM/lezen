@@ -26,8 +26,12 @@ import {
   applyAction,
   choiceSections,
   isReadingView,
+  isScrollable,
   preferredTarget,
+  reachedArticleEnd,
   resolveChoice,
+  shouldAutoMarkRead,
+  SHORT_READ_MS,
   sourceChoices,
   sourceLine,
   storyLinks,
@@ -37,6 +41,7 @@ import {
   type ReadingArticle,
   type ReadingSource,
   type ReadingView,
+  type ScrollMetrics,
   type SourcesOverview,
   type Story,
   type StoryAction,
@@ -169,16 +174,15 @@ export function ReadingWorkspace() {
   }
 
   function replace(story: Story) {
-    setData((current) =>
-      current
-        ? {
-            ...current,
-            items: current.items
-              .map((item) => (item.id === story.id ? story : item))
-              .filter((item) => item.id !== story.id || staysInView(item, view)),
-          }
-        : current,
-    );
+    setData((current) => {
+      if (!current) return current;
+      const items = current.items
+        .map((item) => (item.id === story.id ? story : item))
+        .filter((item) => item.id !== story.id || staysInView(item, view));
+      // Verdwijnt het verhaal uit deze lijst, dan daalt ook het totaal mee.
+      const total = Math.max(0, current.total - (current.items.length - items.length));
+      return { ...current, items, total };
+    });
   }
 
   async function act(story: Story, action: StoryAction, undo?: StoryAction, openedArticleId?: string) {
@@ -688,6 +692,9 @@ function ArticleReader({
   const [fetching, setFetching] = useState(false);
   const [changing, setChanging] = useState(false);
   const [problem, setProblem] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
+  const reachedBottomRef = useRef(false);
+  const manualUnreadRef = useRef(false);
   const address = `/reading/articles/${id}`;
   const openApp = Boolean(article?.opens_externally && !article.body.blocks && !article.body.can_fetch);
   const onActionRef = useRef(onAction);
@@ -732,6 +739,61 @@ function ArticleReader({
     return () => controller.abort();
   }, [address]);
 
+  // Onderaan het artikel gekomen? Pas na het laden en na het ophalen van de volledige tekst.
+  const ready = Boolean(article) && !fetching;
+  useEffect(() => {
+    reachedBottomRef.current = false;
+    const end = endRef.current;
+    const scroller = end?.closest("dialog");
+    if (!ready || !end || !scroller) return;
+    const metrics = (): ScrollMetrics => ({
+      scrollTop: scroller.scrollTop,
+      clientHeight: scroller.clientHeight,
+      scrollHeight: scroller.scrollHeight,
+    });
+    const check = () => {
+      if (reachedArticleEnd(metrics())) reachedBottomRef.current = true;
+    };
+    scroller.addEventListener("scroll", check, { passive: true });
+    let observer: IntersectionObserver | undefined;
+    if (typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        ([entry]) => {
+          if (entry?.isIntersecting && isScrollable(metrics()) && scroller.scrollTop > 0) {
+            reachedBottomRef.current = true;
+          }
+        },
+        { root: scroller },
+      );
+      observer.observe(end);
+    }
+    // Een kort artikel past al in het scherm: een korte leestijd telt als uitgelezen.
+    const timer = setTimeout(() => {
+      if (isScrollable(metrics())) check();
+      else reachedBottomRef.current = true;
+    }, SHORT_READ_MS);
+    return () => {
+      clearTimeout(timer);
+      scroller.removeEventListener("scroll", check);
+      observer?.disconnect();
+    };
+  }, [ready]);
+
+  function handleClose() {
+    if (
+      article &&
+      shouldAutoMarkRead({
+        loaded: true,
+        read: article.read,
+        reachedEnd: reachedBottomRef.current,
+        manualUnread: manualUnreadRef.current,
+      })
+    ) {
+      void onAction(article, "read", "unread");
+    }
+    close();
+  }
+
   async function fetchText() {
     setFetching(true);
     setProblem("");
@@ -747,6 +809,8 @@ function ArticleReader({
 
   async function change(action: StoryAction, undo?: StoryAction) {
     if (!article) return;
+    if (action === "unread") manualUnreadRef.current = true;
+    if (action === "read") manualUnreadRef.current = false;
     setChanging(true);
     try {
       const updated = await onAction(article, action, undo);
@@ -761,11 +825,11 @@ function ArticleReader({
   return (
     <Dialog
       title={article?.title ?? "Artikel lezen"}
-      close={close}
+      close={handleClose}
       className="reading-article-dialog"
       footer={
         <div className="reading-article-bar">
-          <button type="button" className="desk-secondary reading-back" onClick={close}>
+          <button type="button" className="desk-secondary reading-back" onClick={handleClose}>
             <ArrowLeft size={16} aria-hidden="true" /> Terug
           </button>
           {article && (
@@ -849,6 +913,7 @@ function ArticleReader({
                   )}
                 </>
               )}
+              {ready && !openApp && <div ref={endRef} className="reading-article-end" aria-hidden="true" />}
             </div>
           </>
         )}
