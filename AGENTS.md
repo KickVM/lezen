@@ -28,6 +28,7 @@ Lezen is een zelfstandige Nederlandstalige nieuws- en leesapp (kranten, nieuwssi
   - Geen kliklinks uit nieuwsbrieven volgen; alleen gecontroleerde openbare feeds in de catalogus.
 - **UI**: Nederlandstalige labels, themawaarden voor licht en donker, desktop- én telefoonweergave, toetsenbordtoegankelijk. Telefoon (iPhone 13, 390 × 844) is het uitgangspunt: geen horizontale scroll, aanraakdoelen van 44 px, invoer van 16 px, veilige randen via `--safe-*` en `100dvh`.
 - **Minder hiervan**: `topic_choices` rangschikt maximaal vier opties met namen, plaatsen en conflicten uit titel en intro vooraan. De menuopties voor verhaal, bron en sectie blijven beschikbaar waar van toepassing. `score.py` houdt expliciete afzwakking in `less:`-sleutels in het leesprofiel. De score daalt begrensd en de reden blijft zichtbaar in Voor jou, Nieuwste en Per krant. Ongedaan maken herstelt het vorige gewicht. Instellingen kan voorkeuren wissen.
+- **Voor jou**: maximaal 40 ongelezen verhalen uit de laatste 36 uur (`FOR_YOU_LIMIT` en `FOR_YOU_WINDOW` in `reading/router.py`). Clustergrootte, NOS Teletekst en hard nieuws wegen zwaar in `score.py`. Tijdsverval en begrensde persoonlijke voorkeuren bepalen mede de volgorde. De kaart noemt het aantal andere bronnen en de afsluiting verwijst naar Nieuwste.
 
 ## Workflow
 

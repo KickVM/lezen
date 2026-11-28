@@ -62,7 +62,8 @@ ERRORS = {
 }
 MAX_SOURCES = 100
 IMAGE_MAX_BYTES = 5_000_000
-FOR_YOU_WINDOW = timedelta(hours=72)
+FOR_YOU_WINDOW = timedelta(hours=36)
+FOR_YOU_LIMIT = 40
 LIST_WINDOW = timedelta(days=30)
 MAX_SOURCE_FILTER = 40
 TELETEXT_WINDOW = timedelta(hours=24)
@@ -682,13 +683,13 @@ def subscribed_ids(db, user_id):
     )
 
 
-def ranked(db, user_id, now, query="", limit_rows=2500, *, window=FOR_YOU_WINDOW):
-    """Unread stories within the given window, best first: [(articles, ranking)]."""
+def ranked(db, user_id, now, query="", limit_rows=2500):
+    """Unread stories within the recommendation window, best first."""
     filters = [
         ReadingArticle.user_id == user_id,
         ReadingArticle.hidden_at.is_(None),
         ReadingArticle.read_at.is_(None),
-        ReadingArticle.published_at >= now - window,
+        ReadingArticle.published_at >= now - FOR_YOU_WINDOW,
     ]
     filters += search_filters(query)
     rows = db.scalars(
@@ -708,7 +709,7 @@ def ranked(db, user_id, now, query="", limit_rows=2500, *, window=FOR_YOU_WINDOW
                     ReadingArticle.user_id == user_id,
                     ReadingArticle.hidden_at.is_(None),
                     ReadingArticle.read_at.is_(None),
-                    ReadingArticle.published_at >= now - window,
+                    ReadingArticle.published_at >= now - FOR_YOU_WINDOW,
                 )
                 .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
                 .limit(limit_rows)
@@ -803,17 +804,19 @@ def articles(
     source_id: list[UUID] | None = Query(default=None),
     q: str = Query("", max_length=200),
     offset: int = Query(0, ge=0, le=5000),
-    limit: int = Query(40, ge=1, le=100),
+    limit: int | None = Query(None, ge=1, le=100),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     user_id = user.id
+    limit = limit or (FOR_YOU_LIMIT if view == "foryou" else 40)
     now = utcnow()
     source_ids = list(dict.fromkeys(str(value) for value in (source_id or [])))[:MAX_SOURCE_FILTER]
     for value in source_ids:
         owned(db, ReadingSource, value, user_id)
     if view == "foryou":
         stories, subscribed = ranked(db, user_id, now, q)
+        stories = stories[:FOR_YOU_LIMIT]
         page = stories[offset : offset + limit]
         items = [
             group_output(story_articles, pick_lead(story_articles, subscribed), ranking)

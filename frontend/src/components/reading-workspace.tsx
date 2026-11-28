@@ -74,7 +74,8 @@ const emptyText: Record<ReadingView, string> = {
 };
 
 function articlesAddress(view: ReadingView, query: string, sourceIds: string[], offset: number) {
-  const params = new URLSearchParams({ view, limit: String(PAGE), offset: String(offset) });
+  const params = new URLSearchParams({ view, offset: String(offset) });
+  if (view !== "foryou") params.set("limit", String(PAGE));
   if (query.trim()) params.set("q", query.trim());
   for (const id of sourceIds) params.append("source_id", id);
   return `/reading/articles?${params}`;
@@ -198,7 +199,10 @@ export function ReadingWorkspace() {
           : { action, version: story.version }),
       );
       replace(keepRanking(saved, story));
-      if (!data?.items.some((item) => item.id === story.id)) setReload((r) => r + 1);
+      const refillsSelection = view === "foryou" && (action === "read" || action === "unread");
+      if (refillsSelection || !data?.items.some((item) => item.id === story.id)) {
+        setReload((r) => r + 1);
+      }
       if (undo)
         setNotice({
           text:
@@ -425,7 +429,7 @@ export function ReadingWorkspace() {
             {view !== "teletext" && items.length > 0 && (
               <p className="muted reading-count">
                 {total === 1 ? "1 verhaal" : `${total} verhalen`}
-                {view === "foryou" && " · gerangschikt op jouw interesses en belang"}
+                {view === "foryou" && " geselecteerd"}
               </p>
             )}
             {items.length === 0 ? null : view === "teletext" ? (
@@ -450,7 +454,7 @@ export function ReadingWorkspace() {
               ))}
             </ol>
             )}
-            {view !== "teletext" && data && data.items.length < data.total && (
+            {view !== "foryou" && view !== "teletext" && data && data.items.length < data.total && (
               <button
                 className="desk-secondary reading-more"
                 onClick={() => void loadMore()}
@@ -460,6 +464,14 @@ export function ReadingWorkspace() {
               </button>
             )}
           </>
+        )}
+        {view === "foryou" && !noSources && !loading && data && (
+          <p className="reading-selection-end">
+            {query ? "Meer zoeken in " : "Je bent bij. Meer in "}
+            <Link href={query ? `/?tab=latest&q=${encodeURIComponent(query)}` : "/?tab=latest"}>
+              Nieuwste
+            </Link>
+          </p>
         )}
       </div>
       {readerId && (
@@ -546,6 +558,10 @@ function StoryCard({
   const readerTarget = target.mode === "reader" ? target : null;
   const appName = appLabel(target.sourceName);
   const choose = links.length > 1;
+  const others = story.sources.length - 1;
+  const sources = view === "foryou" && others > 0
+    ? `${story.source_name} · ${others} andere ${others === 1 ? "bron" : "bronnen"}`
+    : sourceLine(story);
   return (
     <article
       className={`reading-card ${story.read && view !== "read" ? "is-read" : ""}`.trim()}
@@ -554,7 +570,7 @@ function StoryCard({
       {story.image_url && <CardThumb src={story.image_url} />}
       <div className="reading-card-body">
         <p className="reading-meta">
-          <span className="reading-source">{sourceLine(story)}</span>
+          <span className="reading-source">{sources}</span>
           <span aria-hidden="true">·</span>
           <time dateTime={story.published_at}>{ago(story.published_at)}</time>
           {story.section && (

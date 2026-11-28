@@ -113,13 +113,30 @@ in de eigen krantenapp of browser:
 
 ## Voor jou: waarom staat iets bovenaan?
 
-Er draait geen taalmodel op de server; de volgorde is een uitlegbare optelsom die met de tijd
-afneemt (halveert na ongeveer 18 uur, bij achtergrondstukken na 36 uur). Elk artikel toont
-kort waarom het hoog staat:
+**Voor jou** selecteert maximaal 40 ongelezen verhalen uit de laatste 36 uur
+(`FOR_YOU_LIMIT` in `reading/router.py`). Elk cluster krijgt één kaart met het aantal andere
+bronnen. Onderaan leidt **Nieuwste** naar de volledige lijst op datum. Zoek je in Voor jou,
+dan gelden dezelfde periode en limiet voor de zoekresultaten.
+
+De score vertrekt vanuit nieuwsbelang. Verschillende bronnen die hetzelfde verhaal brengen
+gelden als signaal voor breed nieuwsbelang. Het gewicht groeit afnemend met het aantal bronnen
+(`2,5 × log₂(aantal)`, ongeveer +5,8 bij vijf). Een kop uit de NOS Teletekst-selectie krijgt
++3 punten, of +3,5 in de eerste drie posities. Titel, sectie en feedlabels kunnen +1,6 geven
+voor politiek, conflict, economie, rampen of gezondheid. Lichte stukken, zoals lifestyle,
+puzzels, aanbiedingen, advertorials, lijstjes en sportuitslagen, krijgen −1,2 wanneer het
+hele cluster uit zulke stukken bestaat. Dit werkt met herkenbare woorden en rubrieken.
+
+De persoonlijke bonus is maximaal +3,6 punten. Geleerde voorkeuren en leespatronen dragen
+samen maximaal +1,4 bij, zodat expliciete interesses bij vergelijkbaar nieuws de doorslag
+kunnen geven. De score halveert na 16 uur, of na 22 uur bij achtergrondstukken. Elk artikel
+toont de belangrijkste redenen:
 
 | Reden | Wanneer |
 | --- | --- |
-| *Bij 4 kranten* | Meerdere bronnen brengen hetzelfde verhaal |
+| *Groot verhaal: 5 bronnen* | Meerdere bronnen brengen hetzelfde verhaal |
+| *Op NOS Teletekst* | Een artikel in het cluster komt uit de Teletekst-selectie |
+| *Hard nieuws* | Titel, sectie of feedlabel wijst bijvoorbeeld op politiek of conflict |
+| *Licht nieuws of servicebericht* | Het cluster bestaat uit lichtere artikelen, bijvoorbeeld puzzels of aanbiedingen |
 | *Past bij: AI, economie* | Je eigen interesses komen voor in titel, intro, sectie of onderwerpen |
 | *Van een bron die je vaak leest* / *Je leest vaak over …* | Geleerd uit wat je opent en bewaart (pas bij herhaling; één los artikel is te weinig) |
 | *Omdat je vaker las over netcongestie* | Een herhaald leespatroon, zie hieronder |
@@ -127,7 +144,7 @@ kort waarom het hoog staat:
 | *Achtergrond of analyse* | Opinie, analyse, interview, verdieping en dergelijke secties |
 | *Uit je abonnement* | De bron heeft *Ik heb een abonnement* |
 | *Net verschenen* | Minder dan twee uur oud |
-| *Minder van dit onderwerp* / *Minder van deze bron* | Een keuze via de duim omlaag verlaagt de score |
+| *Minder over inflatie* / *Minder van deze bron* | Een keuze via de duim omlaag verlaagt de score |
 
 **Leren**: openen, *Later lezen* en *Markeer gelezen* tellen positief mee voor de bron, de sectie
 en de onderwerpen van het artikel. De uitleg noemt die voorkeur pas bij herhaling.
@@ -136,8 +153,8 @@ en de onderwerpen van het artikel. De uitleg noemt die voorkeur pas bij herhalin
 namen, plaatsen en conflicten krijgen voorrang. Bij een kop over bewakers bij een grenspost
 in Gaza verschijnen bijvoorbeeld *Gaza* en *Israël*. Je kunt ook *Dit verhaal*, *Deze bron*
 of een beschikbare sectie kiezen. Bij elke herhaalde keuze wordt de score verder verlaagd
-tot een ondergrens. Artikelen blijven beschikbaar in **Voor jou**, **Nieuwste** en **Per krant**.
-Voor jou zet ze lager. Nieuwste en Per krant houden de volgorde op datum en tonen de reden
+tot een ondergrens. Voor jou zet passende artikelen lager. De selectie kan daardoor andere
+verhalen opnemen. Nieuwste en Per krant houden de volgorde op datum en tonen de reden
 bij het artikel. Met **Ongedaan maken** herstel je het gewicht van vóór de laatste klik.
 Onder **Wat Lezen heeft geleerd** in Instellingen kun je voorkeuren één voor één of
 allemaal vergeten.
@@ -152,8 +169,8 @@ minstens twee verschillende gelezen of bewaarde verhalen, of minstens drie versc
 geopende verhalen, van de afgelopen 30 dagen (verborgen verhalen tellen niet, een tweede
 artikel van hetzelfde verhaal ook niet, recent weegt zwaarder met een halfwaardetijd van 10
 dagen). Eén los artikel, bijvoorbeeld één over Gaza, geeft nooit een voorstel. Een ongelezen
-verhaal over zo'n onderwerp krijgt een gematigde bonus (ongeveer +0,8 tot +1,6 punt, voor het
-verval met de tijd) en de reden *Omdat je vaker las over netcongestie* (maximaal twee
+verhaal over zo'n onderwerp krijgt een gematigde bonus binnen het plafond voor geleerde
+voorkeuren en de reden *Omdat je vaker las over netcongestie* (maximaal twee
 onderwerpen). Na **Minder hiervan** op dat onderwerp, of als het onderwerp bij *Liever niet*
 staat, verdwijnt de bonus direct. Algemene woorden (*kabinet*, *minister*, *bewakers*,
 *miljoen*, *volgens*, sectienamen en algemene namen als *Nederland*; `GENERIC_TOPICS` in
@@ -169,7 +186,7 @@ woord (*econom* vindt *economische*).
 
 ## Weergaven, thema en PWA
 
-- **Voor jou** (gerangschikt, ongelezen, laatste drie dagen), **Teletekst**, **Nieuwste**,
+- **Voor jou** (maximaal 40 ongelezen verhalen uit de laatste 36 uur), **Teletekst**, **Nieuwste**,
   **Per krant**, **Later lezen** en **Gelezen**. Tabblad, zoekterm en gekozen krant staan in de URL.
 - **Gelezen verdwijnt uit de feeds**: een gelezen artikel staat niet meer in Voor jou, Nieuwste en Per
   krant en is terug te vinden onder **Gelezen**. Later lezen houdt bewaarde artikelen tot je ze

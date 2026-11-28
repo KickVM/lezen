@@ -377,6 +377,16 @@
 .reading-more {
   justify-self: center;
 }
+.reading-selection-end {
+  margin: 0;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.reading-selection-end a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
 
 /* Instellingen › Lezen */
 .reading-settings h2 {

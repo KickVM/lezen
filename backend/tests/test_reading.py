@@ -400,7 +400,7 @@ def test_refresh_dedupes_into_stories_and_ranks(client, login, fake_web):
 
     foryou = client.get("/api/reading/articles?view=foryou").json()
     top = foryou["items"][0]
-    assert "Jansen" in top["title"] and "Bij 3 kranten" in top["reasons"]
+    assert "Jansen" in top["title"] and "Groot verhaal: 3 bronnen" in top["reasons"]
     assert top["source_name"] == FD  # the subscribed newspaper opens first
     assert {s["name"] for s in top["sources"]} == {FD, "de Volkskrant", "AD"}
     assert foryou["total"] == 4 and foryou["has_sources"] is True
@@ -1763,7 +1763,7 @@ def test_repeated_reading_gives_a_suggestion_in_foryou_until_less(client, login)
     items = foryou(client)
     reason = "Omdat je vaker las over netcongestie"
     assert items["Nieuw plan voor het net"]["reasons"] == [reason]
-    assert items["Recept voor pompoensoep"]["reasons"] == []
+    assert items["Recept voor pompoensoep"]["reasons"] == ["Licht nieuws of servicebericht"]
     assert items["Nieuw plan voor het net"]["score"] > items["Recept voor pompoensoep"]["score"]
     # Minder hiervan op dat onderwerp haalt bonus en reden direct weg.
     first = items["Nieuw plan voor het net"]
@@ -1774,7 +1774,7 @@ def test_repeated_reading_gives_a_suggestion_in_foryou_until_less(client, login)
     )
     assert response.status_code == 200, response.text
     after = foryou(client)
-    assert after["Nog een plan voor het net"]["reasons"] == ["Minder van dit onderwerp"]
+    assert after["Nog een plan voor het net"]["reasons"] == ["Minder over netcongestie"]
     assert "Nieuw plan voor het net" in after
     assert after["Nog een plan voor het net"]["score"] < items["Nog een plan voor het net"]["score"]
 
@@ -1824,7 +1824,7 @@ def test_gaza_feedback_prioritises_names_and_reorders_without_hiding(client, log
     for view in ("latest", f"sources&source_id={source['id']}"):
         items = client.get(f"/api/reading/articles?view={view}").json()["items"]
         item = next(item for item in items if item["id"] == story["id"])
-        assert item["reasons"] == ["Minder van dit onderwerp"]
+        assert item["reasons"] == ["Minder over gaza"]
 
     response = client.post("/api/reading/profile/undo-less", json=undo, headers=ORIGIN)
     assert response.status_code == 200, response.text
@@ -1862,6 +1862,76 @@ def test_less_story_applies_to_every_article_in_the_story(client, login):
     assert after[title]["score"] < story["score"]
     assert "Minder van dit verhaal" in after[title]["reasons"]
     assert after["Beraad over windmolens"]["reasons"] == before["Beraad over windmolens"]["reasons"]
+
+
+def test_foryou_prioritises_news_and_returns_only_the_recent_selection(client, login):
+    login()
+    source = add(client, "nos")
+    gaza = "Staakt-het-vuren in Gaza gaat in"
+    teletext_headline = "Overstroming treft stad"
+    hard = "Kabinet presenteert begroting"
+    everyday = "Dorpshuis opent zijn deuren"
+    reduced = "Inflatie loopt op"
+    older = "Parlement keurt voorstel goed"
+    lifestyle = "7 tips voor een mooi balkon"
+    too_old = "Regering kondigt noodmaatregelen aan"
+    with SessionLocal() as db:
+        insert_story(
+            db, "gaza", gaza, sources=[f"Voorbeeldkrant {i}" for i in range(5)], hours=5,
+        )
+        insert_story(db, "tt", teletext_headline, section="Teletekst", position=0, hours=2.5)
+        insert_story(db, "hard", hard, hours=2.5)
+        insert_story(db, "everyday", everyday, hours=3)
+        insert_story(db, "reduced", reduced, hours=5, topics=["inflatie"])
+        insert_story(db, "older", older, hours=31)
+        insert_story(db, "lifestyle", lifestyle, section="Lifestyle", hours=1)
+        insert_story(db, "too-old", too_old, hours=38, source_id=source["id"])
+        db.add(ReadingProfile(user_id=OWNER, weights={"less:topic:inflatie": -1.5}))
+        db.commit()
+
+    selected = foryou(client)
+    assert list(selected) == [gaza, teletext_headline, hard, everyday, reduced, older, lifestyle]
+    assert selected[gaza]["reasons"][0] == "Groot verhaal: 5 bronnen"
+    assert len(selected[gaza]["sources"]) == 5
+    assert selected[teletext_headline]["reasons"][0] == "Op NOS Teletekst"
+    assert selected[hard]["reasons"] == ["Hard nieuws"]
+    assert selected[reduced]["reasons"][0] == "Minder over inflatie"
+    assert "Licht nieuws of servicebericht" in selected[lifestyle]["reasons"]
+
+    with SessionLocal() as db:
+        for i in range(200):
+            insert_story(db, f"item-{i}", f"Bericht {i}", hours=18, source_id=source["id"])
+    response = client.get("/api/reading/articles?view=foryou").json()
+    assert response["total"] == len(response["items"]) == reading_router.FOR_YOU_LIMIT
+    assert [item["title"] for item in response["items"][:3]] == [gaza, teletext_headline, hard]
+    assert len({item["story_key"] for item in response["items"]}) == response["total"]
+    offset = reading_router.FOR_YOU_LIMIT
+    assert client.get(f"/api/reading/articles?view=foryou&offset={offset}").json()["items"] == []
+    for view in ("latest", f"sources&source_id={source['id']}"):
+        response = client.get(f"/api/reading/articles?view={view}&limit=1").json()
+        assert response["total"] >= 201
+        response = client.get(
+            f"/api/reading/articles?view={view}&offset={response['total'] - 1}&limit=1"
+        ).json()
+        assert response["items"][0]["title"] == too_old
+
+
+def test_news_weight_outweighs_learned_affinity_but_explicit_interests_can_change_it():
+    now = utcnow()
+    major = [
+        article(source_name=f"Krant {i}", published_at=now - timedelta(hours=10))
+        for i in range(5)
+    ]
+    local = candidate(
+        "Gemeenteraad bespreekt plan voor windmolens en natuur", ["windmolens"], hours=1,
+        section="Politiek", position=0,
+    )
+    weights = {"source:s1": 5, "section:politiek": 5, "topic:windmolens": 5}
+    profile = learned(weights)
+    major_score = score.score_story(major, profile, set(), now)["score"]
+    assert score.score_story(local, profile, set(), now)["score"] < major_score
+    profile.interests = ["windmolens", "natuur"]
+    assert score.score_story(local, profile, set(), now)["score"] > major_score
 
 
 def test_migration_restores_stories_hidden_by_less(test_db):

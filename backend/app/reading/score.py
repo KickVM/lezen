@@ -1,20 +1,13 @@
-"""Explainable ranking for "Voor jou" and learning from what the owner reads.
-
-A story (one or more articles about the same news) gets points for personal interest
-(own interests, learned weights per source, section and topic) and for quality and
-importance (covered by several newspapers, high in a feed, background or analysis,
-from a source the owner subscribes to). The total fades with age. Every bonus that
-counts has a short Dutch reason, so the owner can see why something is at the top.
-There is no language model on the server; everything here is plain arithmetic.
-"""
+"""Explainable ranking by news importance, freshness and personal preferences."""
 
 import math
+import re
 from datetime import UTC, timedelta
 
 from app.reading.text import GENERIC_TOPICS, fold, term_matches, title_tokens
 
-HALF_LIFE_HOURS = 18
-LONG_HALF_LIFE_HOURS = 36
+HALF_LIFE_HOURS = 16
+LONG_HALF_LIFE_HOURS = 22
 TELETEXT_HALF_LIFE_HOURS = 10
 TELETEXT_URL_PREFIX = "https://nos.nl/teletekst#"
 WEIGHT_LIMIT = 5.0
@@ -30,6 +23,22 @@ LEARN = {
 LESS = -1.5
 LESS_PREFIX = "less:"
 MAX_REDUCTION = 10.0
+MAX_LEARNED_BONUS = 1.4
+MAX_PERSONAL_BONUS = 3.6
+HARD_NEWS = re.compile(
+    r"\b(?:politiek|kabinet|regering|parlement|gemeenteraad|verkiezing(?:en)?|elections?|"
+    r"oorlog|burgeroorlog|conflict|staakt-het-vuren|luchtaanval(?:len)?|ceasefire|"
+    r"economie|inflatie|recessie|rente|economy|inflation|recession|"
+    r"aardbeving(?:en)?|overstroming(?:en)?|ramp(?:en)?|earthquake|"
+    r"gezondheid|volksgezondheid|gezondheidszorg|epidemie|pandemie|public health)\b"
+)
+LOW_VALUE = re.compile(
+    r"\b(?:lifestyle|horoscoop|horoscopen|puzzels?|sudoku|aanbieding(?:en)?|kortingscode|"
+    r"advertorials?|gesponsord|sponsored|shopping|lijstjes?|"
+    r"\d+\s+(?:tips|recepten|ideeen|manieren)|recept(?:en)?|"
+    r"(?:sport|voetbal)uitslag(?:en)?|wedstrijdverslag(?:en)?)\b"
+)
+SPORT_RESULT = re.compile(r"\b(?:uitslag(?:en)?|tussenstand|\d+\s*[-–:]\s*\d+)\b")
 
 
 def source_key(source_id):
@@ -121,13 +130,13 @@ def reduction(articles, weights):
         "story": "Minder van dit verhaal",
         "source": "Minder van deze bron",
         "section": "Minder uit deze sectie",
-        "topic": "Minder van dit onderwerp",
     }
     hits = []
     for key, weight in preferences:
         kind, _, value = key.partition(":")
         if key in article_keys or (kind == "topic" and term_matches(value, haystack)):
-            hits.append((-weight, labels[kind]))
+            label = f"Minder over {value}" if kind == "topic" else labels[kind]
+            hits.append((-weight, label))
     strength = min(MAX_REDUCTION, sum(value for value, _ in hits))
     hits.sort(reverse=True)
     return 1 / (1 + strength), list(dict.fromkeys(label for _, label in hits))
@@ -157,6 +166,35 @@ def story_haystack(articles):
     )
 
 
+def news_value(articles):
+    """Signed news points and the factors behind them, independent of the reader."""
+    reasons = []
+    count = len(story_names(articles))
+    if count >= 2:
+        label = f"Groot verhaal: {count} bronnen" if count >= 3 else "Bij 2 kranten"
+        reasons.append((2.5 * math.log2(count), label))
+
+    teletext = [a.position for a in articles if is_teletext_article(a)]
+    if teletext:
+        points = 3.5 if min(teletext) <= 2 else 3.0
+        reasons.append((points, "Op NOS Teletekst"))
+
+    # Use specific words and feed labels. A mixed cluster can have a news version
+    # as well as a lighter follow-up, so judge the articles individually.
+    hard, light = False, True
+    for item in articles:
+        labels = fold("\n".join([item.section or "", item.title, *(item.topics or [])]))
+        sport_result = fold(item.section).strip() == "sport" and SPORT_RESULT.search(labels)
+        if not LOW_VALUE.search(labels) and not sport_result:
+            light = False
+            hard |= bool(HARD_NEWS.search(labels))
+    if hard:
+        reasons.append((1.6, "Hard nieuws"))
+    if light:
+        reasons.append((-1.2, "Licht nieuws of servicebericht"))
+    return sum(points for points, _ in reasons), reasons
+
+
 def score_story(articles, profile, subscribed, now, *, patterns=None):
     """{"score", "reasons", "muted"} for a story; ``articles`` all share one story_key.
 
@@ -166,33 +204,23 @@ def score_story(articles, profile, subscribed, now, *, patterns=None):
     weights = (profile.weights if profile else None) or {}
     interests = (profile.interests if profile else None) or []
     muted_terms = (profile.muted if profile else None) or []
-    names = story_names(articles)
     haystack = story_haystack(articles)
-    reasons = []  # (points, text)
-    total = 0.0
-
-    count = len(names)
-    if count >= 2:
-        points = 1.2 * math.log2(count)
-        total += points
-        reasons.append((points, f"Bij {count} kranten"))
+    total, reasons = news_value(articles)
+    interest_points = 0.0
 
     matched = [term for term in interests if term_matches(term, haystack)]
     if matched:
-        points = 1.8 + 0.6 * (min(len(matched), 3) - 1)
-        total += points
-        reasons.append((points, "Past bij: " + ", ".join(matched[:3])))
+        interest_points = 1.8 + 0.6 * (min(len(matched), 3) - 1)
+        reasons.append((interest_points, "Past bij: " + ", ".join(matched[:3])))
     muted = any(term_matches(term, haystack) for term in muted_terms)
 
     source_weight = max(
         (weights.get(source_key(a.source_id), 0.0) for a in articles if a.source_id), default=0.0
     )
-    total += 0.5 * source_weight
     if source_weight >= 1.0:
         reasons.append((0.5 * source_weight, "Van een bron die je vaak leest"))
     section = (lead.section or "").strip()
     section_weight = weights.get(section_key(section), 0.0) if section else 0.0
-    total += 0.4 * section_weight
     if section_weight >= 0.8:
         reasons.append((0.4 * section_weight, f"Je leest vaak {section}"))
     topic_weights = sorted(
@@ -205,13 +233,15 @@ def score_story(articles, profile, subscribed, now, *, patterns=None):
     )
     positive = [tw for tw in topic_weights if tw[0] > 0][:3]
     negative = sum(w for w, _ in topic_weights if w < 0)
-    topic_points = 0.35 * sum(w for w, _ in positive) + 0.35 * negative
-    total += topic_points
+    learned_points = (
+        0.5 * source_weight + 0.4 * section_weight + 0.35 * (sum(w for w, _ in positive) + negative)
+    )
     multiplier, less_reasons = reduction(articles, weights)
     pattern_bonus, pattern_reason, pattern_terms = pattern_match(
         articles, patterns if not less_reasons else None, weights, muted_terms
     )
-    total += pattern_bonus
+    personal = interest_points + min(MAX_LEARNED_BONUS, learned_points + pattern_bonus)
+    total += min(MAX_PERSONAL_BONUS, personal)
     if pattern_reason:
         reasons.append((pattern_bonus, pattern_reason))
     if positive and positive[0][0] >= 0.55 and fold(positive[0][1]).strip() not in pattern_terms:
@@ -245,10 +275,12 @@ def score_story(articles, profile, subscribed, now, *, patterns=None):
     value = max(0.1, 1.0 + total) * decay * multiplier
     if muted:
         value *= 0.05
-    reasons.sort(key=lambda r: r[0], reverse=True)
+    reasons.sort(key=lambda r: abs(r[0]), reverse=True)
     return {
         "score": round(value, 4),
-        "reasons": (less_reasons + [text for points, text in reasons if points >= 0.3])[:3],
+        "reasons": (
+            less_reasons + [text for points, text in reasons if abs(points) >= 0.3]
+        )[:3],
         "muted": muted,
     }
 
