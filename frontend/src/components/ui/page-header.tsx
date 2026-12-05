@@ -6,14 +6,16 @@ export function PageHeader({
   description,
   lead,
   actions,
+  className,
 }: {
   title: string;
+  className?: string;
   description?: string;
   lead?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
-    <header className="page-header">
+    <header className={className ? `page-header ${className}` : "page-header"}>
       <div className="page-header-row">
         <div className="page-header-text">
           <h1>{title}</h1>

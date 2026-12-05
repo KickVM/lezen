@@ -55,12 +55,12 @@ in de eigen krantenapp of browser:
 - Brengt ook een leesbare krant (NOS, FD, …) hetzelfde verhaal, dan wordt die de hoofdbron en
   opent het artikel in Lezen. In *Per krant → Volkskrant* blijft de Volkskrant de kop, maar de
   knop wordt *Lezen via NOS*.
-- Anders staat op de kaart **Open in {krant}** met het label *Opent in eigen app*. Kop en knop zijn
-  gewone links (`target="_blank"`), zodat iOS de krantenapp via Universal Links kan openen;
-  Lezen onthoudt wel dat je het artikel opende.
+- Anders is de kop van de kaart een gewone link (`target="_blank"`) met een klein pijltje in de
+  metaregel, en heet de eerste optie in het "…"-menu **Open in {krant}**. Zo kan iOS de krantenapp
+  via Universal Links openen; Lezen onthoudt wel dat je het artikel opende.
 - *Kies krant* markeert bronnen die extern openen met *Opent in app/browser*.
-- In Teletekst leest je eerst het korte stuk; de hoofdknop is *Volledig artikel*
-  (eventueel met de krant erbij) of *Open in app ({krant})*.
+- In Teletekst lees je eerst het korte stuk; daaronder staat *> Volledig artikel*
+  (eventueel met de krant erbij) of *> Open in {krant}*, en de cyaan fastext-knop *Artikel*.
 - Een volledig opgehaald (gratis) artikel geldt als leesbaar. Een extern artikel dat toch in het
   leesvenster opent, toont een knop *Open in {krant}-app / site* en geen *Volledige tekst ophalen*.
 
@@ -128,8 +128,9 @@ hele cluster uit zulke stukken bestaat. Dit werkt met herkenbare woorden en rubr
 
 De persoonlijke bonus is maximaal +3,6 punten. Geleerde voorkeuren en leespatronen dragen
 samen maximaal +1,4 bij, zodat expliciete interesses bij vergelijkbaar nieuws de doorslag
-kunnen geven. De score halveert na 16 uur, of na 22 uur bij achtergrondstukken. Elk artikel
-toont de belangrijkste redenen:
+kunnen geven. De score halveert na 16 uur, of na 22 uur bij achtergrondstukken. De backend
+levert per artikel de belangrijkste redenen (`reasons`). De lijst toont ze niet meer, zodat de
+kaarten rustig blijven; ze staan in het API-antwoord en dienen voor controle en tests:
 
 | Reden | Wanneer |
 | --- | --- |
@@ -144,7 +145,7 @@ toont de belangrijkste redenen:
 | *Achtergrond of analyse* | Opinie, analyse, interview, verdieping en dergelijke secties |
 | *Uit je abonnement* | De bron heeft *Ik heb een abonnement* |
 | *Net verschenen* | Minder dan twee uur oud |
-| *Minder over inflatie* / *Minder van deze bron* | Een keuze via de duim omlaag verlaagt de score |
+| *Minder over inflatie* / *Minder van deze bron* | Een keuze via Minder hiervan verlaagt de score; de kaart wordt dan licht gedimd, zonder label |
 
 **Leren**: openen, *Later lezen* en *Markeer gelezen* tellen positief mee voor de bron, de sectie
 en de onderwerpen van het artikel. De uitleg noemt die voorkeur pas bij herhaling.
@@ -154,8 +155,7 @@ namen, plaatsen en conflicten krijgen voorrang. Bij een kop over bewakers bij ee
 in Gaza verschijnen bijvoorbeeld *Gaza* en *Israël*. Je kunt ook *Dit verhaal*, *Deze bron*
 of een beschikbare sectie kiezen. Bij elke herhaalde keuze wordt de score verder verlaagd
 tot een ondergrens. Voor jou zet passende artikelen lager. De selectie kan daardoor andere
-verhalen opnemen. Nieuwste en Per krant houden de volgorde op datum en tonen de reden
-bij het artikel. Met **Ongedaan maken** herstel je het gewicht van vóór de laatste klik.
+verhalen opnemen. Nieuwste en Per krant houden de volgorde op datum en dimmen het artikel licht. Met **Ongedaan maken** herstel je het gewicht van vóór de laatste klik.
 Onder **Wat Lezen heeft geleerd** in Instellingen kun je voorkeuren één voor één of
 allemaal vergeten.
 
@@ -227,12 +227,28 @@ alleen de belangrijkste koppen van nu, met per verhaal een kort, beknopt stuk te
 - **Samenvatting** (`teletext_brief` in `reading/teletext.py`): maximaal ongeveer 360 tekens en vier
   zinnen, afgekapt op een zinsgrens. Bron: de intro van de feed, anders de intro van een andere
   krant over hetzelfde verhaal, anders de eerste alinea's van de volledige tekst.
-- **Pagina 101** heeft een kopbalk (`101 TELETEKST`, datum en tijd, aantal berichten) en een
-  schakelaar tussen **Koppen (101)** en **Kort nieuws**. **Pagina 102-116** toont de kop, de
-  samenvatting, de bronnen en het belang, met **Volledig artikel** (de gewone leesdialoog), Later
-  lezen en Gelezen, en een bladerbalk (101 Overzicht, Vorige, Volgende; pijl links/rechts en Escape).
-- Eigen kleurtokens `--tt-*` in `globals.css`: donker met gele koppen en cyaan paginanummers, licht
-  met een donkerblauwe kopbalk en blauwe paginanummers.
+- **Scherm**: altijd zwart, ook in het lichte thema, met de klassieke teletekstkleuren wit, geel,
+  cyaan, groen, magenta, rood en blauw (tokens `--tt-*` in `globals.css`, één set voor alle thema's).
+  Lettertype **Bedstead** (publiek domein, een vrije versie van de SAA5050-teletekstletter), zelf
+  gehost als `public/fonts/bedstead.woff2` met licentietekst ernaast; elk teken is 0,6 em breed.
+  Het scherm is een container (`container-type: inline-size`) en rekent de lettergrootte uit als
+  `100cqi / 40 / 0,6`: precies 40 kolommen, op 390 px 16,25 px per teken. Op de telefoon loopt het
+  scherm van rand tot rand en is de hele pagina zwart.
+- **Kopregel**: `P101  Teletekst        za 05 dec 15:42` in wit en geel. Het paginanummer is een
+  invoerveld (`inputmode="numeric"`, minstens 16 px zodat iOS niet inzoomt): typ drie cijfers en
+  Lezen springt erheen; een onbekende pagina geeft *Pagina 199 bestaat niet.* in rood. Daaronder
+  een blauwe balk met gele tekst (*NIEUWS* of de sectie) en rechts het aantal berichten of `3/15`.
+- **Pagina 101**: elke kop als regel van 40 tekens met stippels naar het paginanummer
+  (` Kabinet valt over asielwet.........104 `), hooguit twee regels per kop
+  (`teletextIndexLines` in `lib/reading.ts`). Gelezen koppen staan in cyaan.
+- **Pagina 102-116**: de kop in geel, de korte samenvatting in wit, *Bron: …* in cyaan en de acties
+  *> Volledig artikel* (groen, de gewone leesdialoog), *> Later lezen* (magenta) en
+  *> Markeer gelezen* (cyaan). Redenen staan er niet meer bij.
+- **Fastext**: onderaan rood *Vorige*, groen *Volgende*, geel *Index* (101) en cyaan *Nieuws* (op 101,
+  naar 102) of *Artikel* (op een verhaal). Bladeren loopt rond: na de laatste pagina komt 101.
+- **Bediening**: cijfertoetsen typen een paginanummer, pijl links/rechts bladert, Escape gaat naar 101;
+  op de telefoon veeg je naar links (volgende) of rechts (vorige). Alle regels en knoppen zijn
+  minstens 44 px hoog.
 
 ### Telefoon (iPhone, website en PWA)
 
@@ -240,23 +256,76 @@ De telefoonweergave geldt tot 720 px breed en is ontworpen voor een iPhone 13 (3
 
 - **Navigatie**: een vaste ondernavigatie onderaan met de zes leesweergaven Voor jou, Teletekst,
   Nieuwste, Per krant, Later lezen en Gelezen (`components/mobile-nav.tsx`, logica in
-  `lib/navigation.ts`). De kop toont merk, een Instellingen-knop (44 × 44, `aria-label`) en een
-  menu (Instellingen, thema en uitloggen). Op een computer staan Lezen, Teletekst en Instellingen
+  `lib/navigation.ts`). De balk hangt via een portal direct onder `<body>` met
+  `position: fixed; inset-inline: 0; bottom: 0` en `env(safe-area-inset-bottom)` als opvulling. Het
+  document scrolt zelf: `html` en `body` hebben geen `overflow`, vaste hoogte of `transform` (zie
+  *Ondernavigatie op iOS* hieronder). Bij een open schermtoetsenbord of een ingezoomde pagina
+  (`visualViewport`, `navShouldHide`) verdwijnt de balk even. De kop toont merk, een vergrootglas
+  en een verversknop (via de plek `HEADER_SLOT_ID`), een Instellingen-knop (44 × 44,
+  `aria-label`) en een menu (Instellingen, thema en uitloggen). Op een computer staan Lezen, Teletekst en Instellingen
   in de kop en blijft de weergavebalk met alle zes weergaven bestaan.
 - **Veilige randen**: het viewport heeft `viewport-fit=cover`; de kop, ondernavigatie, leesweergave en
   het inlogscherm houden rekening met `env(safe-area-inset-*)` (de variabelen `--safe-*` in
-  `globals.css`). Hoogtes gebruiken `100dvh`, zodat de Safari-adresbalk niets afknipt.
+  `globals.css`). De leesweergave gebruikt `100dvh`, zodat de Safari-adresbalk niets afknipt; de
+  pagina zelf niet.
 - **Aanraken**: knoppen, links en invoer zijn minstens 44 px hoog (`--tap`), invoervelden hebben
   16 px lettergrootte (anders zoomt iOS in) en acties hebben 8 px ruimte ertussen.
-- **Lijst**: per artikel staat "Lezen" links en staan Later lezen, Gelezen en Minder hiervan rechts als
-  iconen. Bij Per krant schuift de bronkeuze zijwaarts in een eigen rij. "Ongedaan maken" staat als
-  melding boven de ondernavigatie, ook als je ver naar beneden bent gescrold.
+- **Lijst** (Voor jou, Nieuwste, Per krant, Later lezen, Gelezen): compacte rijen zoals in een
+  nieuwsapp, gescheiden door dunne lijnen. Elke rij heeft de titel (2 regels, 17 px, halfvet), een
+  metaregel met alleen bron en tijd (*NOS · 14:32*, `shortTime`) en bij meer kranten een klein *+4*
+  (`otherSourceCount`), en rechts een vierkante foto van 72 px. Op een breed scherm komt er één regel
+  intro bij. Bovenaan Voor jou staat één hoofdverhaal met een brede foto (niet bij zoeken). De hele
+  rij opent het artikel; het kleine "…" (aanraakvlak 44 × 44 via `::before`) opent een onderblad met
+  Lezen of Open in {krant}, Kies krant, Later lezen, Markeer als gelezen en Minder hiervan. Er staan
+  geen uitleglabels meer op de kaart; een afgezwakt artikel (`isReduced`) is licht gedimd. Geen
+  dubbele kop: op de telefoon is de paginatitel alleen voor schermlezers, het zoekveld klapt open
+  via het vergrootglas en *Nu verversen* is een icoon in de kop. Bij Per krant schuift de bronkeuze
+  zijwaarts in een eigen rij. "Ongedaan maken" staat als melding boven de ondernavigatie.
 - **Leesweergave**: een scherm vol met vaste kop en een vaste onderbalk (**Terug**, Later lezen,
   Gelezen) binnen duimbereik; tekst 18 px met regelafstand 1,65 (circa 38 tekens per regel).
   Keuzemenu's (Minder hiervan, Kies krant) komen als onderblad omhoog.
 - **Past in het scherm**: geen horizontale scroll. Lange woorden en URL's breken af; afbeeldingen,
   tabellen, `pre`/code en embeds blijven binnen de kolom of scrollen in hun eigen blok.
-  `body` heeft `overflow-x: clip` als vangnet.
+  `.app-main` heeft `overflow-x: clip` als vangnet (niet `body`, zie hieronder).
+
+#### Ondernavigatie op iOS
+
+Melding: op de iPhone schoof de ondernavigatie tijdens het scrollen naar het midden van het
+scherm. Waarschijnlijke oorzaak in de code (Playwright kan het iOS-gedrag niet nabootsen, zie
+onder): `body` had `overflow-x: clip` en `min-height: 100dvh`. Overflow op
+`body` gaat in WebKit over naar het viewport, waardoor Safari het viewport als zijwaarts
+afgekapte scrollcontainer behandelt; samen met de hoogte in `dvh` (die tijdens het scrollen
+meebeweegt met de inklappende adresbalk) en de bekende iOS-fout waarbij `visualViewport.offsetTop`
+na het sluiten van het toetsenbord niet terugspringt, raakt een `position: fixed`-balk los van de
+onderrand. De balk zat bovendien binnen `.app-shell` in plaats van direct onder `body`.
+Oplossing: geen `overflow`, hoogte of `transform` op `html`/`body` (vangnet naar `.app-main`), de
+balk via een portal direct onder `body`, `bottom: 0` met `env(safe-area-inset-bottom)`, geen
+`-webkit-overflow-scrolling`, en de balk verbergen zolang het toetsenbord open is of de pagina is
+ingezoomd. Playwright WebKit kan de inklappende Safari-balk en het schermtoetsenbord niet
+nabootsen; de meting controleert dat de balk op elke scrollpositie onderaan blijft en direct onder
+`body` hangt. Controleer na uitrol ook op een echte iPhone.
+
+#### Telefoonmeting
+
+`frontend/scripts/measure-mobile.mjs` meet in Playwright WebKit met het profiel *iPhone 13*
+(390 × 664 zichtbaar in Safari) en daarna op 390 × 844 (beginschermapp): horizontale overloop,
+kaarten in de eerste viewport, de positie van de ondernavigatie bij 0, 25, 50, 75 en 100% scrollen,
+en de Teletekst-weergave (40 kolommen, zwart, aanraakdoelen, springen naar 104 en pijl rechts).
+`frontend/scripts/mock-backend.mjs` is een nagemaakte backend met verzonnen artikelen.
+
+```bash
+cd frontend && npm run build
+node scripts/mock-backend.mjs &                       # nagemaakte API op 127.0.0.1:8000
+BACKEND_INTERNAL_URL=http://127.0.0.1:8000 npx next start -p 3100 -H 127.0.0.1 &
+mkdir -p /tmp/lezen-meting
+docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -e BASE_URL=http://127.0.0.1:3100 -v "$PWD/scripts:/scripts:ro" -v /tmp/lezen-meting:/out \
+  mcr.microsoft.com/playwright:v1.49.1-jammy sh -c \
+  'mkdir -p /tmp/pw && cd /tmp/pw && npm i -s playwright@1.49.1 >/dev/null && cp /scripts/measure-mobile.mjs . && node measure-mobile.mjs'
+```
+
+De rewrite naar de backend wordt bij `next build` vastgelegd; de standaard is `127.0.0.1:8000`,
+dus de nagemaakte backend luistert daar. Stop daarna beide processen.
 
 Controleer bij wijzigingen aan de opmaak op 390 × 844 (WebKit, iPhone 13), 375 × 667 en 360 × 800 dat
 `document.documentElement.scrollWidth <= window.innerWidth` geldt op `/inloggen`, `/`

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { LogOut, Newspaper, Settings, Tv, type LucideIcon } from "lucide-react";
 import { Suspense, type ReactNode } from "react";
-import { headerLinks, SETTINGS_HREF } from "@/lib/navigation";
+import { HEADER_SLOT_ID, headerLinks, SETTINGS_HREF } from "@/lib/navigation";
 import { logout } from "@/lib/session";
 import { MobileNav } from "./mobile-nav";
 import { ThemeToggle } from "./theme-toggle";
@@ -40,7 +40,9 @@ function HeaderNav() {
 /**
  * Rustige kop met navigatie, thema en gebruiker rond de paginainhoud. Op de
  * telefoon vervangt een vaste ondernavigatie de navigatie in de kop, staat
- * Instellingen als knop rechtsboven en zitten thema en uitloggen in het menu.
+ * Instellingen als knop rechtsboven en zitten thema en uitloggen in het menu. Pagina's kunnen
+ * kleine acties (zoeken, verversen) in de kop zetten via de plek HEADER_SLOT_ID. De ondernavigatie
+ * zelf hangt via een portal direct onder <body>.
  */
 export function AppShell({ userName, children }: { userName: string; children: ReactNode }) {
   const pathname = usePathname();
@@ -67,6 +69,7 @@ export function AppShell({ userName, children }: { userName: string; children: R
               <LogOut size={15} aria-hidden="true" /> Uitloggen
             </button>
           </div>
+          <div className="app-header-slot" id={HEADER_SLOT_ID} />
           <Link
             className="app-settings-link icon-button"
             href={SETTINGS_HREF}

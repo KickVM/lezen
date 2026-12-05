@@ -1,0 +1,9 @@
+Bedstead (https://bjh21.me.uk/bedstead/) door Ben Harris, versie 3.261.
+
+Het programma dat Bedstead maakt en alle nieuw ontworpen tekens zijn door de maker in het
+publieke domein geplaatst. Het oorspronkelijke SAA5050-bitmaplettertype is volgens de maker
+in het Verenigd Koninkrijk in wezen publiek domein (Copyright, Designs and Patents Act 1988,
+sectie 55 en schedule 1 paragraaf 14(5)).
+
+bedstead.woff2 is een subset (Latijn, leestekens en euroteken) van bedstead.otf, omgezet naar
+WOFF2 met fontTools. Lezen gebruikt het voor de Teletekst-weergave.

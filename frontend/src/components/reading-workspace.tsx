@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   BookmarkCheck,
@@ -8,6 +9,7 @@ import {
   Check,
   Clock,
   ExternalLink,
+  MoreHorizontal,
   Newspaper,
   RefreshCw,
   Search,
@@ -15,6 +17,7 @@ import {
   ThumbsDown,
   Tv,
   Undo2,
+  X,
 } from "lucide-react";
 import { api, send } from "@/lib/api";
 import { useListState, useScrollMemory } from "@/lib/use-list-state";
@@ -25,14 +28,16 @@ import {
   applyAction,
   choiceSections,
   isReadingView,
+  isReduced,
   isScrollable,
+  otherSourceCount,
   preferredTarget,
   reachedArticleEnd,
   resolveChoice,
   shouldAutoMarkRead,
   SHORT_READ_MS,
+  shortTime,
   sourceChoices,
-  sourceLine,
   storyLinks,
   staysInView,
   type ArticleBlock,
@@ -52,6 +57,7 @@ import { PageHeader } from "./ui/page-header";
 import { EmptyState } from "./ui/empty-state";
 import { Dialog } from "./ui/dialog";
 import { TeletextView } from "./teletext-view";
+import { HEADER_SLOT_ID } from "@/lib/navigation";
 
 const PAGE = 30;
 const errorText = (e: unknown) =>
@@ -81,6 +87,17 @@ function articlesAddress(view: ReadingView, query: string, sourceIds: string[], 
   return `/reading/articles?${params}`;
 }
 
+function viewLabel(view: ReadingView): string {
+  return READING_VIEWS.find(([id]) => id === view)?.[1] ?? "Lezen";
+}
+
+/** Zet kleine acties (zoeken, verversen) in de kop van de app; alleen zichtbaar op de telefoon. */
+function HeaderActions({ children }: { children: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setSlot(document.getElementById(HEADER_SLOT_ID)), []);
+  return slot ? createPortal(children, slot) : null;
+}
+
 /** The server answers a state change with the plain story; keep what the list view added. */
 function keepRanking(saved: Story, story: Story): Story {
   return {
@@ -107,7 +124,9 @@ export function ReadingWorkspace() {
     [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null),
     [refreshing, setRefreshing] = useState(false),
     [readerId, setReaderId] = useState<string | null>(null),
+    [searchOpen, setSearchOpen] = useState(false),
     [reload, setReload] = useState(0);
+  const searchRef = useRef<HTMLInputElement>(null);
   useScrollMemory("lezen", !loading);
   const choices = useMemo(() => sourceChoices(sources, catalog), [sources, catalog]);
   const selection = useMemo(
@@ -292,17 +311,13 @@ export function ReadingWorkspace() {
   }
 
   const items = data?.items ?? [];
-  const total = data?.total ?? 0;
+  const showSearch = searchOpen || Boolean(search);
   const noSources = data ? !data.has_sources : !sources.length && !loading;
   return (
     <>
       <PageHeader
-        title="Lezen"
-        description={
-          view === "teletext"
-            ? "De belangrijkste koppen van nu, kort en beknopt, op de Teletekst-manier."
-            : "Artikelen van je kranten en nieuwsbrieven, de interessantste bovenaan."
-        }
+        className="reading-header"
+        title={viewLabel(view)}
         lead={
           <nav className="desk-navigation reading-views" aria-label="Weergaven van Lezen">
             {READING_VIEWS.map(([id, label]) => {
@@ -324,34 +339,70 @@ export function ReadingWorkspace() {
           </nav>
         }
         actions={
-          <>
-            <button
-              className="desk-secondary"
-              onClick={() => void refresh()}
-              disabled={refreshing || noSources}
-            >
-              <RefreshCw size={15} className={refreshing ? "spin" : ""} aria-hidden="true" />
-              {refreshing ? "Verversen…" : "Nu verversen"}
-            </button>
-          </>
+          <button
+            className="desk-secondary"
+            onClick={() => void refresh()}
+            disabled={refreshing || noSources}
+          >
+            <RefreshCw size={15} className={refreshing ? "spin" : ""} aria-hidden="true" />
+            {refreshing ? "Verversen…" : "Nu verversen"}
+          </button>
         }
       />
-      <div className="reading-page">
-        <div className="reading-toolbar">
-          <label className="reading-search">
-            <Search size={16} aria-hidden="true" />
-            <span className="sr-only">Zoeken in artikelen</span>
-            <input
-              type="search"
-              value={search}
-              placeholder="Zoek op titel, krant of sectie"
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
-          {data?.updated_at && (
-            <span className="muted reading-updated">Bijgewerkt {ago(data.updated_at)}</span>
-          )}
-        </div>
+      <HeaderActions>
+        {view !== "teletext" && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={showSearch ? "Zoeken sluiten" : "Zoeken"}
+            aria-expanded={showSearch}
+            aria-controls="lezen-zoeken"
+            onClick={() => {
+              if (showSearch) {
+                setSearch("");
+                setSearchOpen(false);
+              } else {
+                setSearchOpen(true);
+                setTimeout(() => searchRef.current?.focus(), 0);
+              }
+            }}
+          >
+            {showSearch ? <X size={20} aria-hidden="true" /> : <Search size={20} aria-hidden="true" />}
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={
+            refreshing
+              ? "Verversen…"
+              : `Nu verversen${data?.updated_at ? `, bijgewerkt ${ago(data.updated_at)}` : ""}`
+          }
+          onClick={() => void refresh()}
+          disabled={refreshing || noSources}
+        >
+          <RefreshCw size={20} className={refreshing ? "spin" : ""} aria-hidden="true" />
+        </button>
+      </HeaderActions>
+      <div className={`reading-page${view === "teletext" ? " is-teletext" : ""}`}>
+        {view !== "teletext" && (
+          <div className="reading-toolbar" id="lezen-zoeken" data-open={showSearch || undefined}>
+            <label className="reading-search">
+              <Search size={16} aria-hidden="true" />
+              <span className="sr-only">Zoeken in artikelen</span>
+              <input
+                ref={searchRef}
+                type="search"
+                value={search}
+                placeholder="Zoek op titel, krant of sectie"
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            {data?.updated_at && (
+              <span className="muted reading-updated">Bijgewerkt {ago(data.updated_at)}</span>
+            )}
+          </div>
+        )}
         {view === "sources" && choices.length > 0 && selection && (
           <>
             <div className="reading-chips" role="group" aria-label="Kies een krant">
@@ -426,13 +477,7 @@ export function ReadingWorkspace() {
           />
         ) : (
           <>
-            {view !== "teletext" && items.length > 0 && (
-              <p className="muted reading-count">
-                {total === 1 ? "1 verhaal" : `${total} verhalen`}
-                {view === "foryou" && " geselecteerd"}
-              </p>
-            )}
-            {items.length === 0 ? null : view === "teletext" ? (
+            {view === "teletext" ? (
               <TeletextView
                 items={items}
                 readerOpen={readerId !== null}
@@ -440,19 +485,20 @@ export function ReadingWorkspace() {
                 onAction={(story, action) => void act(story, action)}
               />
             ) : (
-            <ol className="reading-list" aria-busy={loading}>
-              {items.map((story) => (
-                <li key={story.id}>
-                  <StoryCard
-                    story={story}
-                    view={view}
-                    onOpen={(articleId) => openReader(story, articleId)}
-                    onAction={(action, undo, opened) => void act(story, action, undo, opened)}
-                    onLess={(target) => void less(story, target)}
-                  />
-                </li>
-              ))}
-            </ol>
+              <ol className="reading-list" aria-busy={loading} aria-label={viewLabel(view)}>
+                {items.map((story, position) => (
+                  <li key={story.id}>
+                    <StoryCard
+                      story={story}
+                      view={view}
+                      lead={view === "foryou" && position === 0 && !query && Boolean(story.image_url)}
+                      onOpen={(articleId) => openReader(story, articleId)}
+                      onAction={(action, undo, opened) => void act(story, action, undo, opened)}
+                      onLess={(target) => void less(story, target)}
+                    />
+                  </li>
+                ))}
+              </ol>
             )}
             {view !== "foryou" && view !== "teletext" && data && data.items.length < data.total && (
               <button
@@ -538,169 +584,170 @@ function SourceHeader({
   );
 }
 
+type CardMenu = "actions" | "choose" | "less";
+
+/**
+ * Compacte rij zoals in een nieuwsapp: titel (twee regels), metaregel met bron, tijd en "+4" voor
+ * andere bronnen, en rechts een kleine vierkante foto. Bovenaan Voor jou staat één hoofdverhaal met
+ * een brede foto. De hele rij opent het artikel; later lezen, gelezen, kies krant en minder hiervan
+ * zitten in het "…"-menu. Redenen van de rangschikking staan niet meer op de kaart.
+ */
 function StoryCard({
   story,
   view,
+  lead = false,
   onOpen,
   onAction,
   onLess,
 }: {
   story: Story;
   view: ReadingView;
+  lead?: boolean;
   onOpen: (articleId?: string) => void;
   onAction: (action: StoryAction, undo?: StoryAction, openedArticleId?: string) => void;
   onLess: (choice: LessChoice) => void;
 }) {
   const links = storyLinks(story.sources);
-  const [choosing, setChoosing] = useState(false);
+  const [menu, setMenu] = useState<CardMenu | null>(null);
   const titleId = `story-${story.id}`;
   const target = preferredTarget(story);
   const readerTarget = target.mode === "reader" ? target : null;
   const appName = appLabel(target.sourceName);
   const choose = links.length > 1;
-  const others = story.sources.length - 1;
-  const sources = view === "foryou" && others > 0
-    ? `${story.source_name} · ${others} andere ${others === 1 ? "bron" : "bronnen"}`
-    : sourceLine(story);
+  const others = otherSourceCount(story);
+  const classes = [
+    "story",
+    lead && "is-lead",
+    story.read && view !== "read" && "is-read",
+    isReduced(story) && "is-reduced",
+  ].filter(Boolean).join(" ");
+  const close = () => setMenu(null);
   return (
-    <article
-      className={`reading-card ${story.read && view !== "read" ? "is-read" : ""}`.trim()}
-      aria-labelledby={titleId}
-    >
-      {story.image_url && <CardThumb src={story.image_url} />}
-      <div className="reading-card-body">
-        <p className="reading-meta">
-          <span className="reading-source">{sources}</span>
-          <span aria-hidden="true">·</span>
-          <time dateTime={story.published_at}>{ago(story.published_at)}</time>
-          {story.section && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{story.section}</span>
-            </>
-          )}
-        </p>
-        <h3 id={titleId} className="reading-title">
+    <article className={classes} aria-labelledby={titleId}>
+      {story.image_url && <CardThumb src={story.image_url} lead={lead} />}
+      <div className="story-body">
+        <h3 id={titleId} className="story-title">
           {target.mode === "external" ? (
-            <a href={target.url} target="_blank" rel="noopener noreferrer"
+            <a className="story-link" href={target.url} target="_blank" rel="noopener noreferrer"
               onClick={() => onAction("open")}>
               {story.title}
-              <ExternalLink size={14} role="img" aria-label={`Opent in de app of browser van ${appName}`} />
+              <span className="sr-only"> (opent in de app of browser van {appName})</span>
             </a>
           ) : (
-            <button type="button" aria-haspopup="dialog" onClick={() => onOpen(target.articleId)}>
+            <button type="button" className="story-link" aria-haspopup="dialog"
+              onClick={() => onOpen(target.articleId)}>
               {story.title}
             </button>
           )}
         </h3>
-        {story.summary && <p className="reading-intro">{story.summary}</p>}
-        {story.reasons.length > 0 && (
-          <ul className="reading-reasons" aria-label="Waarom je dit op deze plek ziet">
-            {story.reasons.map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
-        )}
-        {target.mode === "external" && (
-          <p className="reading-external">
-            <ExternalLink size={13} aria-hidden="true" /> Opent in eigen app
-          </p>
-        )}
-        <div className="reading-actions">
-          {target.mode === "external" ? (
-            <a className="desk-secondary reading-open-app" href={target.url} target="_blank"
-              rel="noopener noreferrer" onClick={() => onAction("open")}>
-              <ExternalLink size={15} aria-hidden="true" /> Open in {appName}
-            </a>
-          ) : readerTarget?.viaOther ? (
-            <>
-              <button type="button" className="desk-secondary" aria-haspopup="dialog"
-                onClick={() => onOpen(readerTarget.articleId)}>
-                Lezen via {readerTarget.sourceName}
-              </button>
-              {choose && (
-                <button type="button" className="desk-secondary" aria-haspopup="dialog"
-                  aria-label="Kies krant" onClick={() => setChoosing(true)}>
-                  <Newspaper size={15} aria-hidden="true" />
-                  <span className="reading-action-label">Kies krant</span>
+        {story.summary && <p className="story-intro">{story.summary}</p>}
+        <p className="story-meta">
+          <span className="story-source">{story.source_name}</span>
+          <span aria-hidden="true"> · </span>
+          <time dateTime={story.published_at}>{shortTime(story.published_at)}</time>
+          {others > 0 && (
+            <span className="story-others">
+              <span aria-hidden="true">+{others}</span>
+              <span className="sr-only">, en {others === 1 ? "1 andere bron" : `${others} andere bronnen`}</span>
+            </span>
+          )}
+          {target.mode === "external" && <ExternalLink className="story-external" size={12} aria-hidden="true" />}
+          <button type="button" className="story-more" aria-haspopup="dialog"
+            aria-label={`Opties voor ${story.title}`} onClick={() => setMenu("actions")}>
+            <MoreHorizontal size={18} aria-hidden="true" />
+          </button>
+        </p>
+      </div>
+      {menu === "actions" && (
+        <Dialog title="Opties" close={close} className="reading-choice-dialog">
+          <ul className="reading-choice-list">
+            <li>
+              {target.mode === "external" ? (
+                <a href={target.url} target="_blank" rel="noopener noreferrer"
+                  onClick={() => { close(); onAction("open"); }}>
+                  <span>Open in {appName}<small>Opent in de app of browser van de krant</small></span>
+                  <ExternalLink size={16} aria-hidden="true" />
+                </a>
+              ) : (
+                <button type="button" onClick={() => { close(); onOpen(readerTarget?.articleId); }}>
+                  <span>{readerTarget?.viaOther ? `Lezen via ${readerTarget.sourceName}` : "Lezen"}</span>
                 </button>
               )}
-            </>
-          ) : choose ? (
-            <button type="button" className="desk-secondary" aria-haspopup="dialog"
-              onClick={() => setChoosing(true)}>
-              Kies krant <Newspaper size={15} aria-hidden="true" />
-            </button>
-          ) : (
-            <button type="button" className="desk-secondary" aria-haspopup="dialog"
-              onClick={() => onOpen(readerTarget?.articleId)}>
-              Lezen
-            </button>
-          )}
-          <button
-            className="desk-secondary"
-            aria-pressed={story.saved}
-            aria-label="Later lezen"
-            onClick={() =>
-              story.saved ? onAction("unsave", "save") : onAction("save", "unsave")
-            }
-          >
-            {story.saved ? (
-              <BookmarkCheck size={15} aria-hidden="true" />
-            ) : (
-              <BookmarkPlus size={15} aria-hidden="true" />
+            </li>
+            {choose && (
+              <li>
+                <button type="button" onClick={() => setMenu("choose")}>
+                  <span>Kies krant<small>{links.length} kranten hebben dit verhaal</small></span>
+                  <Newspaper size={16} aria-hidden="true" />
+                </button>
+              </li>
             )}
-            <span className="reading-action-label">
-              {story.saved ? "Bewaard" : "Later lezen"}
-            </span>
-          </button>
-          <button
-            className="desk-secondary"
-            aria-pressed={story.read}
-            aria-label="Gelezen"
-            onClick={() => (story.read ? onAction("unread") : onAction("read", "unread"))}
-          >
-            <Check size={15} aria-hidden="true" />
-            <span className="reading-action-label">
-              {story.read ? "Gelezen" : "Markeer gelezen"}
-            </span>
-          </button>
-          <LessMenu story={story} onLess={onLess} />
-        </div>
-        {choosing && (
-          <Dialog title="Open bij een krant" close={() => setChoosing(false)}
-            className="reading-choice-dialog">
-            <ul className="reading-choice-list">
-              {links.map((source) => (
-                <li key={source.url}>
-                  {source.opens_externally ? (
-                    <a href={source.url} target="_blank" rel="noopener noreferrer"
-                      onClick={() => {
-                        setChoosing(false);
-                        onAction("open", undefined, source.article_id);
-                      }}>
-                      <span>
-                        {source.name}
-                        <small className="reading-choice-external">
-                          <ExternalLink size={12} aria-hidden="true" /> Opent in app/browser
-                        </small>
-                      </span>
-                      <ExternalLink size={16} aria-hidden="true" />
-                    </a>
-                  ) : (
-                    <button type="button" onClick={() => {
-                      setChoosing(false);
-                      onOpen(source.article_id);
+            <li>
+              <button type="button" onClick={() => {
+                close();
+                if (story.saved) onAction("unsave", "save");
+                else onAction("save", "unsave");
+              }}>
+                <span>{story.saved ? "Uit Later lezen halen" : "Later lezen"}</span>
+                {story.saved ? <BookmarkCheck size={16} aria-hidden="true" /> : <BookmarkPlus size={16} aria-hidden="true" />}
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => {
+                close();
+                if (story.read) onAction("unread");
+                else onAction("read", "unread");
+              }}>
+                <span>{story.read ? "Markeer als ongelezen" : "Markeer als gelezen"}</span>
+                <Check size={16} aria-hidden="true" />
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => setMenu("less")}>
+                <span>Minder hiervan</span>
+                <ThumbsDown size={16} aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+        </Dialog>
+      )}
+      {menu === "less" && (
+        <Dialog title="Minder hiervan" close={close} className="reading-choice-dialog">
+          <LessOptions story={story} onLess={(choice) => { close(); onLess(choice); }} />
+        </Dialog>
+      )}
+      {menu === "choose" && (
+        <Dialog title="Open bij een krant" close={close} className="reading-choice-dialog">
+          <ul className="reading-choice-list">
+            {links.map((source) => (
+              <li key={source.url}>
+                {source.opens_externally ? (
+                  <a href={source.url} target="_blank" rel="noopener noreferrer"
+                    onClick={() => {
+                      close();
+                      onAction("open", undefined, source.article_id);
                     }}>
+                    <span>
                       {source.name}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </Dialog>
-        )}
-      </div>
+                      <small className="reading-choice-external">
+                        <ExternalLink size={12} aria-hidden="true" /> Opent in app/browser
+                      </small>
+                    </span>
+                    <ExternalLink size={16} aria-hidden="true" />
+                  </a>
+                ) : (
+                  <button type="button" onClick={() => {
+                    close();
+                    onOpen(source.article_id);
+                  }}>
+                    {source.name}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Dialog>
+      )}
     </article>
   );
 }
@@ -957,17 +1004,17 @@ function mergeBody(current: ReadingArticle | null, result: ReadingArticle): Read
   return { ...current, body: result.body, image_url: result.image_url, author: result.author };
 }
 
-function CardThumb({ src }: { src: string }) {
+function CardThumb({ src, lead = false }: { src: string; lead?: boolean }) {
   const [failed, setFailed] = useState(false);
   if (failed) return null;
   return (
     // Images run through Lezen's proxy or public URL without sending a referrer.
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      className="reading-thumb"
+      className="story-thumb"
       src={src}
       alt=""
-      loading="lazy"
+      loading={lead ? "eager" : "lazy"}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
     />
@@ -1013,16 +1060,8 @@ function ReadBlock({ block }: { block: ArticleBlock }) {
   }
 }
 
-function LessMenu({
-  story,
-  disabled,
-  onLess,
-}: {
-  story: Story;
-  disabled?: boolean;
-  onLess: (choice: LessChoice) => void;
-}) {
-  const [open, setOpen] = useState(false);
+/** De keuzes van Minder hiervan: onderwerpen uit titel en intro, dit verhaal, de bron en de sectie. */
+function LessOptions({ story, onLess }: { story: Story; onLess: (choice: LessChoice) => void }) {
   const options: { choice: LessChoice; label: string; detail?: string }[] =
     (story.less_topics ?? []).map((topic) => ({ choice: { target: "topic", topic }, label: topic }));
   options.push({ choice: { target: "story" }, label: "Dit verhaal" });
@@ -1033,6 +1072,32 @@ function LessMenu({
     options.push({ choice: { target: "section" }, label: "Deze sectie", detail: story.section });
   }
   return (
+    <ul className="reading-choice-list">
+      {options.map(({ choice, label, detail }) => (
+        <li key={choice.topic ?? choice.target}>
+          <button type="button" onClick={() => onLess(choice)}>
+            <span>
+              {label}
+              {detail && <small>{detail}</small>}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function LessMenu({
+  story,
+  disabled,
+  onLess,
+}: {
+  story: Story;
+  disabled?: boolean;
+  onLess: (choice: LessChoice) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
     <>
       <button type="button" className="desk-secondary" aria-label="Minder hiervan"
         aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}>
@@ -1041,21 +1106,10 @@ function LessMenu({
       </button>
       {open && (
         <Dialog title="Minder hiervan" close={() => setOpen(false)} className="reading-choice-dialog">
-          <ul className="reading-choice-list">
-            {options.map(({ choice, label, detail }) => (
-              <li key={choice.topic ?? choice.target}>
-                <button type="button" onClick={() => {
-                  setOpen(false);
-                  onLess(choice);
-                }}>
-                  <span>
-                    {label}
-                    {detail && <small>{detail}</small>}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <LessOptions story={story} onLess={(choice) => {
+            setOpen(false);
+            onLess(choice);
+          }} />
         </Dialog>
       )}
     </>

@@ -11,6 +11,18 @@ export type NavItem = { id: ReadingView; label: string; href: string };
 
 export const SETTINGS_HREF = "/instellingen";
 
+/** id van de plek in de kop waar een pagina op de telefoon kleine acties (zoeken, verversen) zet. */
+export const HEADER_SLOT_ID = "app-header-slot";
+
+/**
+ * Moet de ondernavigatie even weg? Bij een open schermtoetsenbord of ingezoomde pagina zou een
+ * vaste onderbalk in iOS boven het toetsenbord of midden in beeld zweven.
+ */
+export function navShouldHide(viewport: { innerHeight: number; height: number; scale: number }): boolean {
+  if (viewport.scale > 1.05) return true;
+  return viewport.innerHeight - viewport.height > 150;
+}
+
 /** Adres van een leesweergave; "Voor jou" is de standaard en heeft geen ?tab=. */
 export function viewHref(view: ReadingView): string {
   return view === "foryou" ? "/" : `/?tab=${view}`;

@@ -1,35 +1,19 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import {
-  BookmarkCheck,
-  BookmarkPlus,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  FileText,
-  List,
-} from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type TouchEvent } from "react";
 import {
   TELETEXT_INDEX,
-  ago,
   appLabel,
   berichten,
   briefParagraphs,
+  parseTeletextPage,
   preferredTarget,
   teletextClock,
-  teletextNeighbours,
-  teletextPage,
+  teletextIndexLines,
+  teletextPages,
+  teletextStep,
   type Story,
   type StoryAction,
 } from "@/lib/reading";
-
-type Mode = "headlines" | "brief";
-
-const MODES: [Mode, string][] = [
-  ["headlines", `Koppen (${TELETEXT_INDEX})`],
-  ["brief", "Kort nieuws"],
-];
 
 /** Namen van alle bronnen van een verhaal, zonder dubbelen: "NOS, de Volkskrant". */
 function reportedBy(story: Story): string {
@@ -42,10 +26,41 @@ function isTyping(target: EventTarget | null): boolean {
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
 
+/** Minimale veegafstand in px; een veeg moet duidelijk meer zijwaarts dan verticaal gaan. */
+const SWIPE = 56;
+
+/** Eén kop op 101: titel in wit (gelezen in cyaan), stippels en paginanummer in geel. */
+function IndexLines({ title, page }: { title: string; page: number }) {
+  const lines = teletextIndexLines(title, page);
+  return (
+    <>
+      {lines.map((line, i) => {
+        const last = line.match(/^(.*?)(\.{2,})(\d{3}) $/);
+        if (i < lines.length - 1 || !last) {
+          return (
+            <span key={i} className="tt-line" aria-hidden="true">
+              <span className="tt-title-text">{line}</span>
+            </span>
+          );
+        }
+        return (
+          <span key={i} className="tt-line" aria-hidden="true">
+            <span className="tt-title-text">{last[1]}</span>
+            <span className="tt-dots">{last[2]}</span>
+            <span className="tt-num">{last[3]}</span>{" "}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 /**
- * Lezen op de Teletekst-manier: pagina 101 met de belangrijkste koppen (of alle koppen met het
- * korte stuk eronder), en per verhaal een eigen pagina (102 t/m 116) met bladerbalk. Alleen de
- * belangrijkste verhalen komen hier; de server kiest en rangschikt ze.
+ * Lezen op de Teletekst-manier: een zwart scherm van 40 tekens breed in een teletekstletter, met
+ * kopregel (P101, datum en tijd), een blauwe balk, op 101 de koppen met stippels naar het
+ * paginanummer en per verhaal een eigen pagina (102 t/m 116) met de korte samenvatting.
+ * Onderaan de vier fastext-knoppen (rood, groen, geel, cyaan). Bedienen kan met een getypt
+ * paginanummer, cijfertoetsen, pijltoetsen en veegbewegingen.
  */
 export function TeletextView({
   items,
@@ -54,232 +69,292 @@ export function TeletextView({
   onAction,
 }: {
   items: Story[];
-  /** Zolang de artikeldialoog open is, doen de pijltoetsen hier niets. */
+  /** Zolang de artikeldialoog open is, doen de toetsen hier niets. */
   readerOpen: boolean;
   onOpenReader: (story: Story, articleId?: string) => void;
   onAction: (story: Story, action: StoryAction) => void;
 }) {
-  const [mode, setMode] = useState<Mode>("headlines");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const pages = teletextPages(items);
+  const [current, setCurrent] = useState(TELETEXT_INDEX);
+  const [typed, setTyped] = useState<string | null>(null);
+  const [missing, setMissing] = useState<number | null>(null);
   const [now, setNow] = useState(() => new Date());
-  const pageRef = useRef<HTMLElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const lastOpened = useRef<string | null>(null);
+  const screenRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const lastOpened = useRef<number | null>(null);
+  const touch = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(timer);
   }, []);
 
-  const index = selectedId ? items.findIndex((item) => item.id === selectedId) : -1;
-  const story = index >= 0 ? items[index] : null;
-  const { previous, next } = story ? teletextNeighbours(items, story.id) : { previous: null, next: null };
+  const position = pages.indexOf(current);
+  const story = position > 0 ? items[position - 1] : null;
 
-  function show(target: Story | null) {
-    if (target) lastOpened.current = target.id;
-    setSelectedId(target?.id ?? null);
+  function go(page: number) {
+    setTyped(null);
+    if (!pages.includes(page)) {
+      setMissing(page);
+      return;
+    }
+    setMissing(null);
+    if (page !== TELETEXT_INDEX) lastOpened.current = page;
+    setCurrent(page);
+  }
+  const step = (delta: 1 | -1) => go(teletextStep(pages, current, delta));
+
+  function typeDigit(digit: string) {
+    const next = `${typed ?? ""}${digit}`.slice(-3);
+    if (next.length === 3) {
+      const page = parseTeletextPage(next);
+      if (page) go(page);
+      else {
+        setTyped(null);
+        setMissing(Number(next));
+      }
+    } else setTyped(next);
   }
 
-  // Toetsenbord: pijltjes bladeren, Escape gaat terug naar 101.
+  // Toetsenbord: cijfers typen een paginanummer, pijltjes bladeren, Escape gaat naar 101.
   useEffect(() => {
-    if (!story || readerOpen) return;
+    if (readerOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || isTyping(event.target))
         return;
-      if (event.key === "ArrowLeft" && previous) {
+      if (/^[0-9]$/.test(event.key)) {
         event.preventDefault();
-        show(previous);
-      } else if (event.key === "ArrowRight" && next) {
+        typeDigit(event.key);
+      } else if (event.key === "ArrowLeft") {
         event.preventDefault();
-        show(next);
-      } else if (event.key === "Escape") {
+        step(-1);
+      } else if (event.key === "ArrowRight") {
         event.preventDefault();
-        show(null);
+        step(1);
+      } else if (event.key === "Escape" && current !== TELETEXT_INDEX) {
+        event.preventDefault();
+        go(TELETEXT_INDEX);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // Een nieuwe pagina begint bovenaan met de focus op de kop; terug op 101 staat de focus op de laatste kop.
+  // Een nieuwe pagina begint bovenaan; terug op 101 staat de focus op de laatst geopende kop.
+  const firstRender = useRef(true);
   useEffect(() => {
-    if (story) {
-      pageRef.current?.focus({ preventScroll: true });
-      pageRef.current?.scrollIntoView({ block: "start" });
-    } else if (lastOpened.current) {
-      const row = rootRef.current?.querySelector<HTMLElement>(`[data-story="${lastOpened.current}"]`);
-      row?.focus({ preventScroll: false });
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
     }
-  }, [story?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const screen = screenRef.current;
+    if (!screen) return;
+    if (screen.getBoundingClientRect().top < 0) screen.scrollIntoView({ block: "start" });
+    const active = document.activeElement;
+    const keepFocus = active instanceof HTMLElement && (active === inputRef.current || active.closest(".tt-fastext"));
+    if (keepFocus) return;
+    if (current === TELETEXT_INDEX && lastOpened.current) {
+      screen.querySelector<HTMLElement>(`[data-page="${lastOpened.current}"]`)?.focus({ preventScroll: true });
+    } else {
+      screen.focus({ preventScroll: true });
+    }
+  }, [current]);
 
-  if (story) {
-    const paragraphs = briefParagraphs(story.brief);
-    const number = teletextPage(story, index);
-    const hours = story.published_at;
-    const target = preferredTarget(story);
-    return (
-      <div className="tt" ref={rootRef}>
-        <article ref={pageRef} className="tt-page-view" tabIndex={-1} aria-labelledby="tt-page-title">
-          <div className="tt-bar">
-            <span className="tt-num">{number}</span>
-            <span className="tt-title">{(story.section || story.source_name).toUpperCase()}</span>
-            <time className="tt-clock" dateTime={hours}>
-              {ago(hours, now)}
-            </time>
-          </div>
-          <div className="tt-page-body">
+  function onInputKey(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const page = parseTeletextPage(event.currentTarget.value);
+      if (page) go(page);
+      else setMissing(Number(event.currentTarget.value) || null);
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      step(event.key === "ArrowLeft" ? -1 : 1);
+    } else if (event.key === "Escape") {
+      setTyped(null);
+      event.currentTarget.blur();
+    }
+  }
+
+  function onTouchEnd(event: TouchEvent) {
+    const start = touch.current;
+    touch.current = null;
+    const end = event.changedTouches[0];
+    if (!start || !end) return;
+    const dx = end.clientX - start.x;
+    const dy = end.clientY - start.y;
+    if (Math.abs(dx) >= SWIPE && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+  }
+
+  const target = story ? preferredTarget(story) : null;
+  const paragraphs = story ? briefParagraphs(story.brief) : [];
+  const barText = story ? (story.section || "Nieuws").toUpperCase() : "NIEUWS";
+
+  return (
+    <div className="tt">
+      <div
+        ref={screenRef}
+        className="tt-screen"
+        tabIndex={-1}
+        aria-label={`Teletekst pagina ${current}`}
+        role="region"
+        onTouchStart={(event) => {
+          const t = event.touches[0];
+          touch.current = t && event.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+        }}
+        onTouchEnd={onTouchEnd}
+      >
+        <div className="tt-head">
+          <label className="tt-page-label">
+            <span aria-hidden="true">P</span>
+            <span className="sr-only">Paginanummer, typ drie cijfers</span>
+            <input
+              ref={inputRef}
+              className="tt-page-input"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={3}
+              autoComplete="off"
+              enterKeyHint="go"
+              value={typed ?? String(current)}
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => {
+                const digits = event.currentTarget.value.replace(/\D/g, "").slice(0, 3);
+                if (digits.length === 3) {
+                  const page = parseTeletextPage(digits);
+                  if (page) go(page);
+                  else {
+                    setTyped(null);
+                    setMissing(Number(digits));
+                  }
+                } else setTyped(digits);
+              }}
+              onBlur={() => setTyped(null)}
+              onKeyDown={onInputKey}
+            />
+          </label>
+          <span className="tt-head-name">Teletekst</span>
+          <time className="tt-head-clock" dateTime={now.toISOString()}>
+            {teletextClock(now)}
+          </time>
+        </div>
+        <div className="tt-bar">
+          <span>{` ${barText}`}</span>
+          <span className="tt-bar-side">{story ? `${position}/${pages.length - 1} ` : `${berichten(items.length)} `}</span>
+        </div>
+        {missing !== null && (
+          <p className="tt-missing" role="status">
+            {` Pagina ${missing} bestaat niet.`}
+          </p>
+        )}
+
+        {story && target ? (
+          <article className="tt-article" aria-labelledby="tt-page-title">
             <h2 id="tt-page-title" className="tt-headline">
               {story.title}
             </h2>
             {paragraphs.length ? (
               paragraphs.map((text, i) => (
-                <p key={i} className="tt-brief">
+                <p key={i} className="tt-text">
                   {text}
                 </p>
               ))
             ) : (
-              <p className="tt-brief tt-brief-empty">
-                De bron gaf geen samenvatting. Open het volledige artikel om verder te lezen.
-              </p>
+              <p className="tt-text">De bron gaf geen samenvatting. Open het volledige artikel om verder te lezen.</p>
             )}
-            <p className="tt-sources">
-              <span>Gemeld door: </span>
-              {reportedBy(story)}
-            </p>
+            <p className="tt-sources">Bron: {reportedBy(story)}</p>
             {target.mode === "external" && (
-              <p className="tt-external">
-                Het volledige artikel opent in de eigen app of browser van {target.sourceName}.
-              </p>
-            )}
-            {story.reasons.length > 0 && (
-              <ul className="tt-reasons" aria-label="Waarom dit belangrijk is">
-                {story.reasons.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ul>
+              <p className="tt-note">Het artikel opent in de app of browser van {target.sourceName}.</p>
             )}
             <div className="tt-actions">
               {target.mode === "external" ? (
                 <a
-                  className="tt-primary"
+                  className="tt-action is-green"
                   href={target.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => onAction(story, "open")}
                 >
-                  <ExternalLink size={16} aria-hidden="true" /> Open in app ({appLabel(target.sourceName)})
+                  {`> Open in ${appLabel(target.sourceName)}`}
                 </a>
               ) : (
                 <button
                   type="button"
-                  className="tt-primary"
+                  className="tt-action is-green"
                   aria-haspopup="dialog"
                   onClick={() => onOpenReader(story, target.articleId)}
                 >
-                  <FileText size={16} aria-hidden="true" /> Volledig artikel
-                  {target.viaOther ? ` (${target.sourceName})` : ""}
+                  {`> Volledig artikel${target.viaOther ? ` (${target.sourceName})` : ""}`}
                 </button>
               )}
               <button
                 type="button"
-                className="tt-secondary"
-                aria-pressed={story.saved}
+                className="tt-action is-magenta"
                 onClick={() => onAction(story, story.saved ? "unsave" : "save")}
               >
-                {story.saved ? (
-                  <BookmarkCheck size={16} aria-hidden="true" />
-                ) : (
-                  <BookmarkPlus size={16} aria-hidden="true" />
-                )}
-                {story.saved ? "Bewaard" : "Later lezen"}
+                {story.saved ? "> Uit Later lezen" : "> Later lezen"}
               </button>
               <button
                 type="button"
-                className="tt-secondary"
-                aria-pressed={story.read}
+                className="tt-action is-cyan"
                 onClick={() => onAction(story, story.read ? "unread" : "read")}
               >
-                <Check size={16} aria-hidden="true" /> {story.read ? "Gelezen" : "Markeer gelezen"}
+                {story.read ? "> Markeer ongelezen" : "> Markeer gelezen"}
               </button>
             </div>
-          </div>
-        </article>
-        <nav className="tt-browse" aria-label="Teletekst bladeren">
-          <button type="button" onClick={() => show(null)}>
-            <List size={16} aria-hidden="true" />
-            <span>
-              <span className="tt-browse-num">{TELETEXT_INDEX}</span> Overzicht
-            </span>
-          </button>
-          <button type="button" disabled={!previous} onClick={() => show(previous)}>
-            <ChevronLeft size={16} aria-hidden="true" /> Vorige
-          </button>
-          <button type="button" disabled={!next} onClick={() => show(next)}>
-            Volgende <ChevronRight size={16} aria-hidden="true" />
-          </button>
-        </nav>
+          </article>
+        ) : (
+          <section aria-labelledby="tt-index-title">
+            <h2 id="tt-index-title" className="sr-only">
+              Pagina {TELETEXT_INDEX}: de belangrijkste koppen
+            </h2>
+            <ol className="tt-index">
+              {items.map((item, i) => {
+                const page = pages[i + 1];
+                return (
+                  <li key={item.id} className={item.read ? "is-read" : undefined}>
+                    <button type="button" className="tt-index-row" data-page={page} onClick={() => go(page)}>
+                      <IndexLines title={item.title} page={page} />
+                      <span className="sr-only">
+                        {item.title}, pagina {page}
+                        {item.read ? ", gelezen" : ""}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        )}
       </div>
-    );
-  }
-
-  return (
-    <div className="tt" ref={rootRef}>
-      <section aria-labelledby="tt-index-title">
-        <div className="tt-bar">
-          <span className="tt-num">{TELETEXT_INDEX}</span>
-          <h2 id="tt-index-title" className="tt-title">
-            TELETEKST
-          </h2>
-          <time className="tt-clock" dateTime={now.toISOString()}>
-            {teletextClock(now)}
-          </time>
-          <span className="tt-count">{berichten(items.length)}</span>
-        </div>
-        <div className="tt-modes" role="group" aria-label="Weergave van Teletekst">
-          {MODES.map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)}>
-              {label}
+      <nav className="tt-fastext" aria-label="Teletekst bladeren">
+        <button type="button" className="is-red" onClick={() => step(-1)}>
+          Vorige
+        </button>
+        <button type="button" className="is-green" onClick={() => step(1)}>
+          Volgende
+        </button>
+        <button type="button" className="is-yellow" onClick={() => go(TELETEXT_INDEX)}>
+          Index
+        </button>
+        {story && target ? (
+          target.mode === "external" ? (
+            <a className="is-cyan" href={target.url} target="_blank" rel="noopener noreferrer"
+              onClick={() => onAction(story, "open")}>
+              Artikel
+            </a>
+          ) : (
+            <button type="button" className="is-cyan" aria-haspopup="dialog"
+              onClick={() => onOpenReader(story, target.articleId)}>
+              Artikel
             </button>
-          ))}
-        </div>
-        <ol className={`tt-list ${mode === "brief" ? "is-brief" : ""}`.trim()}>
-          {items.map((item, position) => {
-            const number = teletextPage(item, position);
-            const paragraphs = mode === "brief" ? briefParagraphs(item.brief, 4) : [];
-            return (
-              <li key={item.id} className={item.read ? "is-read" : undefined}>
-                <button
-                  type="button"
-                  className="tt-row"
-                  data-story={item.id}
-                  onClick={() => show(item)}
-                >
-                  <span className="tt-row-text">
-                    <span className="tt-row-title">{item.title}</span>
-                    <span className="tt-row-meta">
-                      {item.source_name} · {ago(item.published_at, now)}
-                      {item.read && <span> · gelezen</span>}
-                    </span>
-                  </span>
-                  <span className="tt-page">
-                    <span className="sr-only">Pagina </span>
-                    {number}
-                  </span>
-                </button>
-                {mode === "brief" && (
-                  <div className="tt-row-brief">
-                    {paragraphs.length ? (
-                      paragraphs.map((text, i) => <p key={i}>{text}</p>)
-                    ) : (
-                      <p className="tt-brief-empty">De bron gaf geen samenvatting.</p>
-                    )}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      </section>
+          )
+        ) : (
+          <button type="button" className="is-cyan" disabled={pages.length < 2} onClick={() => go(pages[1])}>
+            Nieuws
+          </button>
+        )}
+      </nav>
     </div>
   );
 }

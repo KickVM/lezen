@@ -229,6 +229,48 @@ export function ago(value: string, now: Date = new Date()): string {
   }).format(at);
 }
 
+/**
+ * Korte tijd voor de metaregel van een kaart: "nu", "12 min", "14:32" (vandaag), "gisteren"
+ * of "3 dec" (Europe/Amsterdam).
+ */
+export function shortTime(value: string, now: Date = new Date()): string {
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return "";
+  const minutes = Math.round((now.getTime() - at.getTime()) / 60000);
+  if (minutes < 1) return "nu";
+  if (minutes < 60) return `${minutes} min`;
+  const day = (d: Date) =>
+    new Intl.DateTimeFormat("nl-NL", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  if (day(at) === day(now))
+    return new Intl.DateTimeFormat("nl-NL", {
+      timeZone: "Europe/Amsterdam",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(at);
+  if (day(at) === day(new Date(now.getTime() - 86400000))) return "gisteren";
+  return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
+    day: "numeric",
+    month: "short",
+    ...(at.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  })
+    .format(at)
+    .replace(/\.$/, "");
+}
+
+/** Het aantal andere kranten met hetzelfde verhaal (dubbele namen tellen één keer). */
+export function otherSourceCount(story: Pick<Story, "sources" | "source_name">): number {
+  const names = new Set(story.sources.map((source) => source.name));
+  names.delete(story.source_name);
+  return names.size;
+}
+
+/** Is het verhaal afgezwakt met Minder hiervan? De kaart wordt dan licht gedimd, zonder label. */
+export function isReduced(story: Pick<Story, "reasons">): boolean {
+  return story.reasons.some((reason) => reason.startsWith("Minder "));
+}
+
 /** "NRC" or "NRC, de Volkskrant en 2 andere". */
 export function sourceLine(story: Pick<Story, "sources" | "source_name">): string {
   const names = story.sources.map((s) => s.name);
@@ -538,13 +580,13 @@ export function teletextPage(story: Pick<Story, "page_number">, index: number): 
   return story.page_number ?? TELETEXT_INDEX + 1 + index;
 }
 
-/** "vr 27 nov 15:42", de actuele datum en tijd in de kopbalk (Europe/Amsterdam). */
+/** "vr 27 nov 15:42" of "za 04 jul 00:05": datum en tijd in de kopregel (Europe/Amsterdam). */
 export function teletextClock(now: Date = new Date()): string {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("nl-NL", {
       timeZone: "Europe/Amsterdam",
       weekday: "short",
-      day: "numeric",
+      day: "2-digit",
       month: "short",
       hour: "2-digit",
       minute: "2-digit",
@@ -563,14 +605,83 @@ export function berichten(count: number): string {
   return count === 1 ? "1 bericht" : `${count} berichten`;
 }
 
-/** Het vorige en volgende verhaal van een Teletekst-pagina (null aan de uiteinden). */
-export function teletextNeighbours<T extends { id: string }>(
-  items: T[],
-  id: string,
-): { previous: T | null; next: T | null } {
-  const index = items.findIndex((item) => item.id === id);
-  if (index < 0) return { previous: null, next: null };
-  return { previous: items[index - 1] ?? null, next: items[index + 1] ?? null };
+/** Breedte van een Teletekst-scherm in tekens. */
+export const TELETEXT_COLUMNS = 40;
+
+/** De paginanummers in bladervolgorde: eerst 101, daarna de verhalen. */
+export function teletextPages(items: Pick<Story, "page_number">[]): number[] {
+  return [TELETEXT_INDEX, ...items.map((item, index) => teletextPage(item, index))];
+}
+
+/**
+ * De volgende (+1) of vorige (-1) pagina, rondlopend zoals op Teletekst: na de laatste pagina
+ * komt 101 weer, voor 101 de laatste. Een onbekende pagina begint bij 101.
+ */
+export function teletextStep(pages: number[], current: number, delta: 1 | -1): number {
+  if (!pages.length) return TELETEXT_INDEX;
+  const index = pages.indexOf(current);
+  if (index < 0) return pages[0];
+  return pages[(index + delta + pages.length) % pages.length];
+}
+
+/** Een getypt paginanummer (drie cijfers, 100 t/m 899), anders null. */
+export function parseTeletextPage(value: string): number | null {
+  const digits = value.trim();
+  if (!/^[1-8][0-9]{2}$/.test(digits)) return null;
+  return Number(digits);
+}
+
+/** Tekst in hooguit `width` tekens per regel, op woordgrenzen; te lange woorden worden afgebroken. */
+export function wrapColumns(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const raw of text.replace(/\s+/g, " ").trim().split(" ")) {
+    let word = raw;
+    while (word.length > width) {
+      if (line) {
+        lines.push(line);
+        line = "";
+      }
+      lines.push(word.slice(0, width));
+      word = word.slice(width);
+    }
+    if (!word) continue;
+    if (!line) line = word;
+    else if (line.length + 1 + word.length <= width) line += ` ${word}`;
+    else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/**
+ * Een kop op pagina 101 in het vaste raster: de titel (hooguit twee regels), stippels en het
+ * paginanummer rechts uitgelijnd, bijvoorbeeld " Kabinet valt over asielwet..........104 ".
+ * Elke regel is precies `columns` tekens breed.
+ */
+export function teletextIndexLines(title: string, page: number, columns = TELETEXT_COLUMNS): string[] {
+  const number = String(page);
+  // Eén spatie links, minstens twee stippels, het nummer en één spatie rechts.
+  const textWidth = columns - 1 - number.length - 1;
+  const lastWidth = textWidth - 2;
+  let lines = wrapColumns(title, textWidth);
+  if (lines.length > 2 || (lines.length === 2 && lines[1].length > lastWidth)) {
+    const second = wrapColumns(lines.slice(1).join(" "), lastWidth);
+    const rest = second[0] ?? "";
+    lines = [lines[0], second.length > 1 ? `${rest.slice(0, lastWidth - 3).trimEnd()}...` : rest];
+  } else if (lines.length === 1 && lines[0].length > lastWidth) {
+    const words = wrapColumns(lines[0], lastWidth);
+    lines = [words[0], words.slice(1).join(" ")];
+  }
+  if (!lines.length) lines = [""];
+  return lines.map((line, index) => {
+    if (index < lines.length - 1) return ` ${line}`.padEnd(columns, " ");
+    const dots = ".".repeat(Math.max(2, textWidth - line.length));
+    return ` ${line}${dots}${number} `.slice(0, columns).padEnd(columns, " ");
+  });
 }
 
 const ABBREVIATIONS = new Set(["dr", "mr", "ir", "prof", "drs", "nr", "st", "bijv", "enz", "o.a", "vs"]);

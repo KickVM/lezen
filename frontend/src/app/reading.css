@@ -1,5 +1,5 @@
 /*
- * Lezen: the article list (cards with intro, reasons and actions) and Instellingen › Lezen.
+ * Lezen: de artikellijst (compacte rijen zoals in een nieuwsapp), Teletekst en Instellingen › Lezen.
  * Only theme tokens, so every style (Klassiek, Papier, Studio, Zacht) works light and dark.
  */
 
@@ -152,107 +152,220 @@
 .reading-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
+  border-top: 1px solid var(--border);
 }
-.reading-card {
+.reading-list > li {
   min-width: 0;
-  display: flex;
-  gap: var(--space-4);
-  padding: var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: var(--panel-shadow);
+  border-bottom: 1px solid var(--border);
 }
-.reading-card.is-read .reading-title :is(button, a) {
-  color: var(--muted);
-}
-.reading-card-body {
-  flex: 1;
-  min-width: 0;
+
+/*
+ * Compacte rij: titel (2 regels, 16-17 px, halfvet), optioneel één regel intro (alleen op een
+ * breed scherm), metaregel "NOS · 14:32 +4 …" en rechts een vierkante foto. De titelknop rekt
+ * met ::after over de hele rij uit, zodat de hele rij klikbaar is; het "…"-menu ligt erboven.
+ */
+.story {
+  position: relative;
   display: grid;
-  gap: var(--space-2);
-  align-content: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "body thumb";
+  align-items: start;
+  column-gap: var(--space-3);
+  min-width: 0;
+  padding: 10px 0;
 }
-.reading-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 6px;
+.story-body {
+  grid-area: body;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.story-thumb {
+  grid-area: thumb;
+  display: block;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  background: var(--surface-alt);
+}
+.story-title {
   margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--muted);
-  font-size: var(--fs-xs);
-}
-.reading-source {
-  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 1.0625rem;
   font-weight: 600;
-}
-.reading-title {
-  margin: 0;
-  font-size: var(--fs-lg);
-  line-height: 1.3;
+  line-height: 1.28;
   overflow-wrap: anywhere;
 }
-.reading-title button {
+.story-link {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: var(--text);
   font: inherit;
   text-align: start;
+  text-decoration: none;
   cursor: pointer;
 }
-.reading-title a {
-  color: inherit;
-  text-decoration: none;
-  overflow-wrap: anywhere;
+.story-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
-.reading-title :is(button, a):hover {
+.story-link:hover {
   color: var(--brand);
-  text-decoration: underline;
 }
-.reading-title a svg {
-  display: inline-block;
-  margin-inline-start: 6px;
-  vertical-align: -2px;
+.story-link:focus-visible {
+  outline: none;
+}
+.story-link:focus-visible::after {
+  border-radius: var(--radius-sm);
+  box-shadow: inset var(--focus-ring);
+}
+.story-intro {
+  display: none;
+  margin: 0;
+  overflow: hidden;
   color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.reading-title :is(button, a):focus-visible {
+.story-meta {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  white-space: pre;
+}
+.story-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.story-others {
+  margin-inline-start: 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.story-external {
+  flex: none;
+  margin-inline-start: 6px;
+}
+/* Klein "…" met een onzichtbaar aanraakvlak van 44 × 44 px, zonder de rij hoger te maken. */
+.story-more {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 18px;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.story-more::before {
+  content: "";
+  position: absolute;
+  inset: -13px -8px;
+}
+.story-more:hover {
+  color: var(--text);
+}
+.story-more:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
-  border-radius: var(--radius-sm);
 }
-.reading-intro {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--fs-base);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
+.story.is-read .story-link {
+  color: var(--muted);
+}
+/* Afgezwakt met Minder hiervan: licht gedimd, zonder label. */
+.story.is-reduced :is(.story-body, .story-thumb) {
+  opacity: 0.6;
+}
+
+/* Hoofdverhaal bovenaan Voor jou: brede foto, grotere titel. */
+.story.is-lead {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "thumb" "body";
+  row-gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+.story.is-lead .story-thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 5 / 2;
+  border-radius: var(--radius);
+}
+.story.is-lead .story-title {
+  font-family: var(--font-serif);
+  font-size: 1.3125rem;
+  font-weight: 700;
+  line-height: 1.22;
+}
+.story.is-lead .story-link {
   -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
-.reading-reasons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+
+/* Breed scherm: één regel intro en iets grotere foto. */
+@media (min-width: 721px) {
+  .story-intro {
+    display: block;
+  }
+  .story-thumb {
+    width: 88px;
+    height: 88px;
+  }
+  /* Hoofdverhaal op een breed scherm: foto links, titel en intro rechts. */
+  .story.is-lead {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "thumb body";
+    align-items: center;
+    column-gap: var(--space-5);
+    padding-block: var(--space-4);
+  }
+  .story.is-lead .story-thumb {
+    aspect-ratio: 16 / 9;
+  }
+  .story.is-lead .story-intro {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}
+
+.reading-external-note {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  margin-bottom: var(--space-3);
+}
+.reading-external-note .desk-primary {
+  min-height: var(--tap);
+}
+.reading-external-note p {
   margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.reading-reasons li {
-  max-width: 100%;
   overflow-wrap: anywhere;
-  padding: 2px 9px;
-  border-radius: var(--radius-pill);
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-size: var(--fs-xs);
-  font-weight: 600;
 }
 .reading-actions {
   display: flex;
@@ -268,63 +381,24 @@
   min-height: 34px;
   font-size: var(--fs-sm);
 }
-/* Opent de eigen app of browser van de krant: blijft zichtbaar als pill, ook op de telefoon. */
-.reading-external {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  margin: 0;
-  padding: 2px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.reading-external svg {
-  flex: none;
-}
-.reading-open-app {
-  border-color: var(--brand);
-  background: var(--brand-soft);
-  color: var(--brand);
-}
-.reading-open-app:hover {
-  background: color-mix(in srgb, var(--brand-soft) 80%, var(--brand));
-}
-.reading-choice-list small.reading-choice-external {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.reading-external-note {
-  display: grid;
-  gap: var(--space-2);
-  justify-items: start;
-  margin-bottom: var(--space-3);
-}
-.reading-external-note .desk-primary {
-  min-height: var(--tap);
-}
-.reading-external-note p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
 .reading-actions .desk-secondary[aria-pressed="true"] {
   border-color: var(--brand);
   background: var(--brand-soft);
   color: var(--brand);
 }
-.reading-thumb {
-  order: 2;
-  flex: 0 0 auto;
-  width: 148px;
-  height: 104px;
-  border-radius: var(--radius);
-  object-fit: cover;
-  background: var(--surface-alt);
+.reading-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.reading-choice-list small.reading-choice-external {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .invoice-dialog.reading-choice-dialog {
   width: min(410px, calc(100vw - 24px));
@@ -571,69 +645,8 @@
 }
 
 @media (max-width: 850px) {
-  .reading-card {
-    padding: var(--space-3);
-    gap: var(--space-3);
-  }
-  .reading-thumb {
-    width: 84px;
-    height: 84px;
-  }
-  .reading-title {
-    font-size: var(--fs-md);
-  }
-  .reading-intro {
-    -webkit-line-clamp: 2;
-  }
   .reading-search {
     max-width: none;
-  }
-}
-@media (max-width: 520px) {
-  .reading-card {
-    position: relative;
-    display: block;
-  }
-  /* A small picture top right; the meta line and title flow around it. */
-  .reading-thumb {
-    float: right;
-    width: 72px;
-    height: 72px;
-    margin: 0 0 var(--space-2) var(--space-3);
-  }
-  .reading-card-body {
-    display: block;
-  }
-  .reading-card-body > * + * {
-    margin-top: var(--space-2);
-  }
-  .reading-actions {
-    clear: both;
-    padding-top: var(--space-1);
-  }
-  .reading-actions {
-    gap: var(--space-2);
-  }
-  .reading-actions .desk-secondary {
-    min-width: var(--tap);
-    min-height: var(--tap);
-    justify-content: center;
-  }
-  /* "Lezen" links, de snelle acties rechts: onder de duim en ver uit elkaar. */
-  .reading-card .reading-actions > :first-child {
-    margin-inline-end: auto;
-    max-width: 100%;
-  }
-  .reading-card .reading-actions > :first-child:not(.reading-open-app) svg {
-    display: none;
-  }
-  .reading-card .reading-actions > .reading-open-app {
-    white-space: normal;
-    text-align: center;
-  }
-  /* Icons only on a phone; the buttons keep their name for screen readers. */
-  .reading-action-label {
-    display: none;
   }
 }
 
@@ -826,8 +839,43 @@
 /* Telefoon: kaarten, filters, keuzemenu's en de leesweergave */
 
 @media (max-width: 720px) {
+  /* Geen dubbele kop: "Lezen" staat al in de app-kop; de weergavenaam blijft voor schermlezers. */
+  .reading-header {
+    display: contents;
+  }
+  .reading-header h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .reading-header .page-header-actions,
+  .reading-header .page-header-row {
+    display: contents;
+  }
+  .reading-header .page-header-actions > * {
+    display: none;
+  }
+  .app-main:has(> .reading-header) {
+    padding-top: var(--space-1);
+    gap: 0;
+  }
+  /* De kop heeft al een onderrand; de lijst begint zonder extra lijn. */
+  .app-main:has(> .reading-header) .reading-list {
+    border-top: 0;
+  }
+  /* Zoeken klapt open via het vergrootglas in de kop (of blijft staan bij een zoekterm). */
+  .reading-toolbar:not([data-open]) {
+    display: none;
+  }
   .reading-toolbar {
     gap: var(--space-2) var(--space-3);
+    padding-top: var(--space-2);
+  }
+  .reading-updated {
+    display: none;
   }
   .reading-search {
     flex-basis: 100%;
@@ -840,7 +888,6 @@
     margin-inline: calc(-1 * var(--space-3));
     padding: 2px var(--space-3);
     scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
     scroll-padding-inline: var(--space-3);
   }
   .reading-chips::-webkit-scrollbar,
@@ -963,289 +1010,254 @@
 
 
 /*
- * Teletekst-weergave: pagina 101 met de belangrijkste koppen en per verhaal een pagina 102-116.
- * Eigen --tt-* kleuren (zie globals.css) voor licht en donker; alles blijft binnen de breedte.
+ * Teletekst-weergave: een zwart scherm van precies 40 tekens breed in Bedstead (een vrije
+ * SAA5050-teletekstletter, 0,6 em per teken). .tt is de container; .tt-screen rekent de
+ * lettergrootte uit de containerbreedte, zodat 40 kolommen op 390 px precies passen
+ * (390 / 40 / 0,6 = 16,25 px). Alleen de klassieke teletekstkleuren uit de --tt-* tokens.
  */
 
 .tt {
-  display: grid;
-  gap: var(--space-3);
+  container-type: inline-size;
+  width: 100%;
+  max-width: 600px;
   min-width: 0;
-  max-width: 760px;
 }
-.tt-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius) var(--radius) 0 0;
-  background: var(--tt-bar-bg);
-  color: var(--tt-bar-text);
-  font-family: var(--tt-font-mono);
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-.tt-bar > * {
-  min-width: 0;
-  margin: 0;
-  color: inherit;
-  font: inherit;
-  overflow-wrap: anywhere;
-}
-.tt-bar > .tt-num {
-  color: var(--tt-bar-accent);
-}
-.tt-title {
-  flex: 1 1 auto;
-}
-.tt-clock,
-.tt-count {
+.tt-screen {
+  --tt-cell: calc(100cqi / 40);
+  font-family: var(--tt-font);
+  font-size: calc(var(--tt-cell) / var(--tt-advance));
   font-weight: 400;
+  line-height: 1.3;
   letter-spacing: 0;
-}
-.tt-modes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-  padding: var(--space-2) 0;
-}
-.tt-modes button,
-.tt-browse button,
-.tt-actions :is(button, a) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 0;
-  min-height: var(--tap);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--tt-key-border);
-  border-radius: var(--radius);
-  background: var(--tt-key-bg);
-  color: var(--tt-key-text);
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  text-decoration: none;
-  cursor: pointer;
-}
-.tt-modes button {
-  font-family: var(--tt-font-mono);
-}
-.tt-modes button[aria-pressed="true"],
-.tt-actions button[aria-pressed="true"] {
-  border-color: var(--tt-key-active);
-  background: var(--tt-key-active);
-  color: var(--tt-on-key-active);
-}
-.tt-modes button:hover:not([aria-pressed="true"]),
-.tt-browse button:hover:not(:disabled),
-.tt-actions :is(button, a):hover:not([aria-pressed="true"]) {
-  border-color: var(--tt-headline);
-}
-.tt :is(button, a):focus-visible {
-  outline: 3px solid var(--tt-page-num);
-  outline-offset: 2px;
-}
-.tt button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-/* Pagina 101: koppen */
-.tt-list {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--tt-line);
-  border-radius: var(--radius);
+  font-variant-ligatures: none;
+  font-kerning: none;
   background: var(--tt-bg);
   color: var(--tt-text);
+  outline: none;
   overflow: hidden;
+  -webkit-font-smoothing: none;
+  touch-action: pan-y;
 }
-.tt-list > li {
-  min-width: 0;
-  border-top: 1px solid var(--tt-line);
+.tt-screen :is(h2, p) {
+  margin: 0;
+  font: inherit;
+  color: inherit;
 }
-.tt-list > li:first-child {
-  border-top: 0;
+.tt-screen :is(button, a, input):focus-visible,
+.tt-fastext :is(button, a):focus-visible {
+  outline: 3px solid var(--tt-focus);
+  outline-offset: -3px;
 }
-.tt-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+
+/* Kopregel: "P101  Teletekst        za 05 dec 14:32" in wit en geel. */
+.tt-head {
+  display: flex;
   align-items: center;
-  gap: var(--space-3);
+  min-height: var(--tap);
+  white-space: pre;
+}
+.tt-page-label {
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  padding-inline-start: 1ch;
+  color: var(--tt-white);
+  cursor: text;
+}
+/* Hogere specificiteit dan de algemene invoerstijl (breedte 100%, opvulling, 44px). */
+.tt-screen .tt-head input.tt-page-input {
+  flex: none;
+  /* Drie cijfers plus twee lege kolommen rechts (vóór "Teletekst"): een aanraakvlak van ruim 44 px. */
+  box-sizing: border-box;
+  width: 5ch;
+  margin-inline: 0 -2ch;
+  padding-inline: 0 2ch !important;
+  min-width: 0;
+  min-height: var(--tap);
+  height: var(--tap);
+  padding-block: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tt-yellow);
+  font: inherit;
+  /* Minstens 16 px, anders zoomt iOS in bij het typen. */
+  font-size: max(1em, 16px);
+  caret-color: var(--tt-yellow);
+  box-shadow: none;
+}
+.tt-screen .tt-head input.tt-page-input:focus-visible {
+  border: 0;
+  outline: 0;
+  box-shadow: inset 0 -3px 0 var(--tt-focus);
+  background: transparent;
+}
+.tt-head-name {
+  margin-inline-start: 2ch;
+  color: var(--tt-white);
+}
+.tt-head-clock {
+  margin-inline: auto 1ch;
+  color: var(--tt-yellow);
+}
+
+/* Gekleurde balk onder de kop: blauw met gele tekst. */
+.tt-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 2.2em;
+  background: var(--tt-blue);
+  color: var(--tt-yellow);
+  white-space: pre;
+}
+.tt-bar-side {
+  color: var(--tt-cyan);
+}
+.tt-missing {
+  color: var(--tt-red);
+  white-space: pre-wrap;
+}
+
+/* Pagina 101: koppen met stippels naar het paginanummer. */
+.tt-index {
+  margin: 0;
+  padding: 0.65em 0;
+  list-style: none;
+}
+.tt-index-row {
+  display: grid;
+  align-content: center;
   width: 100%;
   min-height: var(--tap);
-  padding: var(--space-3);
+  padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: var(--tt-white);
   font: inherit;
   text-align: start;
   cursor: pointer;
 }
-.tt-row:hover {
-  background: var(--tt-key-bg);
+.tt-line {
+  display: block;
+  white-space: pre;
 }
-.tt-row-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
+.tt-dots,
+.tt-num {
+  color: var(--tt-yellow);
 }
-.tt-row-title {
-  color: var(--tt-text);
-  font-size: var(--fs-base);
-  font-weight: 700;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
+.tt-index > li.is-read .tt-title-text {
+  color: var(--tt-cyan);
 }
-.tt-row-meta {
-  color: var(--tt-dim);
-  font-size: var(--fs-xs);
-  overflow-wrap: anywhere;
-}
-.tt-page {
-  color: var(--tt-page-num);
-  font-family: var(--tt-font-mono);
-  font-size: var(--fs-md);
-  font-weight: 700;
-  text-align: end;
-}
-.tt-list > li.is-read .tt-row-title,
-.tt-list > li.is-read .tt-page {
-  color: var(--tt-dim);
-  font-weight: 400;
-}
-.tt-row-brief {
-  padding: 0 var(--space-3) var(--space-3);
-  color: var(--tt-text);
-}
-.tt-row-brief p {
-  margin: 0;
-  font-size: var(--fs-base);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.tt-row-brief p + p {
-  margin-top: var(--space-2);
-}
-.tt-brief-empty {
-  color: var(--tt-dim);
-  font-style: italic;
-}
-.tt-list > li.is-read .tt-row-brief {
-  color: var(--tt-dim);
+.tt-index-row:hover .tt-title-text,
+.tt-index-row:active .tt-title-text {
+  color: var(--tt-yellow);
 }
 
-/* Pagina 102-116: een verhaal */
-.tt-page-view {
-  min-width: 0;
-  scroll-margin-top: 72px;
-  outline: none;
-}
-.tt-page-view .tt-bar {
-  border-radius: var(--radius);
-}
-.tt-page-body {
+/* Pagina 102-116: kop in geel, korte samenvatting in wit, bron in cyaan. */
+.tt-article {
   display: grid;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
-  padding: var(--space-4);
-  border: 1px solid var(--tt-line);
-  border-radius: var(--radius);
-  background: var(--tt-bg);
-  color: var(--tt-text);
-}
-.tt-page-body > * {
-  min-width: 0;
-  margin: 0;
+  gap: 1.3em;
+  padding: 1.3em 1ch 1.3em;
 }
 .tt-headline {
-  color: var(--tt-headline);
-  font-size: var(--fs-lg);
-  line-height: 1.25;
+  color: var(--tt-yellow) !important;
   overflow-wrap: anywhere;
 }
-.tt-brief {
-  font-size: var(--fs-md);
-  line-height: 1.55;
+.tt-text {
   overflow-wrap: anywhere;
 }
 .tt-sources {
-  color: var(--tt-dim);
-  font-size: var(--fs-sm);
+  color: var(--tt-cyan) !important;
   overflow-wrap: anywhere;
 }
-.tt-reasons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: 0;
-  list-style: none;
-}
-.tt-reasons li {
-  padding: 2px 10px;
-  border: 1px solid var(--tt-line);
-  border-radius: var(--radius-pill);
-  color: var(--tt-page-num);
-  font-family: var(--tt-font-mono);
-  font-size: var(--fs-xs);
-  font-weight: 700;
+.tt-note {
+  color: var(--tt-green) !important;
 }
 .tt-actions {
+  display: grid;
+}
+.tt-action {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
 }
-.tt-actions :is(button, a) {
-  flex: 1 1 auto;
-  max-width: 100%;
-  text-align: center;
-  overflow-wrap: anywhere;
+.tt-action.is-green {
+  color: var(--tt-green);
 }
-.tt-external {
-  color: var(--tt-dim);
-  font-size: var(--fs-sm);
-  overflow-wrap: anywhere;
+.tt-action.is-magenta {
+  color: var(--tt-magenta);
 }
-.tt-actions .tt-primary {
-  border-color: var(--tt-bar-bg);
-  background: var(--tt-bar-bg);
-  color: var(--tt-bar-text);
+.tt-action.is-cyan {
+  color: var(--tt-cyan);
 }
-.tt-browse {
+
+/* Fastext: rood, groen, geel en cyaan onderaan, binnen duimbereik. */
+.tt-fastext {
   position: sticky;
   bottom: 0;
   z-index: 5;
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-  padding: var(--space-2) 0;
-  background: var(--bg);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--tt-bg);
+  font-family: var(--tt-font);
+  font-size: calc(100cqi / 40 / var(--tt-advance));
 }
-.tt-browse-num {
-  font-family: var(--tt-font-mono);
-  color: var(--tt-page-num);
+.tt-fastext :is(button, a) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--tt-black);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.tt-fastext .is-red {
+  background: var(--tt-red);
+}
+.tt-fastext .is-green {
+  background: var(--tt-green);
+}
+.tt-fastext .is-yellow {
+  background: var(--tt-yellow);
+}
+.tt-fastext .is-cyan {
+  background: var(--tt-cyan);
+}
+.tt-fastext :is(button, a):active {
+  filter: brightness(0.8);
+}
+.tt-fastext button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 @media (max-width: 720px) {
-  .tt-browse {
-    /* Boven de vaste ondernavigatie, binnen duimbereik. */
+  /* Op de telefoon is de hele pagina achter het Teletekst-scherm zwart. */
+  body:has(.tt-screen) {
+    background: var(--tt-bg);
+  }
+  /* Het scherm loopt van rand tot rand, zodat 40 kolommen de volle breedte krijgen. */
+  .reading-page.is-teletext {
+    margin-inline: calc(-1 * max(var(--space-3), var(--safe-left))) calc(-1 * max(var(--space-3), var(--safe-right)));
+  }
+  .tt {
+    max-width: none;
+  }
+  .tt-fastext {
+    /* Boven de vaste ondernavigatie. */
     bottom: calc(var(--nav-height) + var(--safe-bottom));
-  }
-  .tt-page-body {
-    padding: var(--space-3);
-  }
-}
-
-@media (max-width: 380px) {
-  .tt-browse button,
-  .tt-modes button {
-    padding: 0 var(--space-2);
-    font-size: var(--fs-xs);
   }
 }

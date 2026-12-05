@@ -1,0 +1,160 @@
+/**
+ * Nagemaakte Lezen-backend voor de telefoonmeting (scripts/measure-mobile.mjs).
+ * Alleen verzonnen voorbeelddata; geen echte gegevens. Start met:
+ *   node scripts/mock-backend.mjs            (luistert op 127.0.0.1:8000)
+ * en draai daarna `BACKEND_INTERNAL_URL=http://127.0.0.1:8000 npm start`.
+ */
+import { createServer } from "node:http";
+
+const PORT = Number(process.env.MOCK_PORT || 8000);
+const NOW = Date.now();
+const minutes = (n) => new Date(NOW - n * 60_000).toISOString();
+
+const SOURCES = ["NOS", "NRC", "Trouw", "de Volkskrant", "Het Parool", "RTL Nieuws", "Tweakers"];
+const TITLES = [
+  "Kabinet valt over asielwet na urenlang overleg in de Trêveszaal",
+  "Storm legt treinverkeer in het noorden stil",
+  "Inflatie daalt voor het eerst in maanden",
+  "Onderzoek: jongeren lezen weer vaker een papieren boek",
+  "Gemeente wil meer groen op schoolpleinen",
+  "Nieuwe brug over het IJ later klaar dan gepland",
+  "Ziekenhuizen kampen met lange wachtlijsten voor knieoperaties",
+  "Voetbalbond kiest nieuwe bondscoach",
+  "Rechter verbiedt omstreden windpark bij dorp",
+  "Waterschappen waarschuwen voor hoge waterstanden",
+  "Studenten protesteren tegen hogere huren",
+  "Chipfabrikant opent nieuwe fabriek in Brabant",
+  "Museum krijgt verloren schilderij terug",
+  "Boeren en provincie bereiken akkoord over stikstof",
+  "Politie zoekt getuigen van overval op juwelier",
+  "Kou houdt aan: eerste nachtvorst van het seizoen",
+  "Nieuwe regels voor deelscooters in grote steden",
+  "Vakbonden dreigen met staking in het openbaar vervoer",
+  "Wetenschappers ontdekken nieuwe soort kikker",
+  "Huizenprijzen stijgen opnieuw, vooral buiten de Randstad",
+  "Minister presenteert plan voor goedkopere kinderopvang",
+  "Brand in loods verwoest oldtimers",
+  "Schaatsseizoen begint met verrassende winnaar",
+  "Gemeenteraad stemt in met autoluwe binnenstad",
+  "Nieuwe app moet eenzaamheid onder ouderen tegengaan",
+  "Grote drukte bij de grens door controles",
+  "Bibliotheken verruimen openingstijden in de winter",
+  "Onderzoek naar fraude bij subsidieregeling uitgebreid",
+  "Hoogleraar: meer aandacht nodig voor lezen op de basisschool",
+  "Dierentuin verwelkomt jonge olifant",
+];
+const SUMMARY =
+  "Een verzonnen samenvatting voor de meting. Het artikel beschrijft wat er gebeurde, wie erbij betrokken is en wat de gevolgen zijn voor de komende weken.";
+const REASONS = [
+  ["Bovenaan bij NOS", "Op NOS Teletekst", "Groot verhaal: 5 bronnen"],
+  ["Hard nieuws", "Net verschenen"],
+  ["Past bij: wonen, verkeer"],
+  ["Minder over voetbal"],
+  [],
+];
+
+function story(index, view) {
+  const source = SOURCES[index % SOURCES.length];
+  const extra = index % 4 === 0 ? 4 : index % 3 === 0 ? 1 : 0;
+  const sources = [source, ...SOURCES.filter((name) => name !== source).slice(0, extra)].map((name, i) => ({
+    article_id: `a${index}-${i}`,
+    source_id: `s-${name}`,
+    name,
+    url: `https://voorbeeld.invalid/${index}/${i}`,
+    opens_externally: false,
+  }));
+  return {
+    id: `a${index}-0`,
+    version: 1,
+    story_key: `k${index}`,
+    title: TITLES[index % TITLES.length],
+    summary: SUMMARY,
+    url: `https://voorbeeld.invalid/${index}`,
+    image_url: index % 5 === 4 ? null : `/api/mock-image/${index}.svg`,
+    author: "",
+    section: index % 2 ? "Binnenland" : "Economie",
+    source_id: `s-${source}`,
+    source_name: source,
+    published_at: minutes(8 + index * 23),
+    long_read: false,
+    topics: [],
+    less_topics: ["asielwet", "kabinet"],
+    opened: false,
+    saved: view === "saved",
+    read: view === "read",
+    hidden: false,
+    sources,
+    opens_externally: false,
+    score: 10 - index / 10,
+    reasons: REASONS[index % REASONS.length],
+    page_number: view === "teletext" ? 102 + index : null,
+    brief:
+      view === "teletext"
+        ? "Het kabinet is gevallen na een lang overleg over de asielwet. De partijen konden het niet eens worden over de nareis van gezinsleden. Er komen nieuwe verkiezingen. De premier biedt vanavond het ontslag aan bij de koning."
+        : null,
+  };
+}
+
+function page(view, offset, limit) {
+  const count = view === "teletext" ? 15 : view === "foryou" ? 40 : 60;
+  const all = Array.from({ length: count }, (_, i) => story(i, view));
+  return {
+    items: all.slice(offset, offset + limit),
+    total: all.length,
+    offset,
+    limit,
+    has_sources: true,
+    updated_at: minutes(3),
+  };
+}
+
+function image(index) {
+  const hue = (Number(index) * 47) % 360;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="hsl(${hue} 45% 55%)"/><circle cx="460" cy="120" r="70" fill="hsl(${hue} 60% 75%)"/><rect y="250" width="640" height="110" fill="hsl(${hue} 35% 35%)"/></svg>`;
+}
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://mock");
+  const json = (body, status = 200) => {
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  if (url.pathname === "/api/auth/me") return json({ id: "u1", email: "lezer@voorbeeld.nl", name: "Lezer" });
+  if (url.pathname.startsWith("/api/mock-image/")) {
+    res.writeHead(200, { "Content-Type": "image/svg+xml" });
+    return res.end(image(url.pathname.split("/").pop()?.replace(".svg", "")));
+  }
+  if (url.pathname === "/api/reading/sources")
+    return json({
+      sources: SOURCES.map((name) => ({
+        id: `s-${name}`,
+        name,
+        kind: "feed",
+        url: "https://voorbeeld.invalid/feed",
+        section: "",
+        enabled: true,
+        last_error: null,
+        catalog_key: null,
+        article_count: 10,
+      })),
+      catalog: [],
+    });
+  if (url.pathname === "/api/reading/articles") {
+    const view = url.searchParams.get("view") ?? "foryou";
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const limit = Number(url.searchParams.get("limit") ?? 40);
+    return json(page(view, offset, limit));
+  }
+  const state = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)\/state$/);
+  if (state) return json(story(Number(state[1].slice(1).split("-")[0]), "latest"));
+  const detail = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)$/);
+  if (detail)
+    return json({
+      ...story(Number(detail[1].slice(1).split("-")[0]), "latest"),
+      opened: true,
+      body: { status: "ok", blocks: [{ type: "p", text: SUMMARY }], minutes: 2, reason: null, can_fetch: false },
+    });
+  json({ detail: "Niet gevonden" }, 404);
+});
+
+server.listen(PORT, "127.0.0.1", () => console.log(`Nagemaakte backend op http://127.0.0.1:${PORT}`));

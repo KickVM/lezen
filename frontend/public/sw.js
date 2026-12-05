@@ -2,7 +2,7 @@
  * Lezen: minimale service worker, alleen voor installatie als app.
  * Er wordt bewust niets uit /api/ of van een andere herkomst bewaard
  * (inloggegevens, sessies en artikeltekst blijven privé).
- * Alleen de eigen statische bestanden onder /_next/static en /icons worden gecachet.
+ * Alleen de eigen statische bestanden onder /_next/static, /icons en /fonts worden gecachet.
  */
 const CACHE = "lezen-static-v1";
 const OFFLINE_PAGE = "/offline.html";
@@ -26,7 +26,7 @@ self.addEventListener("activate", (event) => {
 });
 
 function isStatic(url) {
-  return url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/");
+  return url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/") || url.pathname.startsWith("/fonts/");
 }
 
 self.addEventListener("fetch", (event) => {

@@ -24,7 +24,15 @@ import {
   shouldAutoMarkRead,
   storyLinks,
   teletextClock,
-  teletextNeighbours,
+  teletextIndexLines,
+  teletextPages,
+  teletextStep,
+  parseTeletextPage,
+  wrapColumns,
+  shortTime,
+  otherSourceCount,
+  isReduced,
+  TELETEXT_COLUMNS,
   teletextPage,
 } from "../src/lib/reading.ts";
 
@@ -128,15 +136,69 @@ test("Teletekst page numbers follow the server and start at 102", () => {
 
 test("the Teletekst header shows Dutch date and time in Amsterdam", () => {
   assert.match(teletextClock(new Date("2026-11-27T14:42:00Z")), /^vr 27 nov 15:42$/);
-  assert.match(teletextClock(new Date("2026-07-03T22:05:00Z")), /^za 4 jul 00:05$/);
+  assert.match(teletextClock(new Date("2026-07-03T22:05:00Z")), /^za 04 jul 00:05$/);
 });
 
-test("browsing from page to page stops at the first and last story", () => {
-  const items = [{ id: "a" }, { id: "b" }, { id: "c" }];
-  assert.deepEqual(teletextNeighbours(items, "a"), { previous: null, next: items[1] });
-  assert.deepEqual(teletextNeighbours(items, "b"), { previous: items[0], next: items[2] });
-  assert.deepEqual(teletextNeighbours(items, "c"), { previous: items[1], next: null });
-  assert.deepEqual(teletextNeighbours(items, "x"), { previous: null, next: null });
+test("bladeren op Teletekst loopt rond: na de laatste pagina komt 101 weer", () => {
+  const pages = teletextPages([{ page_number: 102 }, { page_number: null }, { page_number: 104 }]);
+  assert.deepEqual(pages, [101, 102, 103, 104]);
+  assert.equal(teletextStep(pages, 101, 1), 102);
+  assert.equal(teletextStep(pages, 104, 1), 101);
+  assert.equal(teletextStep(pages, 101, -1), 104);
+  assert.equal(teletextStep(pages, 103, -1), 102);
+  assert.equal(teletextStep(pages, 150, 1), 101);
+  assert.equal(teletextStep([], 101, 1), 101);
+});
+
+test("een getypt paginanummer heeft drie cijfers tussen 100 en 899", () => {
+  assert.equal(parseTeletextPage("104"), 104);
+  assert.equal(parseTeletextPage(" 101 "), 101);
+  assert.equal(parseTeletextPage("10"), null);
+  assert.equal(parseTeletextPage("999"), null);
+  assert.equal(parseTeletextPage("0a1"), null);
+});
+
+test("koppen op 101 passen precies in 40 kolommen met stippels en het nummer rechts", () => {
+  assert.equal(TELETEXT_COLUMNS, 40);
+  const [line] = teletextIndexLines("Kabinet valt over asielwet", 104);
+  assert.equal(line, " Kabinet valt over asielwet.........104 ");
+  assert.equal(line.length, 40);
+  const long = teletextIndexLines(
+    "Ziekenhuizen kampen met lange wachtlijsten voor knieoperaties en heupoperaties in het hele land",
+    107,
+  );
+  assert.equal(long.length, 2);
+  for (const l of long) assert.equal(l.length, 40);
+  assert.match(long[1], /\.\.\.\.*107 $/);
+  assert.ok(long[0].startsWith(" Ziekenhuizen kampen met lange"));
+  // Een titel die net niet op één regel past, krijgt een tweede regel met de stippels.
+  const near = teletextIndexLines("Storm legt het treinverkeer in noorden stil", 102);
+  for (const l of near) assert.equal(l.length, 40);
+  assert.match(near.at(-1), /\.{2,}102 $/);
+});
+
+test("tekst breekt op woordgrenzen en lange woorden worden afgebroken", () => {
+  assert.deepEqual(wrapColumns("een twee drie", 8), ["een twee", "drie"]);
+  assert.deepEqual(wrapColumns("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+  assert.deepEqual(wrapColumns("  ", 4), []);
+});
+
+test("de metaregel van een kaart toont een korte tijd", () => {
+  const now = new Date("2026-12-05T13:32:00Z");
+  assert.equal(shortTime("2026-12-05T13:31:50Z", now), "nu");
+  assert.equal(shortTime("2026-12-05T13:20:00Z", now), "12 min");
+  assert.equal(shortTime("2026-12-05T09:05:00Z", now), "10:05");
+  assert.equal(shortTime("2026-12-04T09:05:00Z", now), "gisteren");
+  assert.equal(shortTime("2026-12-01T09:05:00Z", now), "1 dec");
+  assert.equal(shortTime("geen datum", now), "");
+});
+
+test("andere bronnen tellen per naam en afgezwakte verhalen herken je aan Minder", () => {
+  const sources = (...names) => names.map((name, i) => ({ article_id: String(i), source_id: null, name, url: "" }));
+  assert.equal(otherSourceCount({ source_name: "NOS", sources: sources("NOS") }), 0);
+  assert.equal(otherSourceCount({ source_name: "NOS", sources: sources("NOS", "NRC", "NRC", "Trouw") }), 2);
+  assert.equal(isReduced({ reasons: ["Minder over voetbal"] }), true);
+  assert.equal(isReduced({ reasons: ["Hard nieuws"] }), false);
 });
 
 test("a brief splits into short paragraphs without breaking abbreviations", () => {

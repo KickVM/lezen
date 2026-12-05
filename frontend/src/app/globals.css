@@ -60,22 +60,24 @@
   --tap: 44px;
   --nav-height: 60px;
 
-  /* Teletekst-weergave (licht): donkerblauwe kopbalk, donkere inkt, blauwe paginanummers. */
-  --tt-bg: #fffefb;
-  --tt-text: #1c1a17;
-  --tt-dim: #6b655a;
-  --tt-line: #d8d3c6;
-  --tt-bar-bg: #14306b;
-  --tt-bar-text: #ffffff;
-  --tt-bar-accent: #ffe27a;
-  --tt-headline: #14306b;
-  --tt-page-num: #1a4f9c;
-  --tt-key-bg: #eef2f9;
-  --tt-key-text: #14306b;
-  --tt-key-border: #7e91b8;
-  --tt-on-key-active: #ffffff;
-  --tt-key-active: #14306b;
-  --tt-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  /*
+   * Teletekst-weergave: altijd een zwart scherm met de klassieke teletekstkleuren, in elk thema.
+   * Bedstead (publiek domein, zelf gehost in public/fonts) volgt het SAA5050-teletekstlettertype;
+   * elk teken is 0,6 em breed, zodat 40 kolommen precies de schermbreedte vullen.
+   */
+  --tt-black: #000000;
+  --tt-white: #ffffff;
+  --tt-yellow: #ffff00;
+  --tt-cyan: #00ffff;
+  --tt-green: #00ff00;
+  --tt-magenta: #ff00ff;
+  --tt-red: #ff0000;
+  --tt-blue: #0000ff;
+  --tt-bg: var(--tt-black);
+  --tt-text: var(--tt-white);
+  --tt-focus: var(--tt-magenta);
+  --tt-font: "Bedstead", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --tt-advance: 0.6;
 }
 
 :root[data-theme="dark"] {
@@ -103,22 +105,6 @@
   --panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 10px rgba(0, 0, 0, 0.3);
   --focus-ring: 0 0 0 3px rgba(141, 182, 232, 0.5);
   --overlay: rgba(0, 0, 0, 0.7);
-
-  /* Teletekst-weergave (donker): zwart scherm, gele koppen, cyaan paginanummers. */
-  --tt-bg: #050505;
-  --tt-text: #f4f4f4;
-  --tt-dim: #a9a9a9;
-  --tt-line: #2e2e2e;
-  --tt-bar-bg: #1c2fa6;
-  --tt-bar-text: #ffffff;
-  --tt-bar-accent: #ffe94d;
-  --tt-headline: #ffe94d;
-  --tt-page-num: #4de8ff;
-  --tt-key-bg: #101010;
-  --tt-key-text: #f4f4f4;
-  --tt-key-border: #6a6a6a;
-  --tt-on-key-active: #050505;
-  --tt-key-active: #ffe94d;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -147,23 +133,13 @@
     --panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 10px rgba(0, 0, 0, 0.3);
     --focus-ring: 0 0 0 3px rgba(141, 182, 232, 0.5);
     --overlay: rgba(0, 0, 0, 0.7);
-
-    /* Teletekst-weergave (donker): zwart scherm, gele koppen, cyaan paginanummers. */
-    --tt-bg: #050505;
-    --tt-text: #f4f4f4;
-    --tt-dim: #a9a9a9;
-    --tt-line: #2e2e2e;
-    --tt-bar-bg: #1c2fa6;
-    --tt-bar-text: #ffffff;
-    --tt-bar-accent: #ffe94d;
-    --tt-headline: #ffe94d;
-    --tt-page-num: #4de8ff;
-    --tt-key-bg: #101010;
-    --tt-key-text: #f4f4f4;
-    --tt-key-border: #6a6a6a;
-    --tt-on-key-active: #050505;
-    --tt-key-active: #ffe94d;
   }
+}
+
+@font-face {
+  font-family: "Bedstead";
+  src: url("/fonts/bedstead.woff2") format("woff2");
+  font-display: swap;
 }
 
 /* Basis */
@@ -179,13 +155,15 @@ html {
   text-size-adjust: 100%;
 }
 
+/*
+ * Het document zelf scrolt: geen overflow, vaste hoogte of transform op html en body. Overflow op
+ * body gaat in WebKit over naar het viewport en verstoort op iOS position: fixed tijdens het
+ * scrollen (de ondernavigatie schoof mee naar het midden). Het vangnet tegen zijwaarts schuiven
+ * staat daarom op .app-main.
+ */
 body {
   margin: 0;
-  min-height: 100vh;
-  min-height: 100dvh;
   overflow-wrap: break-word;
-  /* Vangnet: de pagina schuift nooit zijwaarts, ook niet bij onverwacht brede inhoud. */
-  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -253,7 +231,6 @@ samp {
 }
 pre {
   overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
 }
 table {
   display: block;
@@ -348,7 +325,6 @@ small {
 
 .app-shell {
   min-height: 100vh;
-  min-height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -420,6 +396,13 @@ small {
   background: var(--brand-soft);
   color: var(--brand);
 }
+/* Plek in de kop voor acties van de pagina (zoeken, verversen); alleen op de telefoon. */
+.app-header-slot {
+  display: none;
+}
+.app-header-slot:empty {
+  display: none !important;
+}
 .app-header-tools {
   display: flex;
   align-items: center;
@@ -432,6 +415,8 @@ small {
 .app-main {
   flex: 1;
   width: 100%;
+  /* Vangnet: de pagina schuift nooit zijwaarts. clip maakt geen scrollcontainer (sticky blijft werken). */
+  overflow-x: clip;
   max-width: 1120px;
   margin: 0 auto;
   padding: var(--space-5) max(var(--space-4), var(--safe-right)) var(--space-6) max(var(--space-4), var(--safe-left));
@@ -1043,6 +1028,14 @@ input[type="radio"] {
   .app-header-inner .app-settings-link {
     display: inline-flex;
     flex: none;
+  }
+  .app-header-slot {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .app-header-slot,
+  .app-header-slot:empty + .app-settings-link {
     margin-inline-start: auto;
   }
   h1 {
@@ -1052,6 +1045,10 @@ input[type="radio"] {
     display: none;
   }
 
+  /*
+   * Direct onder <body> (portal in mobile-nav.tsx), zonder transform, filter of contain op een
+   * voorouder: zo blijft position: fixed aan de onderrand van het viewport, ook tijdens scrollen.
+   */
   .mobile-nav {
     position: fixed;
     inset-inline: 0;
@@ -1059,9 +1056,13 @@ input[type="radio"] {
     z-index: 25;
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
     border-top: 1px solid var(--border-strong);
     background: var(--surface);
+  }
+  /* Toetsenbord open of ingezoomd: de balk zou boven het toetsenbord gaan zweven, dus even weg. */
+  .mobile-nav[data-hidden="true"] {
+    visibility: hidden;
   }
   .mobile-nav a {
     position: relative;
