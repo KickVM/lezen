@@ -53,6 +53,9 @@ const REASONS = [
   [],
 ];
 
+const itemStates = new Map();
+const sports = new Set([7, 22, 38, 42]);
+
 function story(index, view) {
   const source = SOURCES[index % SOURCES.length];
   const extra = index % 4 === 0 ? 4 : index % 3 === 0 ? 1 : 0;
@@ -72,7 +75,7 @@ function story(index, view) {
     url: `https://voorbeeld.invalid/${index}`,
     image_url: index % 5 === 4 ? null : `/api/mock-image/${index}.svg`,
     author: "",
-    section: index % 2 ? "Binnenland" : "Economie",
+    section: sports.has(index) ? "Sport" : index % 2 ? "Binnenland" : "Economie",
     source_id: `s-${source}`,
     source_name: source,
     published_at: minutes(8 + index * 23),
@@ -80,8 +83,8 @@ function story(index, view) {
     topics: [],
     less_topics: ["asielwet", "kabinet"],
     opened: false,
-    saved: view === "saved",
-    read: view === "read",
+    saved: index === 54,
+    read: index === 55,
     hidden: false,
     sources,
     opens_externally: false,
@@ -92,12 +95,20 @@ function story(index, view) {
       view === "teletext"
         ? "Het kabinet is gevallen na een lang overleg over de asielwet. De partijen konden het niet eens worden over de nareis van gezinsleden. Er komen nieuwe verkiezingen. De premier biedt vanavond het ontslag aan bij de koning."
         : null,
+    ...itemStates.get(index),
   };
 }
 
 function page(view, offset, limit) {
-  const count = view === "teletext" ? 15 : view === "foryou" ? 40 : 60;
-  const all = Array.from({ length: count }, (_, i) => story(i, view));
+  const all = Array.from({ length: view === "teletext" ? 15 : 60 }, (_, i) => story(i, view))
+    .filter((item) => {
+      if (view === "teletext") return true;
+      if (view === "saved") return item.saved;
+      if (view === "read") return item.read;
+      return !item.read && (
+        view === "sport" ? item.section === "Sport" : view !== "foryou" || item.section !== "Sport"
+      );
+    }).slice(0, view === "foryou" ? 40 : undefined);
   return {
     items: all.slice(offset, offset + limit),
     total: all.length,
@@ -113,7 +124,7 @@ function image(index) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="hsl(${hue} 45% 55%)"/><circle cx="460" cy="120" r="70" fill="hsl(${hue} 60% 75%)"/><rect y="250" width="640" height="110" fill="hsl(${hue} 35% 35%)"/></svg>`;
 }
 
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://mock");
   const json = (body, status = 200) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -124,6 +135,10 @@ const server = createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "image/svg+xml" });
     return res.end(image(url.pathname.split("/").pop()?.replace(".svg", "")));
   }
+  if (url.pathname === "/api/reading/profile") return json({
+    version: 1, interests: ["Gaza"], muted: ["Voetbal"],
+    learned: [{ kind: "topic", key: "less:topic:inflatie", label: "inflatie", weight: -1.5 }],
+  });
   if (url.pathname === "/api/reading/sources")
     return json({
       sources: SOURCES.map((name) => ({
@@ -138,6 +153,8 @@ const server = createServer((req, res) => {
         article_count: 10,
       })),
       catalog: [],
+      accounts: [],
+      logins: { configured: false, publishers: [] },
     });
   if (url.pathname === "/api/reading/articles") {
     const view = url.searchParams.get("view") ?? "foryou";
@@ -146,13 +163,34 @@ const server = createServer((req, res) => {
     return json(page(view, offset, limit));
   }
   const state = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)\/state$/);
-  if (state) return json(story(Number(state[1].slice(1).split("-")[0]), "latest"));
+  if (state) {
+    const index = Number(state[1].slice(1).split("-")[0]);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { action } = JSON.parse(Buffer.concat(chunks).toString());
+    const changes = {
+      open: { opened: true }, read: { read: true }, unread: { read: false },
+      save: { saved: true }, unsave: { saved: false },
+    };
+    itemStates.set(index, {
+      ...itemStates.get(index),
+      ...changes[action],
+      version: story(index, "latest").version + 1,
+    });
+    return json(story(index, "latest"));
+  }
   const detail = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)$/);
   if (detail)
     return json({
       ...story(Number(detail[1].slice(1).split("-")[0]), "latest"),
       opened: true,
-      body: { status: "ok", blocks: [{ type: "p", text: SUMMARY }], minutes: 2, reason: null, can_fetch: false },
+      body: {
+        status: "ok",
+        blocks: Array.from({ length: 18 }, () => ({ type: "p", text: SUMMARY })),
+        minutes: 2,
+        reason: null,
+        can_fetch: false,
+      },
     });
   json({ detail: "Niet gevonden" }, 404);
 });

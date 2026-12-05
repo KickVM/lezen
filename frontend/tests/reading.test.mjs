@@ -11,6 +11,7 @@ import {
   groupSources,
   isReadingView,
   parseTerms,
+  topicPreferences,
   preferredTarget,
   appLabel,
   choiceSections,
@@ -60,10 +61,10 @@ const story = {
   reasons: [],
 };
 
-test("views: six tabs with Voor jou first and Teletekst right after it", () => {
+test("zeven weergaven met Voor jou vooraan en Sport na Nieuwste", () => {
   assert.deepEqual(
     READING_VIEWS.map(([, label]) => label),
-    ["Voor jou", "Teletekst", "Nieuwste", "Per krant", "Later lezen", "Gelezen"],
+    ["Voor jou", "Nieuwste", "Sport", "Per krant", "Later lezen", "Gelezen", "Teletekst"],
   );
   assert.ok(isReadingView("saved"));
   assert.ok(isReadingView("teletext"));
@@ -109,6 +110,7 @@ test("actions update a story and decide whether it stays in a view", () => {
   assert.equal(staysInView(read, "foryou"), false);
   assert.equal(staysInView(read, "latest"), false);
   assert.equal(staysInView(read, "sources"), false);
+  assert.equal(staysInView(read, "sport"), false);
   assert.equal(staysInView(read, "read"), true);
   assert.equal(staysInView(story, "latest"), true);
   assert.equal(staysInView(story, "sources"), true);
@@ -297,7 +299,7 @@ test("per krant: korte namen op de knoppen, volledige naam languit", () => {
   assert.deepEqual(
     choices.map((c) => [c.id, c.shortName]),
     [
-      ["ft", "FT"], ["fd", "FD"], ["ftm", "FTM"], ["volkskrant", "Volkskrant"], ["ad", "AD"],
+      ["ft", "FT"], ["fd", "FD"], ["ftm", "FTM"], ["volkskrant", "de Volkskrant"], ["ad", "AD"],
       ["nos", "NOS"], ["rtv-utrecht", "RTV Utrecht"], ["nu", "NU.nl"], ["ai-report", "AI Report"],
     ],
   );
@@ -305,7 +307,7 @@ test("per krant: korte namen op de knoppen, volledige naam languit", () => {
   assert.equal(full.FD, "Het Financieele Dagblad");
   assert.equal(full.FT, "Financial Times");
   assert.equal(full.FTM, "Follow the Money");
-  assert.equal(full.Volkskrant, "de Volkskrant");
+  assert.equal(full["de Volkskrant"], "de Volkskrant");
   assert.equal(full.AD, "Algemeen Dagblad");
   assert.equal(full.NOS, "NOS");
   assert.equal(full["RTV Utrecht"], "RTV Utrecht");
@@ -445,4 +447,21 @@ test("closing marks an article as read only after reading to the end", () => {
   assert.equal(shouldAutoMarkRead({ ...base, read: true }), false);
   assert.equal(shouldAutoMarkRead({ ...base, manualUnread: true }), false);
   assert.equal(shouldAutoMarkRead({ ...base, loaded: false }), false);
+});
+
+test("onderwerpvoorkeuren combineren interesses en duimen op één regel", () => {
+  const result = topicPreferences({
+    version: 1,
+    interests: ["Israël"],
+    muted: ["Klimaat"],
+    learned: [
+      { key: "topic:israel", kind: "topic", label: "israel", weight: 1.5 },
+      { key: "less:topic:israel", kind: "topic", label: "israel", weight: -1.5 },
+      { key: "less:story:x", kind: "story", label: "Een verhaal", weight: -1.5 },
+    ],
+  });
+  assert.deepEqual(result, [
+    { label: "Israël", interest: true, more: true, less: true, muted: false },
+    { label: "Klimaat", interest: false, more: false, less: false, muted: true },
+  ]);
 });

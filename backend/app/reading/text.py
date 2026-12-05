@@ -7,6 +7,8 @@ import unicodedata
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from app.reading.catalog import CATALOG, host_of
+
 # Query parameters that only track where a click came from.
 TRACKING = re.compile(
     r"^(utm_.*|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|mkt_tok|_hsenc|_hsmi|xtor|"
@@ -234,9 +236,33 @@ def section_from_url(url):
     return ""
 
 
+SPORT_LABELS = {
+    "sport", "sports", "sportnieuws", "voetbal", "wielrennen", "formule 1", "formule1",
+    "formula 1", "formula one", "f1", "schaatsen", "tennis", "eredivisie", "football",
+    "soccer", "cycling", "ice skating", "speed skating", "basketbal", "basketball",
+    "hockey", "atletiek", "athletics", "motorsport", "rugby", "cricket", "golf",
+}
+
+
+def is_sport(*, section="", url="", labels=(), topics=(), title=""):
+    """Recognise a sports section, path segment or feed category, without guessing from a title."""
+    try:
+        path = urlsplit(url).path
+    except ValueError:
+        path = ""
+    if any(fold(segment) in {"sport", "sports"} for segment in path.split("/")):
+        return True
+    if any(" ".join(fold(label).split()) in SPORT_LABELS for label in (section, *labels)):
+        return True
+    # Older articles mix explicit feed categories and words extracted from the title.
+    # 'sport' is reserved for a real feed label (topics_for skips it in titles).
+    extracted = set(words(title)) - {"sport"}
+    return any(" ".join(fold(topic).split()) in SPORT_LABELS - extracted for topic in topics)
+
+
 def topics_for(title, categories):
     """Up to ten lower-case topics: the feed's own categories, then key words of the title."""
-    result = []
+    result = ["sport"] if is_sport(labels=categories) else []
     for value in categories:
         topic = clean(value, 60).lower()
         if topic and topic not in result and len(topic) >= 2:
@@ -263,15 +289,44 @@ SENTENCE_END = re.compile(r"[.!?]\s+")
 CONFLICT_TOPICS = {"burgeroorlog", "staakt-het-vuren", "vredesakkoord"}
 
 
-def topic_choices(title, summary, topics, section):
+_SOURCE_LABEL_EXCEPTIONS = COMMON_PLACES | {"ai", "economie", "opinie", "politiek", "sport"}
+
+
+def _source_labels(name):
+    key = fold(name).strip()
+    parts = words(name)
+    return {key, " ".join(parts), *(word for word in parts if word not in STOPWORDS)}
+
+
+_CATALOG_TOPIC_NAMES = frozenset(
+    term
+    for _, publisher, label, _, _, site, *_ in CATALOG
+    for name in (publisher, label, host_of(site))
+    for term in _source_labels(name)
+    if term and term not in _SOURCE_LABEL_EXCEPTIONS
+) | {"ft", "ftm", "financieele dagblad", "algemeen dagblad"}
+
+
+def source_topic_names(names):
+    """Skip feed and publisher labels, including words extracted from a longer label."""
+    return _CATALOG_TOPIC_NAMES | {
+        term for name in names for term in _source_labels(name)
+        if term and term not in _SOURCE_LABEL_EXCEPTIONS
+    }
+
+
+def topic_choices(title, summary, topics, section, *, blocked=()):
     """Suggest up to four subjects, using the case and position of names in the text."""
-    skip = STOPWORDS | (GENERIC_TOPICS - COMMON_PLACES) | {fold(section).strip()}
+    skip = STOPWORDS | (GENERIC_TOPICS - COMMON_PLACES) | {fold(section).strip()} | set(blocked)
     ranked = {}
     lead_words = {fold(match.group()) for match in TOPIC_WORD.finditer(summary or "")}
 
     def offer(label, priority):
         key = fold(label)
-        if not 2 <= len(key) <= 60 or key in skip or not any(c.isalpha() for c in key):
+        if (
+            not 2 <= len(key) <= 60 or key in skip or not words(key)
+            or all(word in skip for word in words(key))
+        ):
             return
         if key not in ranked or priority > ranked[key][0]:
             ranked[key] = (priority, label)

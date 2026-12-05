@@ -5,13 +5,13 @@ import { activeNavId, headerLinks, navItems, navShouldHide, viewHref } from "../
 
 test("de ondernavigatie bevat de zes leesweergaven in vaste volgorde, zonder Instellingen", () => {
   const items = navItems();
-  assert.equal(items.length, READING_VIEWS.length);
+  assert.equal(items.length, READING_VIEWS.length - 1);
   assert.equal(items.length, 6);
   assert.deepEqual(
     items.map((item) => item.label),
-    ["Voor jou", "Teletekst", "Nieuwste", "Per krant", "Later lezen", "Gelezen"],
+    ["Voor jou", "Nieuwste", "Sport", "Per krant", "Later lezen", "Teletekst"],
   );
-  assert.equal(items[1].href, "/?tab=teletext");
+  assert.equal(items[2].href, "/?tab=sport");
   assert.ok(!items.some((item) => item.href === "/instellingen"));
 });
 

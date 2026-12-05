@@ -6,6 +6,8 @@ their own subscription. ``subscribed`` is the default for "Ik heb een abonnement
 subscriptions of the owner). Other sources: "Eigen feed of site toevoegen".
 """
 
+from urllib.parse import urlsplit
+
 FEED = "feed"
 TELETEXT = "teletext"
 
@@ -199,6 +201,28 @@ BY_KEY = {
     }
     for key, publisher, name, feed_url, section, site, subscribed, kind in CATALOG
 }
+
+
+def host_of(url):
+    try:
+        return (urlsplit(url or "").hostname or "").removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+_BY_NAME = {name.casefold(): publisher for _, publisher, name, *_ in CATALOG}
+_BY_HOST = {host_of(site): publisher for _, publisher, _, _, _, site, *_ in CATALOG}
+_BY_HOST["teletekst-data.nos.nl"] = "NOS"
+_DISPLAY_NAME = {"FD": "Het Financieele Dagblad", "Financial Times": "FT"}
+
+
+def publisher_name(name, catalog_key=None, *, url=None):
+    """One publisher for catalog feeds and articles published on its site."""
+    item = BY_KEY.get(catalog_key)
+    publisher = item["publisher"] if item else (
+        _BY_HOST.get(host_of(url)) or _BY_NAME.get(name.casefold(), name)
+    )
+    return _DISPLAY_NAME.get(publisher, publisher)
 
 
 def listing():

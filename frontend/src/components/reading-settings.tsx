@@ -18,7 +18,7 @@ import { itemDate } from "@/lib/format";
 import {
   catalogGroups,
   groupSources,
-  parseTerms,
+  topicPreferences,
   type NewspaperLogin,
   type ReadingProfile,
   type ReadingSource,
@@ -775,150 +775,122 @@ function InterestSettings({
   profile: ReadingProfile;
   onSaved: (profile: ReadingProfile) => void;
 }) {
-  const [interests, setInterests] = useState(profile.interests.join("\n")),
-    [muted, setMuted] = useState(profile.muted.join("\n")),
-    [error, setError] = useState(""),
-    [notice, setNotice] = useState(""),
-    [busy, setBusy] = useState(false);
-  async function save(event: FormEvent) {
-    event.preventDefault();
+  const [topic, setTopic] = useState("");
+  const [direction, setDirection] = useState<"interests" | "muted">("interests");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const preferences = topicPreferences(profile);
+  const stories = profile.learned.filter((item) => item.kind === "story");
+
+  async function update(work: () => Promise<ReadingProfile>) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const value = await api<ReadingProfile>(
-        "/reading/profile",
-        send("PUT", {
-          version: profile.version,
-          interests: parseTerms(interests),
-          muted: parseTerms(muted),
-        }),
-      );
-      onSaved(value);
-      setInterests(value.interests.join("\n"));
-      setMuted(value.muted.join("\n"));
-      setNotice("Interesses opgeslagen. Voor jou is bijgewerkt.");
+      const updated = await work();
+      onSaved(updated);
+      return updated;
     } catch (e) {
       setError(errorText(e));
+      return undefined;
     } finally {
       setBusy(false);
     }
   }
-  async function forget(key: string | null) {
-    if (profile.version === null) return;
-    setBusy(true);
-    setError("");
-    try {
-      onSaved(
-        await api<ReadingProfile>(
-          "/reading/profile/forget",
-          send("POST", { version: profile.version, key }),
-        ),
-      );
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    const label = topic.trim().replace(/\s+/g, " ");
+    if (!label) return;
+    if (profile[direction].length >= 40) {
+      setError("Je kunt maximaal 40 onderwerpen per keuze toevoegen.");
+      return;
     }
+    const updated = await update(() => api<ReadingProfile>(
+      "/reading/profile",
+      send("PUT", {
+        version: profile.version,
+        interests: profile.interests,
+        muted: profile.muted,
+        [direction]: [...profile[direction], label],
+      }),
+    ));
+    if (!updated) return;
+    if (!updated[direction].some((term) =>
+      term.localeCompare(label, "nl-NL", { sensitivity: "base" }) === 0
+    )) {
+      setError("Kies een onderwerp, bijvoorbeeld klimaat of Gaza.");
+      return;
+    }
+    setTopic("");
+    setNotice("Onderwerp opgeslagen.");
   }
+
+  function forget(target: { topic: string } | { key: string }) {
+    return update(() => api<ReadingProfile>(
+      "/reading/profile/forget", send("POST", { version: profile.version, ...target }),
+    ));
+  }
+
   return (
-    <section
-      className="card settings-card reading-settings"
-      aria-labelledby="reading-interests"
-    >
-      <h2 id="reading-interests">
-        <Sparkles size={18} aria-hidden /> Wat je wilt lezen
-      </h2>
-      <p className="muted">
-        Voor jou zet artikelen bovenaan die passen bij je interesses, die
-        meerdere kranten brengen, die hoog in een feed staan en die je
-        abonnementen publiceren. Lezen leert ook van wat je opent, bewaart en
-        met Minder hiervan lager zet.
-      </p>
-      <form className="reading-form" onSubmit={save}>
+    <section className="card settings-card reading-settings" aria-labelledby="reading-interests">
+      <h2 id="reading-interests"><Sparkles size={18} aria-hidden /> Onderwerpen voor Voor jou</h2>
+      <form className="reading-form" onSubmit={(event) => void save(event)}>
         <div className="reading-form-grid">
           <label>
-            <span>Interesses</span>
-            <textarea
-              rows={4}
-              value={interests}
-              placeholder={"AI\nklimaat\neconomie"}
-              onChange={(e) => setInterests(e.target.value)}
-            />
-            <small className="muted">
-              Eén per regel. Deze artikelen komen hoger.
-            </small>
+            <span>Onderwerp</span>
+            <input value={topic} maxLength={60} placeholder="Bijvoorbeeld klimaat"
+              onChange={(event) => setTopic(event.target.value)} />
           </label>
           <label>
-            <span>Liever niet</span>
-            <textarea
-              rows={4}
-              value={muted}
-              placeholder={"voetbal\nkoningshuis"}
-              onChange={(e) => setMuted(e.target.value)}
-            />
-            <small className="muted">
-              Eén per regel. Deze verdwijnen uit Voor jou.
-            </small>
+            <span>Voorkeur</span>
+            <select value={direction} onChange={(event) =>
+              setDirection(event.target.value === "muted" ? "muted" : "interests")
+            }>
+              <option value="interests">Meer</option>
+              <option value="muted">Liever niet tonen</option>
+            </select>
           </label>
         </div>
-        {error && (
-          <p className="fin-error" role="alert">
-            {error}
-          </p>
-        )}
-        {notice && <p role="status">{notice}</p>}
-        <p>
-          <button className="desk-primary" disabled={busy}>
-            Opslaan
-          </button>
-        </p>
+        <p><button className="desk-primary" disabled={busy || !topic.trim()}>Toevoegen</button></p>
       </form>
-      <h3 className="appearance-heading">Wat Lezen heeft geleerd</h3>
-      {profile.learned.length === 0 ? (
-        <p className="muted">
-          Nog niets. Open of bewaar artikelen of kies Minder hiervan. Hier verschijnt wat
-          Lezen onthoudt.
-        </p>
-      ) : (
+      {error && <p className="fin-error" role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {preferences.length > 0 && (
+        <ul className="reading-learned">
+          {preferences.map((item) => (
+            <li key={item.label}>
+              <span className="reading-preference">
+                <strong>{item.label}</strong>
+                {item.more && <span className="status-pill positive">Meer</span>}
+                {item.less && <span className="status-pill neutral">Minder</span>}
+                {item.muted && <span className="status-pill neutral">Verborgen</span>}
+              </span>
+              <button className="desk-secondary" disabled={busy}
+                aria-label={`Wis onderwerp ${item.label}`}
+                onClick={() => void forget({ topic: item.label })}>
+                Wissen
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {stories.length > 0 && (
         <>
+          <h3 className="appearance-heading">Afgezwakte verhalen</h3>
           <ul className="reading-learned">
-            {profile.learned.map((item) => (
+            {stories.map((item) => (
               <li key={item.key}>
-                <span
-                  className={`status-pill ${item.weight > 0 ? "positive" : "neutral"}`}
-                >
-                  {item.weight > 0 ? "Meer" : "Minder"}
-                </span>
-                <span>
-                  {item.kind === "source"
-                    ? "Bron"
-                    : item.kind === "section"
-                      ? "Sectie"
-                      : item.kind === "story"
-                        ? "Verhaal"
-                        : "Over"}{" "}
-                  <strong>{item.label}</strong>
-                </span>
-                <button
-                  className="desk-secondary"
-                  disabled={busy}
-                  onClick={() => void forget(item.key)}
-                >
-                  Vergeten
+                <span className="reading-preference">{item.label}</span>
+                <button className="desk-secondary" disabled={busy}
+                  aria-label={`Wis voorkeur voor ${item.label}`}
+                  onClick={() => void forget({ key: item.key })}>
+                  Wissen
                 </button>
               </li>
             ))}
           </ul>
-          <p>
-            <button
-              className="desk-secondary"
-              disabled={busy}
-              onClick={() => void forget(null)}
-            >
-              Alles vergeten
-            </button>
-          </p>
         </>
       )}
     </section>

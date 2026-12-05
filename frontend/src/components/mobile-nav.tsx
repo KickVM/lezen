@@ -3,17 +3,17 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { BookmarkPlus, Check, Clock, Newspaper, Sparkles, Tv, type LucideIcon } from "lucide-react";
+import { BookmarkPlus, Clock, Newspaper, Sparkles, Trophy, Tv, type LucideIcon } from "lucide-react";
 import type { ReadingView } from "@/lib/reading";
 import { activeNavId, navItems, navShouldHide } from "@/lib/navigation";
 
-const ICONS: Record<ReadingView, LucideIcon> = {
+const ICONS: Record<Exclude<ReadingView, "read">, LucideIcon> = {
   foryou: Sparkles,
   teletext: Tv,
   latest: Clock,
   sources: Newspaper,
   saved: BookmarkPlus,
-  read: Check,
+  sport: Trophy,
 };
 
 /** Verbergt de balk zolang het schermtoetsenbord open is of de pagina is ingezoomd (visualViewport). */

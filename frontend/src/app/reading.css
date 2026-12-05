@@ -118,9 +118,6 @@
   background: var(--brand-soft);
 }
 
-.reading-notice-slot:empty {
-  display: none;
-}
 .reading-notice {
   display: flex;
   flex-wrap: wrap;
@@ -147,6 +144,62 @@
 }
 .reading-link-button:hover {
   text-decoration: underline;
+}
+
+.reading-notice-slot[data-compact="true"] {
+  position: fixed;
+  inset-inline: max(var(--space-3), var(--safe-left)) max(var(--space-3), var(--safe-right));
+  bottom: calc(var(--safe-bottom) + var(--space-3));
+  z-index: 24;
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+.reading-notice-slot[data-compact="true"] .reading-notice {
+  position: relative;
+  isolation: isolate;
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--tap);
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  pointer-events: auto;
+  animation: reading-notice-in 180ms ease-out;
+  transition: opacity 180ms ease-out;
+}
+.reading-notice-slot[data-compact="true"] .reading-notice::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  z-index: -1;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-alt);
+}
+.reading-notice-slot[data-compact="true"] .reading-notice[data-leaving="true"] {
+  opacity: 0;
+}
+.reading-notice-slot[data-compact="true"] .reading-link-button {
+  min-width: var(--tap);
+  min-height: var(--tap);
+  color: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
+}
+@keyframes reading-notice-in {
+  from { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reading-notice-slot[data-compact="true"] .reading-notice {
+    animation: none;
+    transition: none;
+  }
 }
 
 .reading-list {
@@ -638,8 +691,12 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.reading-learned li > span:nth-child(2) {
+.reading-preference {
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -903,6 +960,9 @@
   }
   .reading-link-button {
     min-height: var(--tap);
+  }
+  .reading-notice-slot[data-compact="true"] {
+    bottom: calc(var(--nav-height) + var(--safe-bottom) + var(--space-2));
   }
   /* Meldingen met "Ongedaan maken" blijven zichtbaar boven de ondernavigatie. */
   .reading-notice-slot {

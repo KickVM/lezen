@@ -12,22 +12,31 @@
  *      cp /scripts/measure-mobile.mjs . && node measure-mobile.mjs'
  * Uitvoer: JSON op stdout en schermafbeeldingen in $OUT (standaard /out). Exitcode 1 bij een fout.
  */
+import assert from "node:assert/strict";
 import { devices, webkit } from "playwright";
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:3000";
 const OUT = process.env.OUT || "/out";
-const VIEWS = ["foryou", "latest", "sources", "saved", "read"];
+const VIEWS = ["foryou", "latest", "sport", "sources", "saved", "read"];
 
 const browser = await webkit.launch();
-const context = await browser.newContext({ ...devices["iPhone 13"], locale: "nl-NL", timezoneId: "Europe/Amsterdam" });
+const context = await browser.newContext({
+  ...devices["iPhone 13"], locale: "nl-NL", timezoneId: "Europe/Amsterdam", serviceWorkers: "block",
+});
 await context.addCookies([{ name: "lezen_session", value: "meting", url: BASE }]);
-const page = await context.newPage();
+const mobilePage = await context.newPage();
+let page = mobilePage;
+page.setDefaultTimeout(10_000);
 const result = { viewport: page.viewportSize(), views: {}, nav: [], teletext: {} };
 const failures = [];
 
 async function open(path, ready) {
   await page.goto(`${BASE}${path}`, { waitUntil: "networkidle" });
-  await page.waitForSelector(ready, { timeout: 15_000 });
+  try {
+    await page.waitForSelector(ready, { timeout: 15_000 });
+  } catch (error) {
+    throw new Error(`${page.url()}: ${(await page.locator("body").innerText()).slice(0, 350)}`, { cause: error });
+  }
   await page.evaluate(() => document.fonts.ready);
   // De lijst onthoudt de scrollpositie per sessie; meet altijd vanaf de bovenkant.
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -81,6 +90,29 @@ for (const view of ["foryou", "latest"]) {
   const { visible, fullyVisible, overflowX } = await countCards();
   result.fullScreen[view] = { visible, fullyVisible, overflowX };
 }
+await page.setViewportSize(result.viewport);
+
+// Alle zes labels en hitvlakken op de iPhone 13 in de beginschermapp.
+await page.setViewportSize({ width: 390, height: 844 });
+await open("/?tab=sport", ".reading-list > li");
+result.navTargets = await page.locator(".mobile-nav a").evaluateAll((links) => links.map((link) => {
+  const label = link.querySelector("span");
+  const rect = link.getBoundingClientRect();
+  return {
+    label: label.textContent, width: rect.width, height: rect.height,
+    clipped: label.scrollWidth > label.clientWidth,
+    current: link.getAttribute("aria-current") === "page",
+  };
+}));
+assert.deepEqual(result.navTargets.map(({ label }) => label),
+  ["Voor jou", "Nieuwste", "Sport", "Per krant", "Later lezen", "Teletekst"]);
+assert.ok(result.navTargets.every(({ width, height, clipped }) => width >= 44 && height >= 44 && !clipped));
+assert.equal(result.navTargets.find(({ current }) => current)?.label, "Sport");
+await page.getByRole("button", { name: "Meer opties" }).click();
+await page.locator(".more-menu-panel").getByRole("link", { name: "Gelezen", exact: true }).click();
+await page.waitForURL("**/?tab=read");
+await open("/?tab=saved", ".reading-list > li");
+assert.equal(await page.getByRole("link", { name: "Naar Gelezen" }).getAttribute("href"), "/?tab=read");
 await page.setViewportSize(result.viewport);
 
 // Ondernavigatie: blijft onderaan bij elke scrollpositie (ook helemaal onderaan).
@@ -163,6 +195,189 @@ result.teletext.lightBackground = await page.evaluate(() => {
   const screen = document.querySelector(".tt-screen") ?? document.querySelector(".tt");
   return screen ? getComputedStyle(screen).backgroundColor : null;
 });
+
+// Lezeracties. De API wordt opgehouden om het directe sluiten vóór het antwoord te controleren.
+await page.setViewportSize({ width: 390, height: 844 });
+await open("/?tab=latest", ".reading-list > li");
+const actions = [];
+let unblock;
+async function trackActions() {
+  await page.route("**/api/reading/articles/*/state", async (route) => {
+    const { action } = route.request().postDataJSON();
+    actions.push(action);
+    if (action === "save" || action === "read") {
+      await new Promise((resolve) => { unblock = resolve; });
+    }
+    await route.continue();
+  });
+}
+await trackActions();
+let reader = page.locator(".reading-article-dialog");
+let toast = page.locator('.reading-notice-slot[data-compact="true"]');
+let listLinks = page.locator(".reading-list .story-link");
+
+async function scrollToEnd() {
+  await reader.evaluate(async (dialog) => {
+    const scrolled = new Promise((resolve) => dialog.addEventListener("scroll", resolve, { once: true }));
+    dialog.scrollTop = dialog.scrollHeight;
+    await scrolled;
+  });
+}
+
+async function actInReader(button, name, options = {}) {
+  const before = actions.length;
+  const request = page.waitForRequest((req) => req.url().endsWith("/state"));
+  await button.click();
+  await request;
+  await reader.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.activeElement?.matches(".story-link, .reading-page"));
+  const focus = await page.evaluate(() => document.activeElement?.textContent?.trim());
+  assert.equal(focus, options.focus);
+  if (!options.replaces) assert.equal(await toast.count(), 0);
+  assert.ok(unblock, "API-aanroep wacht nog");
+  unblock();
+  unblock = undefined;
+  await toast.waitFor();
+  await page.waitForFunction(
+    (label) => document.querySelector('.reading-notice-slot[data-compact="true"] p')
+      ?.firstChild?.textContent?.trim() === label, name,
+  );
+  assert.deepEqual(actions.slice(before), [options.action]);
+  assert.equal(await toast.getByRole("button", { name: "Ongedaan maken" }).count(), 1);
+}
+
+async function toastMetrics() {
+  return toast.evaluate((slot) => {
+    const pill = slot.querySelector(".reading-notice");
+    const undo = pill.querySelector("button");
+    const rect = pill.getBoundingClientRect();
+    const nav = document.querySelector(".mobile-nav").getBoundingClientRect();
+    const hit = undo.getBoundingClientRect();
+    const background = getComputedStyle(pill, "::before");
+    return {
+      visualHeight: rect.height - parseFloat(background.top) - parseFloat(background.bottom),
+      width: rect.width, center: (rect.left + rect.right) / 2,
+      bottomGap: nav.top - rect.bottom, fontSize: getComputedStyle(pill).fontSize,
+      target: [hit.width, hit.height], background: background.backgroundColor,
+      shadow: getComputedStyle(pill).boxShadow, status: slot.getAttribute("role"),
+      live: slot.getAttribute("aria-live"), overflowX: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+}
+result.reader = {};
+const first = (await listLinks.nth(0).textContent()).trim();
+const next = (await listLinks.nth(1).textContent()).trim();
+await listLinks.nth(0).click();
+await reader.locator("footer").getByRole("button", { name: "Later lezen" }).waitFor();
+await scrollToEnd();
+await actInReader(reader.locator("footer").getByRole("button", { name: "Later lezen" }),
+  "Bewaard", { action: "save", focus: first });
+result.reader.savedToast = await toastMetrics();
+const saved = await (await page.request.get(`${BASE}/api/reading/articles?view=saved`)).json();
+assert.ok(saved.items.some((story) => story.title === first && story.saved && !story.read));
+const undoButton = toast.getByRole("button", { name: "Ongedaan maken" });
+await undoButton.focus();
+await page.waitForTimeout(3300);
+assert.ok(await toast.isVisible(), "toast blijft zichtbaar zolang de link focus heeft");
+const undoResponse = page.waitForResponse((response) =>
+  response.url().endsWith("/state") && response.request().postDataJSON()?.action === "unsave"
+);
+await undoButton.click();
+await undoResponse;
+await toast.waitFor({ state: "hidden" });
+
+await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+await listLinks.nth(0).click();
+await reader.locator("footer").getByRole("button", { name: "Gelezen" }).waitFor();
+await scrollToEnd();
+await actInReader(reader.locator("footer").getByRole("button", { name: "Gelezen" }),
+  "Gelezen", { action: "read", focus: next });
+result.reader.readToast = await toastMetrics();
+assert.equal(await toast.locator(".reading-notice").evaluate((pill) => getComputedStyle(pill).animationName), "none");
+await toast.waitFor({ state: "hidden", timeout: 5000 });
+assert.notEqual((await listLinks.nth(0).textContent()).trim(), first);
+assert.notEqual(result.reader.savedToast.background, result.reader.readToast.background);
+for (const metrics of [result.reader.savedToast, result.reader.readToast]) {
+  assert.ok(metrics.visualHeight >= 36 && metrics.visualHeight <= 40);
+  assert.ok(metrics.width < 230 && Math.abs(metrics.center - 195) < 2);
+  assert.ok(metrics.bottomGap >= 0 && metrics.bottomGap <= 18);
+  assert.ok(metrics.target.every((dimension) => dimension >= 44));
+  assert.equal(metrics.overflowX, 0);
+  assert.equal(metrics.fontSize, "14px");
+  assert.equal(metrics.shadow, "none");
+  assert.equal(metrics.status, "status");
+  assert.equal(metrics.live, "polite");
+}
+// Bovenste knoppen op desktop, automatisch gelezen sluiten, vervangen en pauzeren bij hover.
+const desktopContext = await browser.newContext({
+  viewport: { width: 1280, height: 900 }, locale: "nl-NL", serviceWorkers: "block",
+});
+await desktopContext.addCookies([{ name: "lezen_session", value: "meting", url: BASE }]);
+page = await desktopContext.newPage();
+page.setDefaultTimeout(10_000);
+await trackActions();
+reader = page.locator(".reading-article-dialog");
+toast = page.locator('.reading-notice-slot[data-compact="true"]');
+listLinks = page.locator(".reading-list .story-link");
+await open("/?tab=latest", ".reading-list > li");
+const desktopNext = (await listLinks.nth(1).textContent()).trim();
+const top = reader.locator(".reading-actions");
+await listLinks.nth(0).click();
+await top.getByRole("button", { name: "Gelezen", exact: true }).waitFor();
+await scrollToEnd();
+await actInReader(reader.getByRole("button", { name: "Sluiten" }),
+  "Gelezen", { action: "read", focus: desktopNext });
+await listLinks.nth(0).click();
+await actInReader(top.getByRole("button", { name: "Later lezen", exact: true }),
+  "Bewaard", { action: "save", focus: desktopNext, replaces: true });
+const desktopToast = await toast.locator("p").boundingBox();
+assert.ok(desktopToast.width < 230);
+assert.ok(Math.abs(desktopToast.x + desktopToast.width / 2 - 640) < 2);
+await toast.locator("p").hover();
+await page.waitForTimeout(3300);
+assert.ok(await toast.isVisible(), "toast blijft zichtbaar bij hover");
+await page.mouse.move(10, 10);
+await toast.waitFor({ state: "hidden", timeout: 5000 });
+
+await listLinks.nth(0).click();
+const unsave = page.waitForResponse((response) =>
+  response.url().endsWith("/state") && response.request().postDataJSON()?.action === "unsave"
+);
+await top.getByRole("button", { name: "Later lezen", pressed: true }).click();
+await unsave;
+assert.ok(await reader.isVisible());
+await top.getByRole("button", { name: "Later lezen", pressed: false }).waitFor();
+const desktopAfter = (await listLinks.nth(1).textContent()).trim();
+await actInReader(top.getByRole("button", { name: "Gelezen", exact: true }),
+  "Gelezen", { action: "read", focus: desktopAfter });
+await open("/?tab=read", ".reading-list > li");
+await listLinks.first().click();
+const unread = page.waitForResponse((response) =>
+  response.url().endsWith("/state") && response.request().postDataJSON()?.action === "unread"
+);
+await top.getByRole("button", { name: "Gelezen", pressed: true }).click();
+await unread;
+assert.ok(await reader.isVisible());
+await top.getByRole("button", { name: "Gelezen", pressed: false }).waitFor();
+result.reader.actions = actions;
+
+page = mobilePage;
+result.additionalWidths = [];
+for (const viewport of [{ width: 375, height: 667 }, { width: 360, height: 800 }]) {
+  await page.setViewportSize(viewport);
+  for (const theme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: theme });
+    for (const [path, ready] of [
+      ["/?tab=sport", ".reading-list > li"], ["/instellingen", "#reading-interests"],
+    ]) {
+      await open(path, ready);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      result.additionalWidths.push({ viewport, theme, path, overflow });
+      if (overflow > 0) failures.push(`${viewport.width}px ${theme} ${path}: overloop ${overflow}px`);
+    }
+  }
+}
 
 result.failures = failures;
 console.log(JSON.stringify(result, null, 2));

@@ -2,8 +2,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LogOut, MoreHorizontal, Settings } from "lucide-react";
-import { SETTINGS_HREF } from "@/lib/navigation";
+import { Check, LogOut, MoreHorizontal, Settings } from "lucide-react";
+import { SETTINGS_HREF, viewHref } from "@/lib/navigation";
 import { logout } from "@/lib/session";
 import { ThemeToggle } from "../theme-toggle";
 
@@ -57,6 +57,9 @@ export function MoreMenu({ userName }: { userName?: string }) {
             onClick={() => setOpen(false)}
           >
             <Settings size={16} aria-hidden="true" /> Instellingen
+          </Link>
+          <Link href={viewHref("read")} onClick={() => setOpen(false)}>
+            <Check size={16} aria-hidden="true" /> Gelezen
           </Link>
           <ThemeToggle />
           <hr />

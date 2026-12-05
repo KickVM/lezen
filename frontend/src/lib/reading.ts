@@ -3,15 +3,16 @@
  * Pure, so node tests can check them without a browser.
  */
 
-export type ReadingView = "foryou" | "teletext" | "latest" | "sources" | "saved" | "read";
+export type ReadingView = "foryou" | "teletext" | "latest" | "sport" | "sources" | "saved" | "read";
 
 export const READING_VIEWS: [ReadingView, string][] = [
   ["foryou", "Voor jou"],
-  ["teletext", "Teletekst"],
   ["latest", "Nieuwste"],
+  ["sport", "Sport"],
   ["sources", "Per krant"],
   ["saved", "Later lezen"],
   ["read", "Gelezen"],
+  ["teletext", "Teletekst"],
 ];
 
 export type StorySource = {
@@ -139,6 +140,7 @@ export type ReadingSource = {
   kind: "feed" | "newsletter" | "teletext";
   name: string;
   catalog_key: string | null;
+  publisher?: string;
   login_publisher: string | null;
   feed_url: string;
   site_url: string;
@@ -177,7 +179,7 @@ export type SourcesOverview = {
 
 export type Learned = {
   key: string;
-  kind: "source" | "section" | "story" | "topic";
+  kind: "story" | "topic";
   label: string;
   weight: number;
 };
@@ -188,6 +190,32 @@ export type ReadingProfile = {
   muted: string[];
   learned: Learned[];
 };
+
+export function topicPreferences(profile: ReadingProfile) {
+  type Preference = { label: string; interest: boolean; more: boolean; less: boolean; muted: boolean };
+  const topics = new Map<string, Preference>();
+  function preference(label: string): Preference {
+    const key = label.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("nl-NL");
+    const existing = topics.get(key);
+    if (existing) return existing;
+    const entry = { label, interest: false, more: false, less: false, muted: false };
+    topics.set(key, entry);
+    return entry;
+  }
+  for (const term of profile.interests) {
+    const entry = preference(term);
+    entry.interest = true;
+    entry.more = true;
+  }
+  for (const term of profile.muted) preference(term).muted = true;
+  for (const item of profile.learned) {
+    if (item.kind !== "topic" || !item.weight) continue;
+    const entry = preference(item.label);
+    if (item.weight > 0) entry.more = true;
+    else entry.less = true;
+  }
+  return [...topics.values()].sort((a, b) => a.label.localeCompare(b.label, "nl-NL"));
+}
 
 export type StoryAction = "open" | "save" | "unsave" | "read" | "unread" | "hide" | "unhide";
 
@@ -382,11 +410,11 @@ export function siteOf(url: string): string {
   }
 }
 
-export type LessChoice =
-  | { target: "topic"; topic: string }
-  | { target: "story" | "source" | "section"; topic?: never };
+export type FeedbackDirection = "more" | "less";
 
-export type LessUndo = { key: string; previous: number; version: number };
+export type FeedbackChoice = { target: "topic"; topic: string } | { target: "story" };
+
+export type FeedbackUndo = { key: string; previous: number; version: number; current?: number };
 
 export type SourceGroup = {
   /** Publisher from the catalog; own feeds and newsletters stand alone under their name. */
@@ -418,7 +446,10 @@ export function groupSources(sources: ReadingSource[], catalog: CatalogItem[]): 
   const groups = new Map<string, SourceGroup>();
   for (const source of sources) {
     const newsletter = source.kind === "newsletter";
-    const publisher = (!newsletter && source.catalog_key && publisherOf.get(source.catalog_key)) || "";
+    const publisher = !newsletter && (
+      (source.catalog_key && publisherOf.get(source.catalog_key))
+      || (source.publisher !== source.name && source.publisher)
+    );
     const name = publisher || source.name;
     const id = (newsletter ? "n:" : "f:") + name.toLowerCase();
     let group = groups.get(id);
@@ -478,7 +509,7 @@ const PUBLISHER_NAMES: Record<string, PublisherName> = {
   "financial times": { id: "ft", shortName: "FT", fullName: "Financial Times" },
   fd: { id: "fd", shortName: "FD", fullName: "Het Financieele Dagblad" },
   "follow the money": { id: "ftm", shortName: "FTM", fullName: "Follow the Money" },
-  "de volkskrant": { id: "volkskrant", shortName: "Volkskrant", fullName: "de Volkskrant" },
+  "de volkskrant": { id: "volkskrant", shortName: "de Volkskrant", fullName: "de Volkskrant" },
   ad: { id: "ad", shortName: "AD", fullName: "Algemeen Dagblad" },
   nos: { id: "nos", shortName: "NOS", fullName: "NOS" },
   at5: { id: "at5", shortName: "AT5", fullName: "AT5" },
@@ -508,9 +539,10 @@ export function sourceChoices(sources: ReadingSource[], catalog: CatalogItem[]):
   for (const source of sources) {
     if (!source.enabled) continue;
     const publisher =
-      source.kind !== "newsletter" && source.catalog_key
-        ? publisherOf.get(source.catalog_key)
-        : undefined;
+      source.kind !== "newsletter" && (
+        (source.catalog_key && publisherOf.get(source.catalog_key))
+        || (source.publisher !== source.name && source.publisher)
+      );
     const names: PublisherName = publisher
       ? publisherNames(publisher)
       : { id: source.id, shortName: source.name, fullName: source.name };

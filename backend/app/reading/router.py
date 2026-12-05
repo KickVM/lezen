@@ -2,8 +2,10 @@
 newspaper logins and the reading view with the full text."""
 
 import hashlib
+from collections import Counter
 from datetime import timedelta
 from io import BytesIO
+from itertools import islice
 from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID
@@ -35,7 +37,7 @@ from app.reading import (
 from app.reading.extract import image_url, minutes
 from app.reading.models import ReadingArticle, ReadingLogin, ReadingProfile, ReadingSource
 from app.reading.security import SealError, configured, seal
-from app.reading.text import fold, topic_choices, url_key
+from app.reading.text import fold, is_sport, source_topic_names, topic_choices, url_key
 from app.users.models import User
 
 router = APIRouter(prefix="/reading", tags=["reading"])
@@ -64,6 +66,9 @@ MAX_SOURCES = 100
 IMAGE_MAX_BYTES = 5_000_000
 FOR_YOU_WINDOW = timedelta(hours=36)
 FOR_YOU_LIMIT = 40
+FOR_YOU_PUBLISHER_SHARE = 0.25
+FOR_YOU_SPARSE_WINDOW = timedelta(days=4)
+FOR_YOU_SPARSE_PER_DAY = 5
 LIST_WINDOW = timedelta(days=30)
 MAX_SOURCE_FILTER = 40
 TELETEXT_WINDOW = timedelta(hours=24)
@@ -124,6 +129,7 @@ def source_output(row, accounts=None):
         "kind": row.kind,
         "name": row.name,
         "catalog_key": row.catalog_key,
+        "publisher": catalog.publisher_name(row.name, row.catalog_key, url=row.site_url),
         "login_publisher": adapter.key if adapter.paid else None,
         "feed_url": row.feed_url,
         "site_url": row.site_url,
@@ -399,6 +405,7 @@ class ProfileUpdate(InputModel):
 class Forget(InputModel):
     version: int = Field(ge=1)
     key: str | None = Field(default=None, max_length=80)
+    topic: str | None = Field(default=None, min_length=1, max_length=60)
 
 
 class UndoLess(InputModel):
@@ -406,6 +413,19 @@ class UndoLess(InputModel):
     key: str = Field(max_length=80, pattern=r"^less:")
     previous: float = Field(ge=-score.WEIGHT_LIMIT, le=0)
 
+
+
+class UndoMore(InputModel):
+    version: int = Field(ge=1)
+    key: str = Field(max_length=80, pattern=r"^topic:.+")
+    previous: float = Field(ge=-score.WEIGHT_LIMIT, le=score.WEIGHT_LIMIT)
+    current: float = Field(ge=-score.WEIGHT_LIMIT, le=score.WEIGHT_LIMIT)
+
+
+def account_source_names(db, user_id):
+    return set(db.scalars(
+        select(ReadingSource.name).where(ReadingSource.user_id == user_id)
+    ))
 
 def terms(values):
     result, seen = [], set()
@@ -419,23 +439,8 @@ def terms(values):
     return result
 
 
-def learned_label(key, names, titles):
-    kind, _, value = key.partition(":")
-    if kind == "story":
-        return {"kind": "story", "label": titles.get(value, "Ouder verhaal")}
-    if kind == "source":
-        return {"kind": "source", "label": names.get(value)}
-    if kind == "section":
-        return {"kind": "section", "label": value.capitalize()}
-    return {"kind": "topic", "label": value}
-
-
 def profile_output(db, user_id, row):
-    names = dict(
-        db.execute(
-            select(ReadingSource.id, ReadingSource.name).where(ReadingSource.user_id == user_id)
-        ).all()
-    )
+    blocked = source_topic_names(account_source_names(db, user_id))
     weights = (row.weights if row else None) or {}
     story_keys = [
         key.removeprefix("less:story:") for key in weights if key.startswith("less:story:")
@@ -447,23 +452,23 @@ def profile_output(db, user_id, row):
             .group_by(ReadingArticle.story_key)
         ).all()
     ) if story_keys else {}
-    learned, ordinary = [], 0
-    for key, weight in sorted(
-        weights.items(), key=lambda kv: abs(kv[1]), reverse=True
-    ):
-        explicit = key.startswith(score.LESS_PREFIX)
-        label = learned_label(key.removeprefix(score.LESS_PREFIX), names, titles)
-        if explicit:
-            label["label"] = label["label"] or "Verwijderde bron"
-        else:
-            if not label["label"] or abs(weight) < 0.5 or ordinary >= 16:
+    learned = []
+    for key, weight in sorted(weights.items(), key=lambda kv: abs(kv[1]), reverse=True):
+        if key.startswith("less:story:"):
+            kind, label = "story", titles.get(key.removeprefix("less:story:"), "Ouder verhaal")
+        elif key.startswith(("topic:", "less:topic:")):
+            kind, label = "topic", key.removeprefix(score.LESS_PREFIX).removeprefix("topic:")
+            if label in blocked:
                 continue
-            ordinary += 1
-        learned.append({"key": key, **label, "weight": weight})
+        else:
+            continue
+        learned.append({"key": key, "kind": kind, "label": label, "weight": weight})
+    interests = (row.interests or []) if row else []
+    muted = (row.muted or []) if row else []
     return {
         "version": row.version if row else None,
-        "interests": (row.interests if row else None) or [],
-        "muted": (row.muted if row else None) or [],
+        "interests": [term for term in interests if fold(term) not in blocked],
+        "muted": [term for term in muted if fold(term) not in blocked],
         "learned": learned,
     }
 
@@ -494,8 +499,9 @@ def save_profile(
     row = profile_for(db, user.id, lock=True)
     if body.version != row.version and not (body.version is None and row.version == 1):
         raise HTTPException(409, CHANGED)
-    row.interests = terms(body.interests)
-    row.muted = terms(body.muted)
+    blocked = source_topic_names(account_source_names(db, user.id))
+    row.interests = [term for term in terms(body.interests) if fold(term) not in blocked]
+    row.muted = [term for term in terms(body.muted) if fold(term) not in blocked]
     row.version += 1
     row.updated_at = utcnow()
     audit(db, user.id, "reading.profile_updated", row.id)
@@ -508,9 +514,17 @@ def forget(body: Forget, user: User = Depends(current_user), db: Session = Depen
     row = profile_for(db, user.id, lock=True)
     if row.version != body.version:
         raise HTTPException(409, CHANGED)
-    row.weights = (
-        {k: v for k, v in (row.weights or {}).items() if k != body.key} if body.key else {}
-    )
+    if body.topic:
+        key = score.topic_key(body.topic)
+        row.interests = [term for term in row.interests or [] if score.topic_key(term) != key]
+        row.muted = [term for term in row.muted or [] if score.topic_key(term) != key]
+        row.weights = {
+            k: v for k, v in (row.weights or {}).items() if k not in {key, f"less:{key}"}
+        }
+    elif body.key:
+        row.weights = {k: v for k, v in (row.weights or {}).items() if k != body.key}
+    else:
+        row.weights = {}
     row.version += 1
     row.updated_at = utcnow()
     audit(db, user.id, "reading.profile_forgotten", row.id)
@@ -524,16 +538,34 @@ def undo_less(body: UndoLess, user: User = Depends(current_user), db: Session = 
     weights = dict(row.weights or {})
     if row.version != body.version or weights.get(body.key, 0) >= body.previous:
         raise HTTPException(409, CHANGED)
-    if body.previous:
-        weights[body.key] = body.previous
+    return restore_feedback(db, user.id, row, weights, body.key, body.previous, "less")
+
+
+@router.post("/profile/undo-more", dependencies=mutations)
+def undo_more(body: UndoMore, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = profile_for(db, user.id, lock=True)
+    weights = dict(row.weights or {})
+    if (
+        row.version != body.version
+        or body.current <= body.previous
+        or body.current != score.feedback_weight(body.previous, more=True)
+        or weights.get(body.key) != body.current
+    ):
+        raise HTTPException(409, CHANGED)
+    return restore_feedback(db, user.id, row, weights, body.key, body.previous, "more")
+
+
+def restore_feedback(db, user_id, row, weights, key, previous, direction):
+    if previous:
+        weights[key] = previous
     else:
-        weights.pop(body.key)
+        weights.pop(key)
     row.weights = weights
     row.version += 1
     row.updated_at = utcnow()
-    audit(db, user.id, "reading.article_less_undone", row.id)
+    audit(db, user_id, f"reading.article_{direction}_undone", row.id)
     commit(db)
-    return profile_output(db, user.id, row)
+    return profile_output(db, user_id, row)
 
 
 # ---------- Articles ----------
@@ -545,8 +577,8 @@ class StateChange(InputModel):
     opened_article_id: UUID | None = None
 
 
-class Less(InputModel):
-    target: Literal["source", "section", "story", "topic"]
+class Feedback(InputModel):
+    target: Literal["story", "topic"]
     topic: str | None = Field(default=None, max_length=60)
     version: int | None = Field(default=None, ge=1)
 
@@ -597,48 +629,43 @@ def pick_lead(articles, subscribed, source_ids=None):
     if wanted:
         own = [a for a in articles if any(article_has_source(a, value) for value in wanted)]
         if own:
-            return max(own, key=lambda a: (aware(a.published_at), a.source_id in wanted))
+            return max(
+                own, key=lambda a: (
+                    not score.is_teletext_article(a), aware(a.published_at), a.source_id in wanted,
+                ),
+            )
     return min(
         articles,
         key=lambda a: (
             opens_externally(a),
             a.source_id not in subscribed,
+            score.is_teletext_article(a),
             a.position,
             aware(a.published_at),
         ),
     )
 
 
-def group_output(articles, lead, ranking=None):
-    sources_list, seen = [], set()
+def group_output(articles, lead, ranking=None, *, source_names=()):
+    by_publisher = {}
     for article in [lead] + [a for a in articles if a is not lead]:
         external = opens_externally(article)
-        if article.source_name not in seen:
-            seen.add(article.source_name)
-            sources_list.append(
-                {
+        names = [(score.article_publisher(article), article.source_id)]
+        names.extend(
+            (catalog.publisher_name(other.get("name") or ""), other.get("source_id"))
+            for other in article.also or []
+        )
+        for name, source_id in names:
+            current = by_publisher.get(name)
+            if name and (not current or (current["opens_externally"] and not external)):
+                by_publisher[name] = {
                     "article_id": article.id,
-                    "source_id": article.source_id,
-                    "name": article.source_name,
+                    "source_id": source_id,
+                    "name": name,
                     "url": article.url,
                     "opens_externally": external,
                 }
-            )
-        for other in article.also or []:
-            name = other.get("name") or ""
-            if name and name not in seen:
-                seen.add(name)
-                sources_list.append(
-                    {
-                        "article_id": article.id,
-                        "source_id": other.get("source_id"),
-                        "name": name,
-                        "url": article.url,
-                        "opens_externally": external,
-                    }
-                )
-    # Readable in Lezen first (the lead keeps its place when it is readable itself).
-    sources_list.sort(key=lambda item: item["opens_externally"])
+    sources_list = sorted(by_publisher.values(), key=lambda item: item["opens_externally"])
     cover = (
         f"/api/reading/articles/{lead.id}/images/cover"
         if image_url(lead.image_url, lead.url)
@@ -655,11 +682,14 @@ def group_output(articles, lead, ranking=None):
         "author": lead.author,
         "section": lead.section,
         "source_id": lead.source_id,
-        "source_name": lead.source_name,
+        "source_name": score.article_publisher(lead),
         "published_at": aware(lead.published_at),
         "long_read": lead.long_read,
         "topics": (lead.topics or [])[:6],
-        "less_topics": topic_choices(lead.title, lead.summary, lead.topics, lead.section),
+        "less_topics": topic_choices(
+            lead.title, lead.summary, lead.topics, lead.section,
+            blocked=score.blocked_topics(articles, source_names),
+        ),
         "opened": any(a.opened_at for a in articles),
         "saved": any(a.saved_at for a in articles),
         "read": any(a.read_at for a in articles),
@@ -683,50 +713,139 @@ def subscribed_ids(db, user_id):
     )
 
 
-def ranked(db, user_id, now, query="", limit_rows=2500):
-    """Unread stories within the recommendation window, best first."""
+def sport_source_ids(sources):
+    return {
+        source.id for source in sources
+        if is_sport(section=catalog.BY_KEY.get(source.catalog_key, {}).get("section", ""))
+    }
+
+
+def sport_article(article, sport_sources):
+    return (
+        article.source_id in sport_sources
+        or any(item.get("source_id") in sport_sources for item in article.also or [])
+        or is_sport(
+            section=article.section, url=article.url, topics=article.topics or [],
+            title=article.title,
+        )
+    )
+
+
+def sparse_sources(db, source_ids, user_id, now):
+    """IDs from publishers with fewer than five articles per day over the last four days."""
+    if not source_ids:
+        return set()
+    pairs = db.execute(
+        select(ReadingArticle.source_id, ReadingArticle.story_key)
+        .where(
+            ReadingArticle.user_id == user_id,
+            ReadingArticle.source_id.in_(source_ids),
+            ReadingArticle.published_at >= now - FOR_YOU_SPARSE_WINDOW,
+        )
+        .distinct()
+    )
+    stories = {}
+    for source_id, story_key in pairs:
+        stories.setdefault(source_ids[source_id], set()).add(story_key)
+    threshold = FOR_YOU_SPARSE_PER_DAY * FOR_YOU_SPARSE_WINDOW.days
+    return {
+        source_id for source_id, publisher in source_ids.items()
+        if len(stories.get(publisher, ())) < threshold
+    }
+
+
+def spread_publishers(ranked_stories, subscribed):
+    """Reserve one eligible story per subscribed publisher, then fill by score up to the cap."""
+    cap = int(FOR_YOU_LIMIT * FOR_YOU_PUBLISHER_SHARE)
+    entries = [
+        (score.article_publisher(lead), (members, ranking), lead)
+        for members, ranking in ranked_stories
+        for lead in [pick_lead(members, subscribed)]
+    ]
+    reserved = {}
+    for index, (publisher, _, lead) in enumerate(entries):
+        if lead.source_id in subscribed:
+            reserved.setdefault(publisher, index)
+    indexes = set(list(reserved.values())[:FOR_YOU_LIMIT])
+    counts = Counter(entries[index][0] for index in indexes)
+    for index, (publisher, _, _) in enumerate(entries):
+        if len(indexes) >= FOR_YOU_LIMIT:
+            break
+        if index not in indexes and counts[publisher] < cap:
+            indexes.add(index)
+            counts[publisher] += 1
+
+    pending = [entries[index] for index in sorted(indexes)]
+    selection, last = [], None
+    while pending:
+        # Use the leading score when possible. A majority publisher must go now
+        # to keep enough other publishers left for alternating later.
+        publisher, remaining = counts.most_common(1)[0]
+        needs_majority = remaining == len(pending) - remaining + 1
+        if publisher != last and needs_majority:
+            index = next(i for i, (name, _, _) in enumerate(pending) if name == publisher)
+        else:
+            index = next((i for i, (name, _, _) in enumerate(pending) if name != last), 0)
+        last, story_ranking, _ = pending.pop(index)
+        counts[last] -= 1
+        selection.append(story_ranking)
+    return selection
+
+
+def ranked(db, user_id, now, query="", limit_rows=2500, *, source_names=None):
+    """Unread stories within the publisher's recommendation window, best first."""
+    sources = db.scalars(select(ReadingSource).where(ReadingSource.user_id == user_id)).all()
+    if source_names is None:
+        source_names = {source.name for source in sources}
+    publisher_ids = {
+        source.id: catalog.publisher_name(source.name, source.catalog_key, url=source.site_url)
+        for source in sources if source.enabled
+    }
+    sparse = sparse_sources(db, publisher_ids, user_id, now)
+    sport_sources = sport_source_ids(sources)
     filters = [
         ReadingArticle.user_id == user_id,
         ReadingArticle.hidden_at.is_(None),
         ReadingArticle.read_at.is_(None),
-        ReadingArticle.published_at >= now - FOR_YOU_WINDOW,
+        or_(
+            ReadingArticle.published_at >= now - FOR_YOU_WINDOW,
+            and_(
+                ReadingArticle.source_id.in_(sparse),
+                ReadingArticle.published_at >= now - FOR_YOU_SPARSE_WINDOW,
+            ),
+        ),
     ]
-    filters += search_filters(query)
-    rows = db.scalars(
-        select(ReadingArticle)
-        .where(*filters)
-        .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
-        .limit(limit_rows)
-    ).all()
-    profile_row = profile_for(db, user_id)
-    subscribed = subscribed_ids(db, user_id)
-    stories = grouped(rows)
-    if query.strip():  # too-general subjects are judged on all recent stories, not on a search
-        corpus = grouped(
-            db.scalars(
-                select(ReadingArticle)
-                .where(
-                    ReadingArticle.user_id == user_id,
-                    ReadingArticle.hidden_at.is_(None),
-                    ReadingArticle.read_at.is_(None),
-                    ReadingArticle.published_at >= now - FOR_YOU_WINDOW,
-                )
-                .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
-                .limit(limit_rows)
-            ).all()
+
+    def candidates(extra_filters=()):
+        rows = db.scalars(
+            select(ReadingArticle)
+            .where(*filters, *extra_filters)
+            .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
+            .execution_options(yield_per=200)
         )
-    else:
-        corpus = stories
+        return grouped(islice(
+            (article for article in rows if not sport_article(article, sport_sources)), limit_rows,
+        ))
+
+    profile_row = profile_for(db, user_id)
+    subscribed = {source.id for source in sources if source.subscribed}
+    stories = candidates(search_filters(query))
+    corpus = candidates() if query.strip() else stories
     patterns = score.reading_patterns(
-        recommendation_history(db, user_id, now), now, common_terms=score.common_terms(corpus)
+        recommendation_history(db, user_id, now), now,
+        common_terms=score.common_terms(corpus, source_names), source_names=source_names,
     )
     result = []
     for articles in stories:
-        ranking = score.score_story(articles, profile_row, subscribed, now, patterns=patterns)
+        lead = pick_lead(articles, subscribed)
+        ordered = [lead, *(article for article in articles if article is not lead)]
+        ranking = score.score_story(
+            ordered, profile_row, subscribed, now, patterns=patterns, source_names=source_names,
+        )
         if not ranking["muted"]:
-            result.append((articles, ranking))
+            result.append((ordered, ranking))
     result.sort(key=lambda item: item[1]["score"], reverse=True)
-    return result, subscribed
+    return spread_publishers(result, subscribed), subscribed
 
 
 def teletext_stories(db, user_id, now, query=""):
@@ -800,7 +919,7 @@ def search_filters(query):
 
 @router.get("/articles")
 def articles(
-    view: Literal["foryou", "teletext", "latest", "sources", "saved", "read"] = "foryou",
+    view: Literal["foryou", "teletext", "latest", "sport", "sources", "saved", "read"] = "foryou",
     source_id: list[UUID] | None = Query(default=None),
     q: str = Query("", max_length=200),
     offset: int = Query(0, ge=0, le=5000),
@@ -814,12 +933,12 @@ def articles(
     source_ids = list(dict.fromkeys(str(value) for value in (source_id or [])))[:MAX_SOURCE_FILTER]
     for value in source_ids:
         owned(db, ReadingSource, value, user_id)
+    source_names = account_source_names(db, user_id)
     if view == "foryou":
-        stories, subscribed = ranked(db, user_id, now, q)
-        stories = stories[:FOR_YOU_LIMIT]
+        stories, subscribed = ranked(db, user_id, now, q, source_names=source_names)
         page = stories[offset : offset + limit]
         items = [
-            group_output(story_articles, pick_lead(story_articles, subscribed), ranking)
+            group_output(story_articles, story_articles[0], ranking, source_names=source_names)
             for story_articles, ranking in page
         ]
         total = len(stories)
@@ -831,7 +950,7 @@ def articles(
             if number - TELETEXT_FIRST_PAGE < offset or len(items) >= limit:
                 continue
             lead = pick_lead(story_articles, subscribed)
-            item = group_output(story_articles, lead, ranking)
+            item = group_output(story_articles, lead, ranking, source_names=source_names)
             item["page_number"] = number
             item["brief"] = teletext.teletext_brief(story_articles, lead)
             items.append(item)
@@ -853,10 +972,17 @@ def articles(
             order = [ReadingArticle.published_at.desc()]
         if source_ids:
             filters.append(or_(*(source_matches(db, value) for value in source_ids)))
-        rows = db.scalars(
-            select(ReadingArticle).where(*filters).order_by(*order, ReadingArticle.id).limit(3000)
-        ).all()
-        stories = grouped(rows)
+        statement = select(ReadingArticle).where(*filters).order_by(*order, ReadingArticle.id)
+        if view == "sport":
+            sport_sources = sport_source_ids(db.scalars(
+                select(ReadingSource).where(ReadingSource.user_id == user_id)
+            ))
+            rows = db.scalars(statement.execution_options(yield_per=200))
+            stories = grouped(islice(
+                (article for article in rows if sport_article(article, sport_sources)), 3000,
+            ))
+        else:
+            stories = grouped(db.scalars(statement.limit(3000)))
         total = len(stories)
         page = stories[offset : offset + limit]
         keys = [story_articles[0].story_key for story_articles in page]
@@ -880,8 +1006,12 @@ def articles(
             else:
                 lead = story_articles[0]
             articles_list = list(full.values())
-            _, reasons = score.reduction(articles_list, weights)
-            items.append(group_output(articles_list, lead, {"score": None, "reasons": reasons}))
+            _, reasons = score.reduction(
+                articles_list, weights, blocked=score.blocked_topics(articles_list, source_names),
+            )
+            items.append(group_output(
+                articles_list, lead, {"score": None, "reasons": reasons}, source_names=source_names,
+            ))
     counts = db.execute(
         select(
             func.count(ReadingSource.id),
@@ -984,58 +1114,83 @@ def change_state(
     changed = apply(members, body.action, utcnow())
     if first_time and body.action in score.LEARN:
         row = profile_for(db, user_id, lock=True)
-        row.weights = score.learn(row.weights, opened, body.action)
+        row.weights = score.learn(
+            row.weights, opened, body.action, source_names=account_source_names(db, user_id),
+        )
         row.updated_at = utcnow()
     if changed and body.action != "open":
         audit(db, user_id, f"reading.article_{body.action}", article.id)
     commit(db)
     if body.action == "save" and configured() and article.body_status != "full":
         background.add_task(fulltext.fetch_background, user_id, article.id)
-    return group_output(members, article)
+    return group_output(members, article, source_names=account_source_names(db, user_id))
 
 
 @router.post("/articles/{article_id}/less", dependencies=mutations)
 def less(
     article_id: UUID,
-    body: Less,
+    body: Feedback,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Lower the ranking of matching articles and return the previous preference for undo."""
-    user_id = user.id
+    return article_feedback(db, user.id, article_id, body, more=False)
+
+
+@router.post("/articles/{article_id}/more", dependencies=mutations)
+def more(
+    article_id: UUID,
+    body: Feedback,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if body.target != "topic" or not body.topic:
+        raise HTTPException(422, "Kies een onderwerp uit dit artikel.")
+    return article_feedback(db, user.id, article_id, body, more=True)
+
+
+def article_feedback(db, user_id, article_id, body, *, more):
     article = owned(db, ReadingArticle, article_id, user_id, lock=True)
     if body.version is not None and body.version != article.version:
         raise HTTPException(409, CHANGED)
-    if body.target == "section" and not (article.section or "").strip():
-        raise HTTPException(422, "Dit artikel heeft geen sectie.")
-    if body.target == "source" and not article.source_id:
-        raise HTTPException(422, "De bron van dit artikel bestaat niet meer.")
-    topic = body.topic
-    if body.target == "topic":
-        choices = topic_choices(article.title, article.summary, article.topics, article.section)
-        topic = topic or (choices[0] if choices else None)
-        if not topic or fold(topic) not in {fold(choice) for choice in choices}:
-            raise HTTPException(422, "Kies een onderwerp uit dit artikel.")
-    key = score.less_key(article, body.target, topic)
     members = db.scalars(
         select(ReadingArticle).where(
             ReadingArticle.user_id == user_id, ReadingArticle.story_key == article.story_key
         )
     ).all()
+    source_names = account_source_names(db, user_id)
+    blocked = score.blocked_topics(members, source_names)
+    if body.target == "topic":
+        choices = topic_choices(
+            article.title, article.summary, article.topics, article.section, blocked=blocked,
+        )
+        topic = body.topic or (choices[0] if choices else None)
+        if not topic or fold(topic) not in {fold(choice) for choice in choices}:
+            raise HTTPException(422, "Kies een onderwerp uit dit artikel.")
+        key = score.topic_key(topic)
+    else:
+        key = f"story:{article.story_key}"
+    if not more:
+        key = score.LESS_PREFIX + key
     row = profile_for(db, user_id, lock=True)
-    previous = (row.weights or {}).get(key, 0)
-    weights = score.less(row.weights, key)
+    weights = dict(row.weights or {})
+    previous = weights.get(key, 0)
+    current = score.feedback_weight(previous, more=more)
     undo = None
-    if weights[key] != previous:
+    if current != previous:
+        weights[key] = current
         row.weights = weights
         row.version += 1
         row.updated_at = utcnow()
         undo = {"key": key, "previous": previous, "version": row.version}
-        audit(db, user_id, "reading.article_less", article.id)
+        if more:
+            undo["current"] = current
+        audit(db, user_id, f"reading.article_{'more' if more else 'less'}", article.id)
     commit(db)
-    _, reasons = score.reduction(members, weights)
+    _, reasons = score.reduction(members, weights, blocked=blocked)
     return {
-        "article": group_output(members, article, {"score": None, "reasons": reasons}),
+        "article": group_output(
+            members, article, {"score": None, "reasons": reasons}, source_names=source_names,
+        ),
         "profile": profile_output(db, user_id, row),
         "undo": undo,
     }
@@ -1058,7 +1213,7 @@ def summary(user: User = Depends(current_user), db: Session = Depends(get_db)):
             {
                 "id": lead.id,
                 "title": lead.title,
-                "source_name": lead.source_name,
+                "source_name": score.article_publisher(lead),
                 "url": lead.url,
                 "reasons": ranking["reasons"][:1],
             }
@@ -1099,7 +1254,9 @@ def article_detail(db, user_id, article):
     primary, images = article_images(article, blocks)
     root = f"/api/reading/articles/{article.id}/images"
     return {
-        **group_output(members or [article], article),
+        **group_output(
+            members or [article], article, source_names=account_source_names(db, user_id),
+        ),
         "image_url": f"{root}/cover" if primary and primary not in images.values() else None,
         "body": {
             "status": status,
@@ -1115,7 +1272,9 @@ def article_detail(db, user_id, article):
             "reason": fulltext.reason(SimpleNamespace(body_status=status), login, adapter)
             or (fulltext.login_error("configuration") if not blocks and not configured() else None),
             "fetched_at": aware(article.body_fetched_at) if article.body_fetched_at else None,
-            "publisher": adapter.short if adapter.key != "generic" else article.source_name,
+            "publisher": (
+                adapter.short if adapter.key != "generic" else score.article_publisher(article)
+            ),
             "can_fetch": can_fetch(adapter, status) and configured(),
             "configured": configured(),
         },

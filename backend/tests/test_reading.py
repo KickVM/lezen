@@ -4,6 +4,7 @@ All feeds, newsletters and addresses here are made up (example.* domains).
 """
 
 import json
+from collections import Counter
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -414,7 +415,7 @@ def test_refresh_dedupes_into_stories_and_ranks(client, login, fake_web):
     assert [i["title"] for i in found] == ["Gemeenteraad stemt in met nieuw fietsplan"]
 
 
-def test_opening_an_alternative_learns_from_the_chosen_newspaper(client, login, fake_web):
+def test_opening_an_alternative_marks_the_story_and_learns_topics(client, login, fake_web):
     login()
     for key in ("fd", "volkskrant", "ad"):
         add(client, key)
@@ -437,8 +438,8 @@ def test_opening_an_alternative_learns_from_the_chosen_newspaper(client, login, 
     assert response.json()["opened"] is True
     with SessionLocal() as db:
         weights = db.scalar(select(ReadingProfile)).weights
-        assert weights[score.source_key(chosen["source_id"])] == pytest.approx(0.25)
-        assert score.source_key(jansen["source_id"]) not in weights
+        assert weights
+        assert all(key.startswith("topic:") for key in weights)
         articles = db.scalars(
             select(ReadingArticle).where(ReadingArticle.story_key == jansen["story_key"])
         ).all()
@@ -478,7 +479,8 @@ def test_actions_learn_and_interests_rank(client, login, fake_web):
     )
     with SessionLocal() as db:
         weights = db.scalar(select(ReadingProfile)).weights
-    assert weights["section:economie"] == pytest.approx(0.5)
+    assert "section:economie" not in weights
+    assert weights and max(weights.values()) == pytest.approx(0.5)
     saved_view = client.get("/api/reading/articles?view=saved").json()["items"]
     assert [i["id"] for i in saved_view] == [analysis["id"]]
 
@@ -494,12 +496,7 @@ def test_actions_learn_and_interests_rank(client, login, fake_web):
     less = client.post(
         f"/api/reading/articles/{soup['id']}/less", json={"target": "source"}, headers=ORIGIN
     )
-    assert less.status_code == 200 and less.json()["article"]["hidden"] is False
-    learned = less.json()["profile"]["learned"]
-    assert any(item["kind"] == "source" and item["weight"] < 0 for item in learned)
-    remaining = client.get("/api/reading/articles").json()["items"]
-    soup_after = next(i for i in remaining if "soep" in i["title"])
-    assert "Minder van deze bron" in soup_after["reasons"]
+    assert less.status_code == 422
 
     profile = client.get("/api/reading/profile").json()
     updated = client.put(
@@ -768,17 +765,12 @@ def test_score_explains_itself_and_fades():
     old = score.score_story([article(published_at=now - timedelta(hours=40))], profile, set(), now)
     assert old["score"] < plain["score"]
     weights = score.learn({}, article(section="Opinie", topics=["klimaat"]), "save")
-    assert weights == {"source:s1": 0.5, "section:opinie": 0.35, "topic:klimaat": 0.35}
-    weights = score.less(weights, score.less_key(article(section="Opinie"), "section"))
-    assert weights["less:section:opinie"] == -1.5
-    profile.weights = {"source:s1": 3.0}
-    assert (
-        "Van een bron die je vaak leest"
-        in score.score_story([article()], profile, set(), now)["reasons"]
-    )
-
-
-# ---------- Catalog and Teletekst ----------
+    assert weights == {"topic:klimaat": 0.35}
+    profile.weights = {
+        "source:s1": 3.0, "section:opinie": 2.0,
+        "less:source:s1": -3.0, "less:section:opinie": -2.0,
+    }
+    assert score.score_story([article(section="Opinie")], profile, set(), now) == plain
 
 
 def test_catalog_defaults_follow_the_owners_subscriptions(client, login, monkeypatch):
@@ -924,7 +916,12 @@ def test_section_feeds_show_shared_url_in_both_sources(client, login, monkeypatc
         shared_url,
         "https://nos.nl/artikel/999000-ouder-bericht",
     ]
-    assert {s["source_id"] for s in binnenland_items[0]["sources"]} == {nos["id"], binnenland["id"]}
+    assert binnenland_items[0]["source_name"] == "NOS"
+    assert [s["name"] for s in binnenland_items[0]["sources"]] == ["NOS"]
+    combined = client.get(
+        f"/api/reading/articles?view=sources&source_id={nos['id']}&source_id={binnenland['id']}"
+    ).json()["items"]
+    assert sum(item["url"] == shared_url for item in combined) == 1
     assert [i["url"] for i in economie_items] == ["https://nos.nl/artikel/999002-economie"]
 
     # pick_lead picks an article matching source_id via `also` cleanly (even if another has None).
@@ -988,9 +985,9 @@ def test_latest_view_uses_newest_article_in_grouped_story(client, login, monkeyp
     latest = client.get("/api/reading/articles?view=latest").json()["items"]
     assert len(latest) == 2
     assert "Jansen" in latest[0]["title"]
-    assert latest[0]["source_name"] == "NOS Nieuws"
+    assert latest[0]["source_name"] == "NOS"
     assert latest[0]["published_at"] > latest[1]["published_at"]
-    assert {s["name"] for s in latest[0]["sources"]} == {FD, "NOS Nieuws"}
+    assert {s["name"] for s in latest[0]["sources"]} == {FD, "NOS"}
 
     # Voor jou keeps preferring the subscribed newspaper as lead.
     foryou = client.get("/api/reading/articles?view=foryou").json()["items"]
@@ -1358,7 +1355,7 @@ def test_teletext_view_selects_important_stories_in_24_hours(client, login):
     assert scores == sorted(scores, reverse=True)
     assert all(i["brief"] == f"Korte intro bij {i['title']}." for i in items)
     assert all("Bij 2 kranten" in i["reasons"] for i in items)
-    assert {s["name"] for s in items[0]["sources"]} == {"NOS Nieuws", "AD"}
+    assert {s["name"] for s in items[0]["sources"]} == {"NOS", "AD"}
 
     # Paging keeps the page numbers.
     second = teletext_items(client, "&offset=13&limit=5")
@@ -1584,12 +1581,12 @@ def candidate(title, topics=(), *, hours=3, key=None, **extra):
 def test_learning_responds_after_a_few_articles():
     seen_article = article(section="Energie", topics=["netcongestie"])
     weights = {}
-    for _ in range(4):
+    for _ in range(6):
         weights = score.learn(weights, seen_article, "read")
     now = utcnow()
     profile = SimpleNamespace(interests=[], muted=[], weights=weights)
     ranking = score.score_story([seen_article], profile, set(), now)
-    assert "Van een bron die je vaak leest" in ranking["reasons"]
+    assert "Je leest vaak over netcongestie" in ranking["reasons"]
     assert ranking["score"] > score.score_story([seen_article], None, set(), now)["score"]
 
 
@@ -1608,8 +1605,9 @@ def test_generic_topics_are_not_learned_or_shown():
     weights = score.learn({}, generic, "save")
     assert "topic:nederland" not in weights and "topic:kabinet" not in weights
     assert "topic:netcongestie" in weights
-    profile = SimpleNamespace(interests=[], muted=[], weights={"topic:nederland": 3.0})
-    assert score.score_story([article(topics=["nederland"])], profile, set(), now)["reasons"] == []
+    profile = SimpleNamespace(interests=[], muted=[], weights={"topic:kabinet": 3.0})
+    news = [article(topics=["kabinet"])]
+    assert score.score_story(news, profile, set(), now) == score.score_story(news, None, set(), now)
     topics = text.topics_for("Nederlandse regering krijgt kritiek op netcongestie", [])
     assert topics == ["kritiek", "netcongestie"]
 
@@ -1886,6 +1884,10 @@ def test_foryou_prioritises_news_and_returns_only_the_recent_selection(client, l
         insert_story(db, "older", older, hours=31)
         insert_story(db, "lifestyle", lifestyle, section="Lifestyle", hours=1)
         insert_story(db, "too-old", too_old, hours=38, source_id=source["id"])
+        # A publisher that posts regularly keeps the 36-hour window.
+        for i in range(20):
+            insert_story(db, f"older-{i}", f"Oud bericht {i}", hours=40, source_id=source["id"],
+                         hidden_at=utcnow())
         db.add(ReadingProfile(user_id=OWNER, weights={"less:topic:inflatie": -1.5}))
         db.commit()
 
@@ -1902,8 +1904,10 @@ def test_foryou_prioritises_news_and_returns_only_the_recent_selection(client, l
         for i in range(200):
             insert_story(db, f"item-{i}", f"Bericht {i}", hours=18, source_id=source["id"])
     response = client.get("/api/reading/articles?view=foryou").json()
-    assert response["total"] == len(response["items"]) == reading_router.FOR_YOU_LIMIT
-    assert [item["title"] for item in response["items"][:3]] == [gaza, teletext_headline, hard]
+    assert response["total"] == len(response["items"])
+    assert response["total"] <= reading_router.FOR_YOU_LIMIT
+    assert sum(item["source_name"] == "NOS" for item in response["items"]) == 10
+    assert response["items"][0]["title"] == gaza
     assert len({item["story_key"] for item in response["items"]}) == response["total"]
     offset = reading_router.FOR_YOU_LIMIT
     assert client.get(f"/api/reading/articles?view=foryou&offset={offset}").json()["items"] == []
@@ -1919,7 +1923,7 @@ def test_foryou_prioritises_news_and_returns_only_the_recent_selection(client, l
 def test_news_weight_outweighs_learned_affinity_but_explicit_interests_can_change_it():
     now = utcnow()
     major = [
-        article(source_name=f"Krant {i}", published_at=now - timedelta(hours=10))
+        article(source_name=f"Krant {i}", published_at=now - timedelta(hours=7))
         for i in range(5)
     ]
     local = candidate(
@@ -1993,7 +1997,8 @@ def test_common_subjects_in_the_recent_stories_are_ignored_in_foryou(client, log
             )
         for number in range(22):  # meer dan 12% van de recente verhalen noemt wereldnieuws
             topics = ["wereldnieuws"] if number < 4 else [f"onderwerp{number}"]
-            insert_story(db, f"c{number}", f"Verhaal {number}", topics=topics, hours=2)
+            insert_story(db, f"c{number}", f"Verhaal {number}", topics=topics, hours=2,
+                         sources=(f"Voorbeeldkrant {number % 3}",))
         insert_story(db, "n", "Nieuw over het net", topics=["netcongestie"], hours=2)
     items = foryou(client)
     assert items["Verhaal 0"]["reasons"] == []
@@ -2152,3 +2157,201 @@ def test_articles_carry_opens_externally_in_every_view(client, login):
     ).json()["items"]
     assert by_title(other)["Gedeeld verhaal"]["source_name"] == "NOS"
     assert by_title(other)["Gedeeld verhaal"]["opens_externally"] is False
+
+
+def test_reading_one_publisher_does_not_create_a_publisher_preference():
+    now = utcnow()
+    history = [
+        seen(f"Zonnepanelen op dak {i}", [f"onderwerp-{i}", "Voorbeelddagblad"],
+             source_name="Voorbeelddagblad", section="Binnenland")
+        for i in range(20)
+    ]
+    weights = {"source:s1": 5, "section:binnenland": 5, "less:source:s1": -5}
+    for item in history:
+        weights = score.learn(weights, item, "read")
+    assert weights["source:s1"] == 5 and weights["section:binnenland"] == 5
+    assert "topic:voorbeelddagblad" not in weights
+    patterns = score.reading_patterns(history, now)
+    assert "voorbeelddagblad" not in patterns
+    new_story = candidate(
+        "Buurt opent speeltuin", source_name="Voorbeelddagblad", section="Binnenland",
+    )
+    assert score.score_story(new_story, learned(weights), set(), now, patterns=patterns) == (
+        score.score_story(new_story, None, set(), now)
+    )
+
+
+def test_more_about_gaza_crosses_publishers_and_can_be_undone_and_forgotten(client, login):
+    login()
+    with SessionLocal() as db:
+        source_id = insert_source(db, "Voorbeelddagblad")
+        first = "Voorbeelddagblad meldt overleg in Gaza"
+        second = "Rode Kruis brengt hulp naar Gaza"
+        other = "Bibliotheek krijgt een nieuw dak"
+        insert_story(
+            db, "g1", first, sources=("Voorbeelddagblad",), source_id=source_id,
+            summary="NOS en Voorbeelddagblad schrijven over Gaza en Israël.",
+            topics=["Voorbeelddagblad", "NOS", "Gaza", "Israël"],
+        )
+        insert_story(db, "g2", second, sources=("Andere Nieuwsbron",))
+        insert_story(db, "x", other, sources=("Voorbeelddagblad",), source_id=source_id)
+    before = foryou(client)
+    selected = before[first]
+    assert selected["less_topics"][:2] == ["Gaza", "Israël"]
+    assert not {"Voorbeelddagblad", "NOS"}.intersection(selected["less_topics"])
+    path = f"/api/reading/articles/{selected['id']}/more"
+    for target in ({"target": "topic", "topic": "NOS"}, {"target": "story"}, {"target": "section"}):
+        assert client.post(path, json=target, headers=ORIGIN).status_code == 422
+
+    previous = 0
+    increments = []
+    for _ in range(3):
+        response = client.post(path, json={"target": "topic", "topic": "Gaza"}, headers=ORIGIN)
+        assert response.status_code == 200, response.text
+        undo = response.json()["undo"]
+        increments.append(undo["current"] - previous)
+        previous = undo["current"]
+    assert increments[0] > increments[1] > increments[2] > 0
+    after = foryou(client)
+    assert before[first]["source_name"] != before[second]["source_name"]
+    assert after[first]["score"] > before[first]["score"]
+    assert after[second]["score"] > before[second]["score"]
+    assert after[other]["score"] == pytest.approx(before[other]["score"], abs=0.0002)
+
+    restored = client.post("/api/reading/profile/undo-more", json=undo, headers=ORIGIN)
+    assert restored.status_code == 200
+    assert foryou(client)[second]["score"] < after[second]["score"]
+    stale = client.post("/api/reading/profile/undo-more", json=undo, headers=ORIGIN)
+    assert stale.status_code == 409
+    profile = client.put("/api/reading/profile", headers=ORIGIN, json={
+        "version": restored.json()["version"], "interests": ["Gaza", "NOS"],
+    }).json()
+    assert profile["interests"] == ["Gaza"]
+    profile = client.post(
+        f"/api/reading/articles/{selected['id']}/less",
+        json={"target": "topic", "topic": "Gaza"}, headers=ORIGIN,
+    ).json()["profile"]
+    assert {item["key"] for item in profile["learned"]} == {"topic:gaza", "less:topic:gaza"}
+    cleared = client.post("/api/reading/profile/forget", headers=ORIGIN, json={
+        "version": profile["version"], "topic": "Gaza",
+    }).json()
+    assert cleared["learned"] == [] and cleared["interests"] == []
+
+
+def test_foryou_spreads_publishers_and_includes_sparse_subscriptions(client, login):
+    login()
+    with SessionLocal() as db:
+        for key, name, count, age, title, subscribed in (
+            ("nos", "NOS Nieuws", 60, 2, "Kabinet over energie", False),
+            ("nos-binnenland", "NOS Binnenland", 30, 2, "Regering over woningbouw", False),
+            ("nos-teletekst", "NOS Teletekst", 10, 2, "Conflict rond verkiezingen", False),
+            ("ad", "AD", 60, 2, "Gemeenteraad bespreekt beleid", False),
+            ("fd", FD, 20, 2, "Inflatie op de beurs", True),
+            ("ft", "Financial Times", 15, 2, "Markets react to war in Ukraine", True),
+            ("ftm", "Follow the Money", 2, 48, "Onderzoek naar onnodige subsidies", True),
+        ):
+            source_id = insert_source(db, name, catalog_key=key, subscribed=subscribed)
+            for i in range(count):
+                insert_story(
+                    db, f"{key}-{i}", f"{title} {i}", sources=(name,), hours=age,
+                    source_id=source_id, position=0,
+                    section="Teletekst" if key == "nos-teletekst" else "",
+                )
+    items = list(foryou(client).values())
+    names = [item["source_name"] for item in items]
+    counts = Counter(names)
+    assert len(items) == reading_router.FOR_YOU_LIMIT
+    assert all(count / len(items) <= 0.25 for count in counts.values())
+    assert counts == {FD: 10, "FT": 10, "Follow the Money": 1, "NOS": 10, "AD": 9}
+    assert all(left != right for left, right in zip(names, names[1:], strict=False))
+    assert any("Hard nieuws" in item["reasons"] for item in items if item["source_name"] == "FT")
+    first_page = client.get("/api/reading/articles?view=foryou&limit=5").json()["items"]
+    assert [item["id"] for item in first_page] == [item["id"] for item in items[:5]]
+
+
+def test_nos_teletekst_and_news_share_one_publisher_and_one_card(client, login):
+    login()
+    nos = add(client, "nos")
+    tt = add(client, "nos-teletekst")
+    now = utcnow()
+    with SessionLocal() as db:
+        nos_source = db.get(ReadingSource, nos["id"])
+        tt_source = db.get(ReadingSource, tt["id"])
+        store_items(db, tt_source, [{
+            "title": "Overstroming treft dorpen langs de Maas",
+            "url": "https://nos.nl/teletekst#104", "key": "tt-voorbeeld",
+            "published_at": now, "position": 0,
+        }], now)
+        store_items(db, nos_source, [{
+            "title": "Overstroming treft meerdere dorpen aan de Maas",
+            "url": "https://nos.nl/artikel/12345-voorbeeld",
+            "published_at": now,
+        }], now)
+    items = list(foryou(client).values())
+    assert len(items) == 1
+    item = items[0]
+    assert item["source_id"] == nos["id"] and item["source_name"] == "NOS"
+    assert [source["name"] for source in item["sources"]] == ["NOS"]
+    assert item["reasons"][0] == "Op NOS Teletekst"
+    assert not any(reason.startswith(("Bij ", "Groot verhaal")) for reason in item["reasons"])
+    per_paper = client.get(
+        f"/api/reading/articles?view=sources&source_id={nos['id']}&source_id={tt['id']}"
+    ).json()
+    assert per_paper["total"] == 1 and len(per_paper["items"][0]["sources"]) == 1
+    tt_item = client.get("/api/reading/articles?view=teletext").json()["items"][0]
+    assert tt_item["source_name"] == "NOS" and tt_item["page_number"] == 102
+
+
+@pytest.mark.parametrize(("metadata", "expected"), [
+    ({"section": "Sport"}, True),
+    ({"section": "Eredivisie"}, True),
+    ({"labels": ["wielrennen"]}, True),
+    ({"labels": ["Football"], "title": "Football final draws a record crowd"}, True),
+    ({"labels": ["Formule 1"]}, True),
+    ({"labels": ["F1"]}, True),
+    ({"labels": ["schaatsen", "tennis"]}, True),
+    ({"url": "https://voorbeeld.nl/nieuws/sports/voorbeeld"}, True),
+    ({"url": "https://voorbeeld.nl/sport/uitslagen"}, True),
+    ({"url": "https://voorbeeld.nl/nieuws/sportbeleid?url=/sport/"}, False),
+    ({"section": "Politiek", "title": "Gemeente besluit over sportbeleid"}, False),
+    ({"section": "Binnenland", "title": "Stadionramp tijdens voetbal",
+      "topics": ["stadionramp", "voetbal"]}, False),
+    ({"section": "Sport", "title": "Onderzoek naar gevolgen stadionramp"}, True),
+])
+def test_sport_uses_sections_paths_and_feed_labels(metadata, expected):
+    assert text.is_sport(**metadata) is expected
+
+
+def test_sport_view_excludes_sport_from_foryou_and_preserves_other_views(client, login):
+    login()
+    with SessionLocal() as db:
+        source_id = insert_source(db, "Voorbeeldkrant")
+        source = db.get(ReadingSource, source_id)
+        now = utcnow()
+        main = "Eredivisieclub wint het toernooi"
+        tennis = "Tennisser wint finale van toernooi"
+        stadium = "Gemeenteraad onderzoekt ramp in stadion"
+        policy = "Wielrennen valt onder gemeentelijk sportbeleid"
+        store_items(db, source, [
+            {"title": main, "url": "https://voorbeeld.nl/sport/voetbal/1", "position": 0,
+             "published_at": now - timedelta(hours=1)},
+            {"title": stadium, "url": "https://voorbeeld.nl/nieuws/stadionramp", "position": 1,
+             "published_at": now},
+            {"title": tennis, "url": "https://voorbeeld.nl/nieuws/tennis", "position": 2,
+             "categories": ["Nieuws", "Tennis"], "published_at": now - timedelta(hours=3)},
+            {"title": policy, "url": "https://voorbeeld.nl/politiek/sportbeleid", "position": 3,
+             "categories": ["Politiek"], "published_at": now},
+        ], now)
+        insert_story(db, "championship", main, sources=("Voorbeeldkrant",), source_id=source_id,
+                     section="Sport", hours=2, story_key=db.scalar(
+                         select(ReadingArticle.story_key).where(ReadingArticle.title == main)
+                     ))
+    sport = client.get("/api/reading/articles?view=sport").json()
+    assert [item["title"] for item in sport["items"]] == [main, tennis]
+    assert set(foryou(client)) == {stadium, policy}
+    for path in ("view=latest", f"view=sources&source_id={source_id}"):
+        items = client.get(f"/api/reading/articles?{path}").json()["items"]
+        assert {item["title"] for item in items} == {main, tennis, stadium, policy}
+    mark(client, sport["items"][0]["id"], "read")
+    assert client.get("/api/reading/articles?view=sport").json()["total"] == 1
+    assert client.get("/api/reading/articles?view=read").json()["items"][0]["title"] == main

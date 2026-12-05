@@ -7,7 +7,7 @@ import { READING_VIEWS, isReadingView, type ReadingView } from "./reading.ts";
 
 export type NavId = ReadingView | "instellingen";
 
-export type NavItem = { id: ReadingView; label: string; href: string };
+export type NavItem = { id: Exclude<ReadingView, "read">; label: string; href: string };
 
 export const SETTINGS_HREF = "/instellingen";
 
@@ -30,7 +30,9 @@ export function viewHref(view: ReadingView): string {
 
 /** De zes leesweergaven van de ondernavigatie op de telefoon, in vaste volgorde. */
 export function navItems(): NavItem[] {
-  return READING_VIEWS.map(([id, label]) => ({ id, label, href: viewHref(id) }));
+  return READING_VIEWS
+    .filter((entry): entry is [NavItem["id"], string] => entry[0] !== "read")
+    .map(([id, label]) => ({ id, label, href: viewHref(id) }));
 }
 
 /** Welke bestemming actief is voor dit pad en deze ?tab=-waarde (null buiten de hoofdpagina's). */

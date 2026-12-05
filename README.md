@@ -4,7 +4,7 @@ Zelfstandige Nederlandstalige nieuws- en leesapp voor kranten, nieuwssites (incl
 
 ## Onderdelen
 
-- **Voor jou, Nieuwste, Per krant, Later lezen en Gelezen**: uitlegbare rangschikking zonder server-taalmodel, verhaalclustering, *Minder hiervan* en onderwerpsvoorkeuren.
+- **Voor jou, Nieuwste, Sport, Per krant, Later lezen en Gelezen**: uitlegbare rangschikking zonder server-taalmodel, verhaalclustering, *Meer hiervan*, *Minder hiervan* en onderwerpsvoorkeuren.
 - **Bronnen**: gecontroleerde openbare RSS/Atom-feeds uit de catalogus, eigen feeds (auto-discovery), NOS Teletekst en optionele versleutelde krantenlogins voor volledige artikeltekst in de app.
 - **Nieuwsbrieven**: zelfstandige, alleen-lezen IMAP-koppeling (SSL/TLS, `EXAMINE`, nooit kliklinks volgen of mail wijzigen).
 - **Beveiliging en privacy**: Argon2id-wachtwoorden, `HttpOnly`-sessiecookies, `Origin`-controle, rate limiting, geen openbare registratie, SSRF-beveiliging op feeds en IMAP, en AES-GCM-versleuteling voor logins, cookies, mailwachtwoorden en artikeltekst.

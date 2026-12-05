@@ -113,18 +113,26 @@ in de eigen krantenapp of browser:
 
 ## Voor jou: waarom staat iets bovenaan?
 
-**Voor jou** selecteert maximaal 40 ongelezen verhalen uit de laatste 36 uur
-(`FOR_YOU_LIMIT` in `reading/router.py`). Elk cluster krijgt één kaart met het aantal andere
-bronnen. Onderaan leidt **Nieuwste** naar de volledige lijst op datum. Zoek je in Voor jou,
-dan gelden dezelfde periode en limiet voor de zoekresultaten.
+**Voor jou** selecteert maximaal 40 ongelezen nieuwsverhalen uit de laatste 36 uur.
+Voor uitgevers met gemiddeld minder dan vijf artikelen per dag, gemeten over vier dagen,
+loopt het venster tot vier dagen. Zo blijft er plek voor kleinere uitgevers en achtergrondstukken.
+Zoeken in Voor jou gebruikt hetzelfde venster. **Nieuwste** opent de volledige lijst op datum.
 
-De score vertrekt vanuit nieuwsbelang. Verschillende bronnen die hetzelfde verhaal brengen
-gelden als signaal voor breed nieuwsbelang. Het gewicht groeit afnemend met het aantal bronnen
-(`2,5 × log₂(aantal)`, ongeveer +5,8 bij vijf). Een kop uit de NOS Teletekst-selectie krijgt
-+3 punten, of +3,5 in de eerste drie posities. Titel, sectie en feedlabels kunnen +1,6 geven
-voor politiek, conflict, economie, rampen of gezondheid. Lichte stukken, zoals lifestyle,
-puzzels, aanbiedingen, advertorials, lijstjes en sportuitslagen, krijgen −1,2 wanneer het
-hele cluster uit zulke stukken bestaat. Dit werkt met herkenbare woorden en rubrieken.
+Elke uitgever krijgt maximaal 10 plekken, een kwart van de 40 beschikbare plekken
+(`FOR_YOU_PUBLISHER_SHARE`). De lijst wisselt uitgevers af zolang er verhalen van andere
+uitgevers beschikbaar zijn. Een expliciet abonnement geeft het verhaal eenmaal +1,5 punten.
+Per uitgever met een abonnement reserveert de selectie maximaal één plek voor het hoogst
+scorende verhaal waarvan die uitgever het hoofdartikel levert. Bij een cluster krijgt een
+in Lezen leesbaar abonnementsartikel voorrang. FT kan ook met een directe link in Voor jou staan.
+
+De score vertrekt vanuit nieuwsbelang. Elke uitgever telt één keer per verhaal, ook als hij
+verschillende feeds heeft. NOS Nieuws, de NOS-rubriekfeeds en NOS Teletekst heten in de
+artikellijst allemaal **NOS**. De Volkskrant-rubrieken vallen onder **de Volkskrant**.
+De gewichten voor clustergrootte (`2,5 × log₂(aantal)`) en voor NOS Teletekst (+3, of +3,5
+bij de eerste drie posities) gelden voor het verhaal. De Teletekst-weergave behoudt de
+eigen vormgeving en paginanummers. Hard nieuws krijgt +1,6 aan de hand van Nederlandstalige
+en Engelstalige termen voor onder meer politiek, conflict, economie, rampen en gezondheid.
+Lichte stukken zoals lifestyle, aanbiedingen of puzzels krijgen −1,2.
 
 De persoonlijke bonus is maximaal +3,6 punten. Geleerde voorkeuren en leespatronen dragen
 samen maximaal +1,4 bij, zodat expliciete interesses bij vergelijkbaar nieuws de doorslag
@@ -139,28 +147,30 @@ kaarten rustig blijven; ze staan in het API-antwoord en dienen voor controle en 
 | *Hard nieuws* | Titel, sectie of feedlabel wijst bijvoorbeeld op politiek of conflict |
 | *Licht nieuws of servicebericht* | Het cluster bestaat uit lichtere artikelen, bijvoorbeeld puzzels of aanbiedingen |
 | *Past bij: AI, economie* | Je eigen interesses komen voor in titel, intro, sectie of onderwerpen |
-| *Van een bron die je vaak leest* / *Je leest vaak over …* | Geleerd uit wat je opent en bewaart (pas bij herhaling; één los artikel is te weinig) |
+| *Je leest vaak over …* | Een onderwerp krijgt meer gewicht door leesgedrag of Meer hiervan |
 | *Omdat je vaker las over netcongestie* | Een herhaald leespatroon, zie hieronder |
 | *Bovenaan bij NRC* | Bij de eerste drie artikelen van een feed |
 | *Achtergrond of analyse* | Opinie, analyse, interview, verdieping en dergelijke secties |
-| *Uit je abonnement* | De bron heeft *Ik heb een abonnement* |
+| *Uit je abonnement* | Expliciete instelling *Ik heb een abonnement* bij een bron in het verhaal |
 | *Net verschenen* | Minder dan twee uur oud |
-| *Minder over inflatie* / *Minder van deze bron* | Een keuze via Minder hiervan verlaagt de score; de kaart wordt dan licht gedimd, zonder label |
+| *Minder over inflatie* / *Minder van dit verhaal* | Een keuze via Minder hiervan verlaagt de score; de kaart wordt dan licht gedimd, zonder label |
 
-**Leren**: openen, *Later lezen* en *Markeer gelezen* tellen positief mee voor de bron, de sectie
-en de onderwerpen van het artikel. De uitleg noemt die voorkeur pas bij herhaling.
+Openen, **Later lezen** en **Gelezen** verhogen het gewicht van onderwerpen. Oude bron-
+en sectiegewichten blijven opgeslagen en tellen niet meer mee. Het menu **Meer hiervan**
+en **Minder hiervan** geeft maximaal vier onderwerpen, met namen, plaatsen en conflicten
+uit titel en intro vooraan. Meer geeft een steeds kleinere verhoging tot het plafond.
+Minder verlaagt de score begrensd en biedt ook **Dit verhaal**. Bij een verlaging dimt de
+kaart licht. Met **Ongedaan maken** herstel je de vorige voorkeur.
 
-**Minder hiervan** biedt maximaal vier onderwerpen uit titel, intro en feedlabels. Herkenbare
-namen, plaatsen en conflicten krijgen voorrang. Bij een kop over bewakers bij een grenspost
-in Gaza verschijnen bijvoorbeeld *Gaza* en *Israël*. Je kunt ook *Dit verhaal*, *Deze bron*
-of een beschikbare sectie kiezen. Bij elke herhaalde keuze wordt de score verder verlaagd
-tot een ondergrens. Voor jou zet passende artikelen lager. De selectie kan daardoor andere
-verhalen opnemen. Nieuwste en Per krant houden de volgorde op datum en dimmen het artikel licht. Met **Ongedaan maken** herstel je het gewicht van vóór de laatste klik.
-Onder **Wat Lezen heeft geleerd** in Instellingen kun je voorkeuren één voor één of
-allemaal vergeten.
+In **Instellingen → Onderwerpen voor Voor jou** staan de onderwerpvoorkeuren met **Meer**,
+**Minder** of **Verborgen**. Je kunt zelf een onderwerp toevoegen met **Meer** of
+**Liever niet tonen**. **Wissen** verwijdert de interesse en de opgeslagen gewichten voor
+dat onderwerp. Afgezwakte verhalen kun je daar ook wissen. Leespatronen worden berekend
+uit recente leesactiviteit. Bronbeheer houdt de afzonderlijke feeds per uitgever beschikbaar.
 
-Migratie `0002_less_reduces` neemt bestaande negatieve gewichten over en maakt verhalen die
-door een oude duim omlaag waren verborgen weer zichtbaar met een lagere score.
+Migratie `0002_less_reduces` maakte verhalen die door een oude duim omlaag waren verborgen
+weer zichtbaar met een lagere score. Voor de huidige onderwerpvoorkeuren en uitgeversindeling
+is geen extra migratie nodig.
 
 **Voorstellen in Voor jou**: er is geen apart voorstelblok en geen `/recommendations`-endpoint.
 Leesvoorstellen zitten rustig in Voor jou zelf, als bonus met een reden (`reading_patterns` en
@@ -175,26 +185,28 @@ onderwerpen). Na **Minder hiervan** op dat onderwerp, of als het onderwerp bij *
 staat, verdwijnt de bonus direct. Algemene woorden (*kabinet*, *minister*, *bewakers*,
 *miljoen*, *volgens*, sectienamen en algemene namen als *Nederland*; `GENERIC_TOPICS` in
 `reading/text.py`) tellen niet mee voor het leren van voorkeuren. Plaatsnamen en landnamen
-kun je wel expliciet kiezen in het menu **Minder hiervan**. Is er
+kun je wel expliciet kiezen met **Meer hiervan** of **Minder hiervan**. Is er
 voldoende nieuws (minstens 20 recente verhalen), dan wordt ook elk onderwerp genegeerd dat in
 meer dan 12% van die verhalen voorkomt.
 
-**Interesses en Liever niet**: in Instellingen vul je onderwerpen in die hoger moeten
-(bijvoorbeeld *AI*, *klimaat*) en onderwerpen die uit Voor jou moeten verdwijnen
-(bijvoorbeeld *voetbal*). Korte woorden matchen als heel woord, langere ook als begin van een
-woord (*econom* vindt *economische*).
+Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf letters
+(*econom* vindt *economische*).
 
 ## Weergaven, thema en PWA
 
-- **Voor jou** (maximaal 40 ongelezen verhalen uit de laatste 36 uur), **Teletekst**, **Nieuwste**,
-  **Per krant**, **Later lezen** en **Gelezen**. Tabblad, zoekterm en gekozen krant staan in de URL.
-- **Gelezen verdwijnt uit de feeds**: een gelezen artikel staat niet meer in Voor jou, Nieuwste en Per
-  krant en is terug te vinden onder **Gelezen**. Later lezen houdt bewaarde artikelen tot je ze
+- **Voor jou**, **Nieuwste**, **Sport**, **Per krant**, **Later lezen**, **Gelezen** en **Teletekst**.
+  Tabblad, zoekterm en gekozen krant staan in de URL.
+- **Sport** toont ongelezen sportverhalen op datum. Feedlabels, sportrubrieken en sportpaden
+  bepalen welke artikelen meetellen. Algemeen nieuws over bijvoorbeeld sportbeleid blijft
+  in het nieuwsaanbod. Sportartikelen vallen buiten Voor jou en blijven zichtbaar in Nieuwste
+  en Per krant.
+- **Gelezen verdwijnt uit de feeds**: een gelezen artikel verhuist van Voor jou, Nieuwste,
+  Sport en Per krant naar **Gelezen**. Later lezen houdt bewaarde artikelen tot je ze
   eruit haalt; Teletekst houdt gelezen koppen (gedimd), zodat de paginanummers 102–116 stabiel blijven.
   De teller daalt direct mee en *Ongedaan maken* zet het artikel terug.
 - **Automatisch gelezen**: sluit je een artikel nadat je onderaan bent gekomen (scrollen tot het
   onzichtbare eindpunt in beeld is, op iOS Safari met een scrollcontrole als vangnet), dan markeert Lezen
-  het als gelezen en verschijnt *Gemarkeerd als gelezen. Ongedaan maken*. Past een kort artikel al in
+  het als gelezen en verschijnt *Gelezen* met *Ongedaan maken*. Past een kort artikel al in
   het scherm, dan telt het na 1,5 seconde leestijd. Pas als de volledige tekst is geladen telt de
   detectie; per ongeluk openen en weer wegklikken markeert niets. Alle sluitroutes (Terug, ×, Escape,
   buiten klikken) doen hetzelfde. Zet je het artikel zelf terug op ongelezen, dan blijft het ongelezen.
@@ -254,36 +266,40 @@ alleen de belangrijkste koppen van nu, met per verhaal een kort, beknopt stuk te
 
 De telefoonweergave geldt tot 720 px breed en is ontworpen voor een iPhone 13 (390 × 844 CSS-px).
 
-- **Navigatie**: een vaste ondernavigatie onderaan met de zes leesweergaven Voor jou, Teletekst,
-  Nieuwste, Per krant, Later lezen en Gelezen (`components/mobile-nav.tsx`, logica in
+- **Navigatie**: een vaste ondernavigatie onderaan met de zes leesweergaven Voor jou, Nieuwste,
+  Sport, Per krant, Later lezen en Teletekst (`components/mobile-nav.tsx`, logica in
   `lib/navigation.ts`). De balk hangt via een portal direct onder `<body>` met
   `position: fixed; inset-inline: 0; bottom: 0` en `env(safe-area-inset-bottom)` als opvulling. Het
   document scrolt zelf: `html` en `body` hebben geen `overflow`, vaste hoogte of `transform` (zie
   *Ondernavigatie op iOS* hieronder). Bij een open schermtoetsenbord of een ingezoomde pagina
   (`visualViewport`, `navShouldHide`) verdwijnt de balk even. De kop toont merk, een vergrootglas
   en een verversknop (via de plek `HEADER_SLOT_ID`), een Instellingen-knop (44 × 44,
-  `aria-label`) en een menu (Instellingen, thema en uitloggen). Op een computer staan Lezen, Teletekst en Instellingen
-  in de kop en blijft de weergavebalk met alle zes weergaven bestaan.
+  `aria-label`) en een menu met Instellingen, Gelezen, thema en uitloggen. Onderaan Later lezen staat
+  ook een link naar Gelezen. De weergavebalk op de computer toont alle zeven weergaven.
 - **Veilige randen**: het viewport heeft `viewport-fit=cover`; de kop, ondernavigatie, leesweergave en
   het inlogscherm houden rekening met `env(safe-area-inset-*)` (de variabelen `--safe-*` in
   `globals.css`). De leesweergave gebruikt `100dvh`, zodat de Safari-adresbalk niets afknipt; de
   pagina zelf niet.
 - **Aanraken**: knoppen, links en invoer zijn minstens 44 px hoog (`--tap`), invoervelden hebben
   16 px lettergrootte (anders zoomt iOS in) en acties hebben 8 px ruimte ertussen.
-- **Lijst** (Voor jou, Nieuwste, Per krant, Later lezen, Gelezen): compacte rijen zoals in een
+- **Lijst** (Voor jou, Nieuwste, Sport, Per krant, Later lezen, Gelezen): compacte rijen zoals in een
   nieuwsapp, gescheiden door dunne lijnen. Elke rij heeft de titel (2 regels, 17 px, halfvet), een
   metaregel met alleen bron en tijd (*NOS · 14:32*, `shortTime`) en bij meer kranten een klein *+4*
   (`otherSourceCount`), en rechts een vierkante foto van 72 px. Op een breed scherm komt er één regel
   intro bij. Bovenaan Voor jou staat één hoofdverhaal met een brede foto (niet bij zoeken). De hele
   rij opent het artikel; het kleine "…" (aanraakvlak 44 × 44 via `::before`) opent een onderblad met
-  Lezen of Open in {krant}, Kies krant, Later lezen, Markeer als gelezen en Minder hiervan. Er staan
+  Lezen of Open in {krant}, Kies krant, Later lezen, Markeer als gelezen, Meer hiervan en Minder hiervan. Er staan
   geen uitleglabels meer op de kaart; een afgezwakt artikel (`isReduced`) is licht gedimd. Geen
   dubbele kop: op de telefoon is de paginatitel alleen voor schermlezers, het zoekveld klapt open
   via het vergrootglas en *Nu verversen* is een icoon in de kop. Bij Per krant schuift de bronkeuze
   zijwaarts in een eigen rij. "Ongedaan maken" staat als melding boven de ondernavigatie.
 - **Leesweergave**: een scherm vol met vaste kop en een vaste onderbalk (**Terug**, Later lezen,
   Gelezen) binnen duimbereik; tekst 18 px met regelafstand 1,65 (circa 38 tekens per regel).
-  Keuzemenu's (Minder hiervan, Kies krant) komen als onderblad omhoog.
+  **Gelezen** en **Later lezen** sluiten het artikel zodra je het markeert of bewaart.
+  De focus gaat terug naar de lijst. Bewaren slaat de automatische gelezen-markering over,
+  ook onderaan het artikel. **Gelezen** en **Bewaard** verschijnen als compacte meldingen met
+  **Ongedaan maken**. Ze verdwijnen na ongeveer drie seconden en blijven staan zolang je
+  erop wijst of de knop focus heeft. Bij verminderde beweging verloopt dit zonder animatie.
 - **Past in het scherm**: geen horizontale scroll. Lange woorden en URL's breken af; afbeeldingen,
   tabellen, `pre`/code en embeds blijven binnen de kolom of scrollen in hun eigen blok.
   `.app-main` heeft `overflow-x: clip` als vangnet (niet `body`, zie hieronder).
@@ -310,7 +326,9 @@ nabootsen; de meting controleert dat de balk op elke scrollpositie onderaan blij
 `frontend/scripts/measure-mobile.mjs` meet in Playwright WebKit met het profiel *iPhone 13*
 (390 × 664 zichtbaar in Safari) en daarna op 390 × 844 (beginschermapp): horizontale overloop,
 kaarten in de eerste viewport, de positie van de ondernavigatie bij 0, 25, 50, 75 en 100% scrollen,
-en de Teletekst-weergave (40 kolommen, zwart, aanraakdoelen, springen naar 104 en pijl rechts).
+de zes navigatielabels en hun aanraakdoelen, en de Teletekst-weergave (40 kolommen, zwart,
+aanraakdoelen, springen naar 104 en pijl rechts). De lezerproef controleert direct sluiten,
+terugkerende focus, de acties en de compacte melding met Ongedaan maken in licht en donker.
 `frontend/scripts/mock-backend.mjs` is een nagemaakte backend met verzonnen artikelen.
 
 ```bash

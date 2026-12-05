@@ -15,6 +15,8 @@ import {
   Search,
   Sparkles,
   ThumbsDown,
+  ThumbsUp,
+  Trophy,
   Tv,
   Undo2,
   X,
@@ -42,8 +44,9 @@ import {
   staysInView,
   type ArticleBlock,
   type CatalogItem,
-  type LessChoice,
-  type LessUndo,
+  type FeedbackChoice,
+  type FeedbackDirection,
+  type FeedbackUndo,
   type ReadingArticle,
   type ReadingSource,
   type ReadingView,
@@ -60,12 +63,17 @@ import { TeletextView } from "./teletext-view";
 import { HEADER_SLOT_ID } from "@/lib/navigation";
 
 const PAGE = 30;
+const TOAST_MS = 3000;
+const TOAST_FADE_MS = 180;
+const feedbackLabels = { more: "Meer hiervan", less: "Minder hiervan" };
+const feedbackIcons = { more: ThumbsUp, less: ThumbsDown };
 const errorText = (e: unknown) =>
   e instanceof Error ? e.message : "Dit is niet gelukt. Probeer opnieuw.";
 const viewIcons: Record<ReadingView, typeof Sparkles> = {
   foryou: Sparkles,
   teletext: Tv,
   latest: Clock,
+  sport: Trophy,
   sources: Newspaper,
   saved: BookmarkPlus,
   read: Check,
@@ -74,6 +82,7 @@ const emptyText: Record<ReadingView, string> = {
   foryou: "Je bent bij. Nieuwe artikelen verschijnen hier vanzelf.",
   teletext: "Er zijn nu geen belangrijke koppen. Kies Nu verversen of kom later terug.",
   latest: "Nog geen artikelen opgehaald. Kies Nu verversen.",
+  sport: "Er zijn geen ongelezen sportartikelen.",
   sources: "Geen artikelen van deze bron in de afgelopen dertig dagen.",
   saved: "Bewaar artikelen met Later lezen; ze blijven hier staan.",
   read: "Artikelen die je als gelezen markeert, vind je hier terug.",
@@ -121,12 +130,25 @@ export function ReadingWorkspace() {
     [loading, setLoading] = useState(true),
     [more, setMore] = useState(false),
     [error, setError] = useState(""),
-    [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null),
+    [notice, setNotice] = useState<Notice | null>(null),
     [refreshing, setRefreshing] = useState(false),
     [readerId, setReaderId] = useState<string | null>(null),
     [searchOpen, setSearchOpen] = useState(false),
     [reload, setReload] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
+  const noticeRequest = useRef(0);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const readerStoryId = useRef<string | null>(null);
+  const restoreFocus = useRef<string[] | null>(null);
+  useEffect(() => {
+    if (readerId !== null || !restoreFocus.current) return;
+    const ids = restoreFocus.current;
+    restoreFocus.current = null;
+    const link = ids
+      .map((id) => document.getElementById(`story-${id}`)?.querySelector<HTMLElement>(".story-link"))
+      .find(Boolean);
+    (link ?? pageRef.current)?.focus({ preventScroll: true });
+  }, [readerId]);
   useScrollMemory("lezen", !loading);
   const choices = useMemo(() => sourceChoices(sources, catalog), [sources, catalog]);
   const selection = useMemo(
@@ -197,9 +219,13 @@ export function ReadingWorkspace() {
   function replace(story: Story) {
     setData((current) => {
       if (!current) return current;
-      const items = current.items
-        .map((item) => (item.id === story.id ? story : item))
-        .filter((item) => item.id !== story.id || staysInView(item, view));
+      const items = current.items.flatMap((item) => {
+        if (item.story_key !== story.story_key) return [item];
+        const updated = item.id === story.id ? keepRanking(story, item) : {
+          ...item, opened: story.opened, saved: story.saved, read: story.read, hidden: story.hidden,
+        };
+        return staysInView(updated, view) ? [updated] : [];
+      });
       // Verdwijnt het verhaal uit deze lijst, dan daalt ook het totaal mee.
       const total = Math.max(0, current.total - (current.items.length - items.length));
       return { ...current, items, total };
@@ -209,6 +235,7 @@ export function ReadingWorkspace() {
   async function act(story: Story, action: StoryAction, undo?: StoryAction, openedArticleId?: string) {
     setError("");
     const previous = data;
+    const noticeId = undo ? ++noticeRequest.current : null;
     replace(applyAction(story, action));
     try {
       const saved = await api<Story>(
@@ -218,17 +245,20 @@ export function ReadingWorkspace() {
           : { action, version: story.version }),
       );
       replace(keepRanking(saved, story));
-      const refillsSelection = view === "foryou" && (action === "read" || action === "unread");
+      const refillsSelection = action === "unread"
+        || (action === "read" && (view === "foryou" || view === "read"))
+        || (action === "save" && view === "saved");
       if (refillsSelection || !data?.items.some((item) => item.id === story.id)) {
         setReload((r) => r + 1);
       }
-      if (undo)
+      if (undo && noticeId === noticeRequest.current)
         setNotice({
+          compact: action === "read" || action === "save",
           text:
             action === "read"
-              ? "Gemarkeerd als gelezen."
+              ? "Gelezen"
               : action === "save"
-                ? "Bewaard bij Later lezen."
+                ? "Bewaard"
                 : action === "unsave"
                   ? "Uit Later lezen gehaald."
                   : "Bijgewerkt.",
@@ -242,24 +272,17 @@ export function ReadingWorkspace() {
     }
   }
 
-  async function less(story: Story, choice: LessChoice) {
+  async function feedback(story: Story, direction: FeedbackDirection, choice: FeedbackChoice) {
     setError("");
     try {
-      const { undo } = await api<{ undo: LessUndo | null }>(
-        `/reading/articles/${story.id}/less`,
+      const { undo } = await api<{ undo: FeedbackUndo | null }>(
+        `/reading/articles/${story.id}/${direction}`,
         send("POST", { ...choice, version: story.version }),
       );
-      const what =
-        choice.target === "source"
-          ? story.source_name
-          : choice.target === "section"
-            ? `de sectie ${story.section}`
-            : choice.target === "story"
-              ? "dit verhaal"
-              : `‘${choice.topic}’`;
+      const what = choice.target === "story" ? "van dit verhaal" : `over ‘${choice.topic}’`;
       setNotice({
-        text: `Minder van ${what}.`,
-        undo: undo ? () => void undoLess(undo) : undefined,
+        text: `${direction === "more" ? "Meer" : "Minder"} ${what}.`,
+        undo: undo ? () => void undoFeedback(direction, undo) : undefined,
       });
       setReload((r) => r + 1);
       return true;
@@ -268,10 +291,10 @@ export function ReadingWorkspace() {
     }
   }
 
-  async function undoLess(undo: LessUndo) {
+  async function undoFeedback(direction: FeedbackDirection, undo: FeedbackUndo) {
     setError("");
     try {
-      await api("/reading/profile/undo-less", send("POST", undo));
+      await api(`/reading/profile/undo-${direction}`, send("POST", undo));
       setNotice({ text: "Voorkeur hersteld." });
       setReload((r) => r + 1);
     } catch (e) {
@@ -281,7 +304,26 @@ export function ReadingWorkspace() {
 
   function openReader(story: Story, articleId = story.id) {
     setError("");
+    readerStoryId.current = story.id;
     setReaderId(articleId);
+  }
+
+  function closeReader(action?: "read" | "save") {
+    if (action) {
+      const items = data?.items ?? [];
+      const index = items.findIndex((story) => story.id === readerStoryId.current);
+      if (index >= 0) {
+        const story = items[index];
+        const target = staysInView(applyAction(story, action), view) ? story : null;
+        restoreFocus.current = [target?.id, items[index + 1]?.id, items[index - 1]?.id]
+          .filter((id): id is string => Boolean(id));
+      } else {
+        restoreFocus.current = [];
+      }
+      // Teletekst bewaart de eigen focus bij het sluiten van de lezer.
+      if (view === "teletext") restoreFocus.current = null;
+    }
+    setReaderId(null);
   }
 
   async function refresh() {
@@ -384,7 +426,13 @@ export function ReadingWorkspace() {
           <RefreshCw size={20} className={refreshing ? "spin" : ""} aria-hidden="true" />
         </button>
       </HeaderActions>
-      <div className={`reading-page${view === "teletext" ? " is-teletext" : ""}`}>
+      <div
+        ref={pageRef}
+        tabIndex={-1}
+        role="region"
+        aria-label={viewLabel(view)}
+        className={`reading-page${view === "teletext" ? " is-teletext" : ""}`}
+      >
         {view !== "teletext" && (
           <div className="reading-toolbar" id="lezen-zoeken" data-open={showSearch || undefined}>
             <label className="reading-search">
@@ -435,24 +483,10 @@ export function ReadingWorkspace() {
             {error}
           </p>
         )}
-        <div aria-live="polite" className="reading-notice-slot">
-          {notice && (
-            <p className="reading-notice" role="status">
-              {notice.text}
-              {notice.undo && (
-                <button
-                  className="reading-link-button"
-                  onClick={() => {
-                    notice.undo?.();
-                    setNotice(null);
-                  }}
-                >
-                  <Undo2 size={14} aria-hidden="true" /> Ongedaan maken
-                </button>
-              )}
-            </p>
-          )}
-        </div>
+        <ReadingNotice
+          notice={notice}
+          dismiss={(shown) => setNotice((current) => current === shown ? null : current)}
+        />
         {noSources ? (
           <EmptyState
             icon={Newspaper}
@@ -494,7 +528,7 @@ export function ReadingWorkspace() {
                       lead={view === "foryou" && position === 0 && !query && Boolean(story.image_url)}
                       onOpen={(articleId) => openReader(story, articleId)}
                       onAction={(action, undo, opened) => void act(story, action, undo, opened)}
-                      onLess={(target) => void less(story, target)}
+                      onFeedback={(direction, choice) => void feedback(story, direction, choice)}
                     />
                   </li>
                 ))}
@@ -511,6 +545,9 @@ export function ReadingWorkspace() {
             )}
           </>
         )}
+        {view === "saved" && (
+          <p className="reading-selection-end"><Link href="/?tab=read">Naar Gelezen</Link></p>
+        )}
         {view === "foryou" && !noSources && !loading && data && (
           <p className="reading-selection-end">
             {query ? "Meer zoeken in " : "Je bent bij. Meer in "}
@@ -524,15 +561,79 @@ export function ReadingWorkspace() {
         <ArticleReader
           key={readerId}
           id={readerId}
-          close={() => setReaderId(null)}
+          close={closeReader}
           error={error}
           onAction={act}
-          onLess={async (story, target) => {
-            if (await less(story, target)) setReaderId(null);
+          onFeedback={async (story, direction, choice) => {
+            if (await feedback(story, direction, choice)) closeReader();
           }}
         />
       )}
     </>
+  );
+}
+
+type Notice = { text: string; undo?: () => void; compact?: boolean };
+
+function ReadingNotice({
+  notice, dismiss,
+}: {
+  notice: Notice | null;
+  dismiss: (shown: Notice) => void;
+}) {
+  const [leaving, setLeaving] = useState<Notice | null>(null);
+  const [hovering, setHovering] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const onDismiss = useRef(dismiss);
+  useEffect(() => {
+    onDismiss.current = dismiss;
+  }, [dismiss]);
+  useEffect(() => {
+    if (!notice?.compact || hovering || focused) return;
+    let hide: ReturnType<typeof setTimeout>;
+    const fade = setTimeout(() => {
+      setLeaving(notice);
+      hide = setTimeout(() => onDismiss.current(notice), TOAST_FADE_MS);
+    }, TOAST_MS);
+    return () => {
+      clearTimeout(fade);
+      clearTimeout(hide);
+    };
+  }, [notice, hovering, focused]);
+
+  return (
+    <div
+      className="reading-notice-slot"
+      data-compact={notice?.compact || undefined}
+      aria-live="polite"
+      aria-atomic="true"
+      role="status"
+    >
+      {notice && (
+        <p
+          className="reading-notice"
+          data-leaving={leaving === notice && !hovering && !focused || undefined}
+          onMouseEnter={() => { setLeaving(null); setHovering(true); }}
+          onMouseLeave={() => setHovering(false)}
+          onFocus={() => { setLeaving(null); setFocused(true); }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+          }}
+        >
+          {notice.text}
+          {notice.undo && (
+            <button type="button" className="reading-link-button" onClick={() => {
+              notice.undo?.();
+              setFocused(false);
+              setHovering(false);
+              dismiss(notice);
+            }}>
+              {!notice.compact && <Undo2 size={14} aria-hidden="true" />} Ongedaan maken
+            </button>
+          )}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -584,7 +685,7 @@ function SourceHeader({
   );
 }
 
-type CardMenu = "actions" | "choose" | "less";
+type CardMenu = "actions" | "choose" | FeedbackDirection;
 
 /**
  * Compacte rij zoals in een nieuwsapp: titel (twee regels), metaregel met bron, tijd en "+4" voor
@@ -598,14 +699,14 @@ function StoryCard({
   lead = false,
   onOpen,
   onAction,
-  onLess,
+  onFeedback,
 }: {
   story: Story;
   view: ReadingView;
   lead?: boolean;
   onOpen: (articleId?: string) => void;
   onAction: (action: StoryAction, undo?: StoryAction, openedArticleId?: string) => void;
-  onLess: (choice: LessChoice) => void;
+  onFeedback: (direction: FeedbackDirection, choice: FeedbackChoice) => void;
 }) {
   const links = storyLinks(story.sources);
   const [menu, setMenu] = useState<CardMenu | null>(null);
@@ -702,19 +803,25 @@ function StoryCard({
                 <Check size={16} aria-hidden="true" />
               </button>
             </li>
-            <li>
-              <button type="button" onClick={() => setMenu("less")}>
-                <span>Minder hiervan</span>
-                <ThumbsDown size={16} aria-hidden="true" />
-              </button>
-            </li>
+            {(["more", "less"] as const).map((direction) => {
+              const Icon = feedbackIcons[direction];
+              return (
+                <li key={direction}>
+                  <button type="button" onClick={() => setMenu(direction)}>
+                    <span>{feedbackLabels[direction]}</span>
+                    <Icon size={16} aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </Dialog>
       )}
-      {menu === "less" && (
-        <Dialog title="Minder hiervan" close={close} className="reading-choice-dialog">
-          <LessOptions story={story} onLess={(choice) => { close(); onLess(choice); }} />
-        </Dialog>
+      {(menu === "more" || menu === "less") && (
+        <FeedbackDialog story={story} direction={menu} close={close} onChoose={(choice) => {
+          close();
+          onFeedback(menu, choice);
+        }} />
       )}
       {menu === "choose" && (
         <Dialog title="Open bij een krant" close={close} className="reading-choice-dialog">
@@ -757,13 +864,13 @@ function ArticleReader({
   close,
   error,
   onAction,
-  onLess,
+  onFeedback,
 }: {
   id: string;
-  close: () => void;
+  close: (action?: "read" | "save") => void;
   error: string;
   onAction: (story: Story, action: StoryAction, undo?: StoryAction) => Promise<Story | undefined>;
-  onLess: (story: Story, choice: LessChoice) => Promise<void>;
+  onFeedback: (story: Story, direction: FeedbackDirection, choice: FeedbackChoice) => Promise<void>;
 }) {
   const [article, setArticle] = useState<ReadingArticle | null>(null);
   const [fetching, setFetching] = useState(false);
@@ -772,6 +879,7 @@ function ArticleReader({
   const endRef = useRef<HTMLDivElement>(null);
   const reachedBottomRef = useRef(false);
   const manualUnreadRef = useRef(false);
+  const closingRef = useRef(false);
   const address = `/reading/articles/${id}`;
   const openApp = Boolean(article?.opens_externally && !article.body.blocks && !article.body.can_fetch);
   const onActionRef = useRef(onAction);
@@ -857,8 +965,10 @@ function ArticleReader({
   }, [ready]);
 
   function handleClose() {
+    if (closingRef.current) return;
+    closingRef.current = true;
     if (
-      article &&
+      article && !changing &&
       shouldAutoMarkRead({
         loaded: true,
         read: article.read,
@@ -867,6 +977,8 @@ function ArticleReader({
       })
     ) {
       void onAction(article, "read", "unread");
+      close("read");
+      return;
     }
     close();
   }
@@ -884,13 +996,18 @@ function ArticleReader({
     }
   }
 
-  async function change(action: StoryAction, undo?: StoryAction) {
-    if (!article) return;
+  async function change(action: StoryAction) {
+    if (!article || changing || closingRef.current) return;
+    if (action === "read" || action === "save") {
+      closingRef.current = true;
+      void onAction(article, action, action === "read" ? "unread" : "unsave");
+      close(action);
+      return;
+    }
     if (action === "unread") manualUnreadRef.current = true;
-    if (action === "read") manualUnreadRef.current = false;
     setChanging(true);
     try {
-      const updated = await onAction(article, action, undo);
+      const updated = await onAction(article, action);
       if (updated) setArticle((current) => current && {
         ...current, saved: updated.saved, read: updated.read, version: updated.version,
       });
@@ -949,7 +1066,8 @@ function ArticleReader({
                 aria-pressed={article.read} onClick={() => void change(article.read ? "unread" : "read")}>
                 <Check size={15} aria-hidden /> Gelezen
               </button>
-              <LessMenu story={article} disabled={changing} onLess={(target) => void onLess(article, target)} />
+              <ReaderFeedback story={article} disabled={changing}
+                onFeedback={(direction, choice) => void onFeedback(article, direction, choice)} />
               {!openApp && (
                 <a className="desk-secondary" href={article.url} target="_blank" rel="noopener noreferrer">
                   <ExternalLink size={15} aria-hidden /> Openen op de site
@@ -1060,57 +1178,66 @@ function ReadBlock({ block }: { block: ArticleBlock }) {
   }
 }
 
-/** De keuzes van Minder hiervan: onderwerpen uit titel en intro, dit verhaal, de bron en de sectie. */
-function LessOptions({ story, onLess }: { story: Story; onLess: (choice: LessChoice) => void }) {
-  const options: { choice: LessChoice; label: string; detail?: string }[] =
-    (story.less_topics ?? []).map((topic) => ({ choice: { target: "topic", topic }, label: topic }));
-  options.push({ choice: { target: "story" }, label: "Dit verhaal" });
-  if (story.source_id) {
-    options.push({ choice: { target: "source" }, label: "Deze bron", detail: story.source_name });
-  }
-  if (story.section) {
-    options.push({ choice: { target: "section" }, label: "Deze sectie", detail: story.section });
-  }
+function FeedbackDialog({
+  story, direction, close, onChoose,
+}: {
+  story: Story;
+  direction: FeedbackDirection;
+  close: () => void;
+  onChoose: (choice: FeedbackChoice) => void;
+}) {
+  const topics = story.less_topics ?? [];
   return (
-    <ul className="reading-choice-list">
-      {options.map(({ choice, label, detail }) => (
-        <li key={choice.topic ?? choice.target}>
-          <button type="button" onClick={() => onLess(choice)}>
-            <span>
-              {label}
-              {detail && <small>{detail}</small>}
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <Dialog title={feedbackLabels[direction]} close={close} className="reading-choice-dialog">
+      {topics.length === 0 && <p className="muted">Geen onderwerpen beschikbaar.</p>}
+      <ul className="reading-choice-list">
+        {topics.map((topic) => (
+          <li key={topic}>
+            <button type="button" onClick={() => onChoose({ target: "topic", topic })}>
+              {topic}
+            </button>
+          </li>
+        ))}
+        {direction === "less" && (
+          <li>
+            <button type="button" onClick={() => onChoose({ target: "story" })}>
+              Dit verhaal
+            </button>
+          </li>
+        )}
+      </ul>
+    </Dialog>
   );
 }
 
-function LessMenu({
+function ReaderFeedback({
   story,
   disabled,
-  onLess,
+  onFeedback,
 }: {
   story: Story;
-  disabled?: boolean;
-  onLess: (choice: LessChoice) => void;
+  disabled: boolean;
+  onFeedback: (direction: FeedbackDirection, choice: FeedbackChoice) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [direction, setDirection] = useState<FeedbackDirection | null>(null);
   return (
     <>
-      <button type="button" className="desk-secondary" aria-label="Minder hiervan"
-        aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}>
-        <ThumbsDown size={15} aria-hidden="true" />
-        <span className="reading-action-label">Minder hiervan</span>
-      </button>
-      {open && (
-        <Dialog title="Minder hiervan" close={() => setOpen(false)} className="reading-choice-dialog">
-          <LessOptions story={story} onLess={(choice) => {
-            setOpen(false);
-            onLess(choice);
+      {(["more", "less"] as const).map((value) => {
+        const Icon = feedbackIcons[value];
+        return (
+          <button key={value} type="button" className="desk-secondary" aria-label={feedbackLabels[value]}
+            aria-haspopup="dialog" disabled={disabled} onClick={() => setDirection(value)}>
+            <Icon size={15} aria-hidden="true" />
+            <span className="reading-action-label">{feedbackLabels[value]}</span>
+          </button>
+        );
+      })}
+      {direction && (
+        <FeedbackDialog story={story} direction={direction} close={() => setDirection(null)}
+          onChoose={(choice) => {
+            setDirection(null);
+            onFeedback(direction, choice);
           }} />
-        </Dialog>
       )}
     </>
   );
