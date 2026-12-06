@@ -23,6 +23,7 @@ import {
   isScrollable,
   reachedArticleEnd,
   shouldAutoMarkRead,
+  hasArticleText,
   storyLinks,
   teletextClock,
   teletextIndexLines,
@@ -441,12 +442,46 @@ test("the end of an article is reached only when scrolled to the bottom", () => 
 });
 
 test("closing marks an article as read only after reading to the end", () => {
-  const base = { loaded: true, read: false, reachedEnd: true, manualUnread: false };
+  const base = {
+    loaded: true,
+    textAvailable: true,
+    read: false,
+    reachedEnd: true,
+    manualUnread: false,
+  };
   assert.equal(shouldAutoMarkRead(base), true);
   assert.equal(shouldAutoMarkRead({ ...base, reachedEnd: false }), false);
   assert.equal(shouldAutoMarkRead({ ...base, read: true }), false);
   assert.equal(shouldAutoMarkRead({ ...base, manualUnread: true }), false);
   assert.equal(shouldAutoMarkRead({ ...base, loaded: false }), false);
+});
+
+test("zonder getoonde artikeltekst markeert sluiten niets als gelezen", () => {
+  const closed = (blocks, problem) =>
+    shouldAutoMarkRead({
+      loaded: true,
+      textAvailable: hasArticleText(blocks, problem),
+      read: false,
+      reachedEnd: true,
+      manualUnread: false,
+    });
+  const short = [{ type: "p", text: "Een kort bericht." }];
+  // Kort artikel met tekst: wel gelezen.
+  assert.equal(closed(short), true);
+  assert.equal(closed([{ type: "list", ordered: false, items: ["Eerste punt"] }]), true);
+  // Ophaalfout: geen blocks (alleen intro en reden) of een foutmelding in de lezer.
+  assert.equal(closed(null), false);
+  assert.equal(closed(short, "Ophalen is mislukt."), false);
+  // Lege body, of alleen een kop en afbeelding.
+  assert.equal(closed([]), false);
+  assert.equal(closed([{ type: "p", text: "   " }]), false);
+  assert.equal(
+    closed([
+      { type: "h", text: "Tussenkop" },
+      { type: "img", src: "/foto", caption: "Foto" },
+    ]),
+    false,
+  );
 });
 
 test("onderwerpvoorkeuren combineren interesses en duimen op één regel", () => {

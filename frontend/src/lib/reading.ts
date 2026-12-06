@@ -391,14 +391,29 @@ export function reachedArticleEnd(metrics: ScrollMetrics): boolean {
   );
 }
 
+/**
+ * Of de artikeltekst zelf in de lezer staat: opgehaalde alinea's, citaten of lijsten zonder
+ * ophaalfout. Alleen de intro, een foutmelding, koppen of afbeeldingen tellen niet.
+ */
+export function hasArticleText(blocks: ArticleBlock[] | null | undefined, problem = ""): boolean {
+  if (problem || !blocks) return false;
+  return blocks.some((block) => {
+    if (block.type === "p" || block.type === "quote") return block.text.trim() !== "";
+    return block.type === "list" && block.items.some((item) => item.trim() !== "");
+  });
+}
+
 /** Of sluiten het artikel automatisch als gelezen markeert. */
 export function shouldAutoMarkRead(state: {
   loaded: boolean;
+  textAvailable: boolean;
   read: boolean;
   reachedEnd: boolean;
   manualUnread: boolean;
 }): boolean {
-  return state.loaded && !state.read && state.reachedEnd && !state.manualUnread;
+  return (
+    state.loaded && state.textAvailable && !state.read && state.reachedEnd && !state.manualUnread
+  );
 }
 
 /** Where the address of an article points to, shown as "nrc.nl". */

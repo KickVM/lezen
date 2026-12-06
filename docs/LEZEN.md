@@ -208,7 +208,8 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   onzichtbare eindpunt in beeld is, op iOS Safari met een scrollcontrole als vangnet), dan markeert Lezen
   het als gelezen en verschijnt *Gelezen* met *Ongedaan maken*. Past een kort artikel al in
   het scherm, dan telt het na 1,5 seconde leestijd. Pas als de volledige tekst is geladen telt de
-  detectie; per ongeluk openen en weer wegklikken markeert niets. Alle sluitroutes (Terug, ×, Escape,
+  detectie. Is de artikeltekst niet getoond (ophalen mislukt, foutmelding, lege tekst, alleen
+  de intro of een externe link), dan wordt er niets automatisch gemarkeerd; per ongeluk openen en weer wegklikken markeert niets. Alle sluitroutes (Terug, ×, Escape,
   buiten klikken) doen hetzelfde. Zet je het artikel zelf terug op ongelezen, dan blijft het ongelezen.
   Artikelen die alleen in de eigen app of browser van de krant openen, worden niet automatisch gemarkeerd.
 - **Per krant** toont korte knoppen (*FD*, *FT*, *FTM*, *Volkskrant*, *NOS*, *AD*, …); alle

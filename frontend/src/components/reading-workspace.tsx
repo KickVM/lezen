@@ -37,6 +37,7 @@ import {
   reachedArticleEnd,
   resolveChoice,
   shouldAutoMarkRead,
+  hasArticleText,
   SHORT_READ_MS,
   shortTime,
   sourceChoices,
@@ -971,6 +972,7 @@ function ArticleReader({
       article && !changing &&
       shouldAutoMarkRead({
         loaded: true,
+        textAvailable: hasArticleText(article.body.blocks, problem),
         read: article.read,
         reachedEnd: reachedBottomRef.current,
         manualUnread: manualUnreadRef.current,
