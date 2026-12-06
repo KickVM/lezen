@@ -155,6 +155,8 @@ export type ReadingSource = {
   section: string;
   subscribed: boolean;
   enabled: boolean;
+  /** "Altijd tonen in Voor jou": unread articles stay up to 7 days, right after the lead story. */
+  always_show: boolean;
   mail_account_id: string | null;
   account_email: string | null;
   sender: string;
@@ -238,6 +240,27 @@ export function sportAction(view: ReadingView) {
     default:
       return null;
   }
+}
+
+/**
+ * "Altijd tonen" in the "…" menu of a card: switches the source of the shown article. Only for
+ * an enabled source of the owner; null otherwise (and in Teletekst, which keeps its own view).
+ */
+export function alwaysShowAction(
+  story: Pick<Story, "source_id">,
+  sources: Pick<ReadingSource, "id" | "name" | "enabled" | "always_show">[],
+  view: ReadingView,
+) {
+  if (view === "teletext" || !story.source_id) return null;
+  const source = sources.find((item) => item.id === story.source_id);
+  if (!source || !source.enabled) return null;
+  const on = !source.always_show;
+  return {
+    sourceId: source.id,
+    on,
+    label: on ? `Altijd tonen van ${source.name}` : `Niet meer altijd tonen van ${source.name}`,
+    notice: on ? `${source.name} staat altijd in Voor jou` : `${source.name} niet meer altijd tonen`,
+  };
 }
 
 export function isReadingView(value: string | undefined): value is ReadingView {
@@ -588,6 +611,8 @@ export type SourceGroup = {
   lastCount: number;
   errors: number;
   subscribed: boolean;
+  /** Enabled sections with "Altijd tonen in Voor jou". */
+  alwaysShown: number;
 };
 
 export type SourceSections = {
@@ -623,6 +648,7 @@ export function groupSources(sources: ReadingSource[], catalog: CatalogItem[]): 
         lastCount: 0,
         errors: 0,
         subscribed: false,
+        alwaysShown: 0,
       };
       groups.set(id, group);
     }
@@ -630,6 +656,7 @@ export function groupSources(sources: ReadingSource[], catalog: CatalogItem[]): 
     if (source.enabled) {
       group.enabled += 1;
       group.lastCount += source.last_count || 0;
+      if (source.always_show) group.alwaysShown += 1;
     }
     if (source.subscribed) group.subscribed = true;
     if (source.last_error) group.errors += 1;

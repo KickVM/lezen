@@ -83,6 +83,7 @@ def privacy_export(db: Session, user_id: str) -> dict:
                 "section": row.section,
                 "subscribed": row.subscribed,
                 "enabled": row.enabled,
+                "always_show": row.always_show,
                 "sender": row.sender,
                 "link_domain": row.link_domain,
                 "created_at": aware(row.created_at).isoformat() if row.created_at else None,

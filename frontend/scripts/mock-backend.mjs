@@ -88,6 +88,27 @@ function liveBlocks() {
 const itemStates = new Map();
 const sports = new Set([7, 22, 38, 42]);
 const sportOverrides = new Map();
+const sourceStates = new Map([["s-Tweakers", { always_show: true }]]);
+
+function source(name) {
+  return {
+    id: `s-${name}`,
+    version: 1,
+    name,
+    kind: "feed",
+    url: "https://voorbeeld.invalid/feed",
+    feed_url: "https://voorbeeld.invalid/feed",
+    site_url: "",
+    section: "",
+    subscribed: false,
+    enabled: true,
+    always_show: false,
+    last_error: null,
+    catalog_key: null,
+    article_count: 10,
+    ...sourceStates.get(`s-${name}`),
+  };
+}
 
 function story(index, view) {
   const source = SOURCES[index % SOURCES.length];
@@ -180,17 +201,7 @@ const server = createServer(async (req, res) => {
   });
   if (url.pathname === "/api/reading/sources")
     return json({
-      sources: SOURCES.map((name) => ({
-        id: `s-${name}`,
-        name,
-        kind: "feed",
-        url: "https://voorbeeld.invalid/feed",
-        section: "",
-        enabled: true,
-        last_error: null,
-        catalog_key: null,
-        article_count: 10,
-      })),
+      sources: SOURCES.map(source),
       catalog: [],
       accounts: [],
       logins: { configured: false, publishers: [] },
@@ -200,6 +211,17 @@ const server = createServer(async (req, res) => {
     const offset = Number(url.searchParams.get("offset") ?? 0);
     const limit = Number(url.searchParams.get("limit") ?? 40);
     return json(page(view, offset, limit));
+  }
+  const sourceChange = url.pathname.match(/^\/api\/reading\/sources\/s-(.+)$/);
+  if (req.method === "PATCH" && sourceChange) {
+    const name = decodeURIComponent(sourceChange[1]);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { version, ...changes } = JSON.parse(Buffer.concat(chunks).toString());
+    const current = source(name);
+    if (version !== current.version) return json({ detail: "Gewijzigd" }, 409);
+    sourceStates.set(current.id, { ...sourceStates.get(current.id), ...changes, version: version + 1 });
+    return json(source(name));
   }
   const sportChange = url.pathname.match(/^\/api\/reading\/articles\/a(\d+)-\d+\/sport$/);
   if (req.method === "PUT" && sportChange) {

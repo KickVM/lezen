@@ -146,7 +146,8 @@ export function ReadingSettings({ refreshKey = 0 }: { refreshKey?: number }) {
         </h2>
         <p className="muted">
           Lees artikelen in Lezen. Gebruik bij betaalde kranten de login van je eigen
-          abonnement. Lezen bewaart de login versleuteld.
+          abonnement. Lezen bewaart de login versleuteld. Open een bron en kies
+          “Altijd tonen in Voor jou” voor een bron die je nooit wilt missen.
         </p>
         {error && (
           <p className="fin-error" role="alert">
@@ -346,6 +347,7 @@ function SourceGroupRow({
           </span>
         </button>
         {group.subscribed && <span className="status-pill positive">Abonnement</span>}
+        {group.alwaysShown > 0 && <span className="status-pill neutral">Altijd tonen</span>}
         {!newsletter && (
           <span className={`status-pill reading-login-status ${login?.state === "ok" ? "positive" : ""}`}>
             {login?.status_text ?? "Niet nodig (gratis)"}
@@ -549,6 +551,20 @@ function SourceRow({
           />
           Abonnement
         </label>
+        <label className="reading-check reading-always">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={source.always_show}
+            disabled={busy || !source.enabled}
+            onChange={(e) => onUpdate({ always_show: e.target.checked })}
+            aria-describedby={`${id}-always`}
+          />
+          Altijd tonen in Voor jou
+        </label>
+        <span id={`${id}-always`} className="sr-only">
+          Nieuwe artikelen van deze bron blijven tot 7 dagen bovenaan Voor jou, tot je ze leest.
+        </span>
         <label className="reading-section-input">
           <span>Sectie</span>
           <input

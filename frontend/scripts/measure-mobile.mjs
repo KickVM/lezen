@@ -232,6 +232,33 @@ for (const [view, label] of [["foryou", "Dit is sport"], ["sport", "Geen sport"]
 }
 await page.unroute(sportEndpoint);
 
+// "Altijd tonen": het "…"-menu (aanzetten en Ongedaan maken) en de schakelaar in Instellingen.
+await open("/?tab=foryou", ".reading-list > li");
+await page.locator(".reading-list .story-more").first().click();
+const alwaysAction = page.getByRole("dialog").getByRole("button", { name: /^Altijd tonen van / });
+const alwaysTarget = await alwaysAction.boundingBox();
+assert.ok(alwaysTarget.width >= 44 && alwaysTarget.height >= 44);
+const isSourcePatch = (req) => req.url().includes("/api/reading/sources/") && req.method() === "PATCH";
+let sourcePatch = page.waitForRequest(isSourcePatch);
+await alwaysAction.click();
+assert.equal((await sourcePatch).postDataJSON().always_show, true);
+sourcePatch = page.waitForRequest(isSourcePatch);
+await page.locator('.reading-notice-slot[data-compact="true"]')
+  .getByRole("button", { name: "Ongedaan maken" }).click();
+assert.equal((await sourcePatch).postDataJSON().always_show, false);
+await open("/instellingen", "#reading-interests");
+await page.locator(".reading-group-toggle").first().click();
+const alwaysSwitch = page.getByRole("switch", { name: "Altijd tonen in Voor jou" }).first();
+const switchLabel = await page.locator(".reading-always").first().boundingBox();
+result.alwaysShow = {
+  menu: [alwaysTarget.width, alwaysTarget.height],
+  settings: [Math.round(switchLabel.width), Math.round(switchLabel.height)],
+  overflow: await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+};
+assert.ok(await alwaysSwitch.isVisible());
+if (switchLabel.height < 44) failures.push(`Altijd tonen: aanraakvlak ${switchLabel.height}px hoog`);
+if (result.alwaysShow.overflow > 0) failures.push(`Instellingen met open bron: overloop ${result.alwaysShow.overflow}px`);
+
 // Lezeracties. De API wordt opgehouden om het directe sluiten vóór het antwoord te controleren.
 await open("/?tab=latest", ".reading-list > li");
 const actions = [];

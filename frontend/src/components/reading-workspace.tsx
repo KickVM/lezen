@@ -11,6 +11,7 @@ import {
   ExternalLink,
   MoreHorizontal,
   Newspaper,
+  Pin,
   RefreshCw,
   Search,
   Sparkles,
@@ -25,6 +26,7 @@ import { api, send } from "@/lib/api";
 import { useListState, useScrollMemory } from "@/lib/use-list-state";
 import {
   READING_VIEWS,
+  alwaysShowAction,
   ago,
   appLabel,
   applyAction,
@@ -351,6 +353,32 @@ export function ReadingWorkspace() {
     }
   }
 
+  /** "Altijd tonen in Voor jou" for the source of a card; Ongedaan maken switches it back. */
+  async function setAlwaysShow(sourceId: string, on: boolean, notice?: string) {
+    setError("");
+    const source = sources.find((item) => item.id === sourceId);
+    if (!source) return;
+    const noticeId = ++noticeRequest.current;
+    try {
+      const saved = await api<ReadingSource>(
+        `/reading/sources/${source.id}`,
+        send("PATCH", { version: source.version, always_show: on }),
+      );
+      setSources((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+      if (view === "foryou") setReload((r) => r + 1);
+      if (notice && noticeId === noticeRequest.current) {
+        setNotice({
+          compact: true,
+          text: notice,
+          undo: () => void setAlwaysShow(saved.id, !on),
+        });
+      }
+    } catch (e) {
+      setError(errorText(e));
+      setReload((r) => r + 1);
+    }
+  }
+
   async function undoFeedback(direction: FeedbackDirection, undo: FeedbackUndo) {
     setError("");
     try {
@@ -589,6 +617,8 @@ export function ReadingWorkspace() {
                       onAction={(action, undo, opened) => void act(story, action, undo, opened)}
                       onFeedback={(direction, choice) => void feedback(story, direction, choice)}
                       onSport={(sport) => void markSport(story, sport)}
+                      alwaysShow={alwaysShowAction(story, sources, view)}
+                      onAlwaysShow={(action) => void setAlwaysShow(action.sourceId, action.on, action.notice)}
                     />
                   </li>
                 ))}
@@ -766,6 +796,8 @@ function StoryCard({
   onAction,
   onFeedback,
   onSport,
+  alwaysShow = null,
+  onAlwaysShow,
 }: {
   story: Story;
   view: ReadingView;
@@ -774,6 +806,8 @@ function StoryCard({
   onAction: (action: StoryAction, undo?: StoryAction, openedArticleId?: string) => void;
   onFeedback: (direction: FeedbackDirection, choice: FeedbackChoice) => void;
   onSport: (sport: boolean) => void;
+  alwaysShow?: ReturnType<typeof alwaysShowAction>;
+  onAlwaysShow?: (action: NonNullable<ReturnType<typeof alwaysShowAction>>) => void;
 }) {
   const links = storyLinks(story.sources);
   const [menu, setMenu] = useState<CardMenu | null>(null);
@@ -895,6 +929,17 @@ function StoryCard({
                 </li>
               );
             })}
+            {alwaysShow && onAlwaysShow && (
+              <li>
+                <button type="button" onClick={() => { close(); onAlwaysShow(alwaysShow); }}>
+                  <span>
+                    {alwaysShow.label}
+                    {alwaysShow.on && <small>Nieuwe artikelen bovenaan Voor jou, tot 7 dagen</small>}
+                  </span>
+                  <Pin size={16} aria-hidden="true" />
+                </button>
+              </li>
+            )}
           </ul>
         </Dialog>
       )}

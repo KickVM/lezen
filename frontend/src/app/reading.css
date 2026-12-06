@@ -570,6 +570,10 @@
   height: 16px;
   accent-color: var(--brand);
 }
+/* "Altijd tonen in Voor jou": het hele label is het aanraakvlak (44 px hoog). */
+.reading-always {
+  min-height: var(--tap);
+}
 .reading-section-input {
   display: inline-flex;
   align-items: center;

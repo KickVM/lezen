@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -45,6 +46,8 @@ class ReadingSource(Base):
     section: Mapped[str] = mapped_column(String(80), default="")
     subscribed: Mapped[bool] = mapped_column(Boolean, default=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # "Altijd tonen in Voor jou": unread articles stay up to 7 days, right after the lead story.
+    always_show: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     mail_account_id: Mapped[str | None] = mapped_column(
         ForeignKey("mail_accounts.id", ondelete="CASCADE"), index=True
     )

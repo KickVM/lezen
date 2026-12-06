@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   READING_VIEWS,
+  alwaysShowAction,
   TELETEXT_INDEX,
   ago,
   applyAction,
@@ -243,7 +244,7 @@ test("catalog groups keep the publisher order", () => {
 
 test("sources group per publisher and split in subscription, free and newsletters", () => {
   const cat = (key, publisher) => ({ key, publisher, name: key, feed_url: "", section: "", site_url: "", subscribed: false, kind: "feed", added: true });
-  const src = (id, name, extra = {}) => ({ id, version: 1, kind: "feed", name, catalog_key: null, feed_url: "", site_url: "", section: "", subscribed: false, enabled: true, mail_account_id: null, account_email: null, sender: "", link_domain: "", last_fetch_at: null, last_success_at: null, last_error: null, last_count: 0, ...extra });
+  const src = (id, name, extra = {}) => ({ id, version: 1, kind: "feed", name, catalog_key: null, feed_url: "", site_url: "", section: "", subscribed: false, enabled: true, always_show: false, mail_account_id: null, account_email: null, sender: "", link_domain: "", last_fetch_at: null, last_success_at: null, last_error: null, last_count: 0, ...extra });
   const catalog = [cat("vk-a", "Voorbeeldkrant"), cat("vk-b", "Voorbeeldkrant"), cat("nws", "Nieuwsdienst")];
   const out = groupSources(
     [
@@ -264,6 +265,43 @@ test("sources group per publisher and split in subscription, free and newsletter
   assert.equal(vk.lastCount, 4);
   assert.equal(vk.errors, 1);
   assert.equal(vk.lastSuccessAt, "2026-11-24T08:00:00Z");
+  assert.equal(vk.alwaysShown, 0);
+});
+
+test("always shown sections count per group, only when enabled", () => {
+  const cat = (key, publisher) => ({ key, publisher, name: key, feed_url: "", section: "", site_url: "", subscribed: false, kind: "feed", added: true });
+  const src = (id, name, extra = {}) => ({ id, version: 1, kind: "feed", name, catalog_key: null, feed_url: "", site_url: "", section: "", subscribed: false, enabled: true, always_show: false, mail_account_id: null, account_email: null, sender: "", link_domain: "", last_fetch_at: null, last_success_at: null, last_error: null, last_count: 0, ...extra });
+  const out = groupSources(
+    [
+      src("1", "Voorbeeldkrant Opinie", { catalog_key: "vk-a", always_show: true }),
+      src("2", "Voorbeeldkrant Economie", { catalog_key: "vk-b", always_show: true, enabled: false }),
+      src("3", "Voorbeeldbrief", { kind: "newsletter", always_show: true }),
+    ],
+    [cat("vk-a", "Voorbeeldkrant"), cat("vk-b", "Voorbeeldkrant")],
+  );
+  assert.equal(out.free[0].alwaysShown, 1);
+  assert.equal(out.newsletters[0].alwaysShown, 1);
+});
+
+test("the card menu switches always showing the source of the shown article", () => {
+  const sources = [
+    { id: "s1", name: "Voorbeeldbrief", enabled: true, always_show: false },
+    { id: "s2", name: "Dagblad Noord", enabled: true, always_show: true },
+    { id: "s3", name: "Dagblad Uit", enabled: false, always_show: false },
+  ];
+  assert.deepEqual(alwaysShowAction({ source_id: "s1" }, sources, "foryou"), {
+    sourceId: "s1",
+    on: true,
+    label: "Altijd tonen van Voorbeeldbrief",
+    notice: "Voorbeeldbrief staat altijd in Voor jou",
+  });
+  const off = alwaysShowAction({ source_id: "s2" }, sources, "latest");
+  assert.equal(off.on, false);
+  assert.equal(off.label, "Niet meer altijd tonen van Dagblad Noord");
+  assert.equal(alwaysShowAction({ source_id: "s3" }, sources, "foryou"), null);
+  assert.equal(alwaysShowAction({ source_id: "onbekend" }, sources, "foryou"), null);
+  assert.equal(alwaysShowAction({ source_id: null }, sources, "foryou"), null);
+  assert.equal(alwaysShowAction({ source_id: "s1" }, sources, "teletext"), null);
 });
 
 // ---------- Per krant: korte knoppen, secties samengevoegd ----------

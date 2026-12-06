@@ -82,6 +82,9 @@ FOR_YOU_LIMIT = 40
 FOR_YOU_PUBLISHER_SHARE = 0.25
 FOR_YOU_SPARSE_WINDOW = timedelta(days=4)
 FOR_YOU_SPARSE_PER_DAY = 5
+# "Altijd tonen": at most 5 such stories, up to 7 days old, outside the 40 and the spread.
+FOR_YOU_PRIORITY_WINDOW = timedelta(days=7)
+FOR_YOU_PRIORITY_LIMIT = 5
 LIST_WINDOW = timedelta(days=30)
 MAX_SOURCE_FILTER = 40
 TELETEXT_WINDOW = timedelta(hours=24)
@@ -122,6 +125,7 @@ class SourceUpdate(InputModel):
     section: str | None = Field(default=None, max_length=80)
     subscribed: bool | None = None
     enabled: bool | None = None
+    always_show: bool | None = None
     link_domain: str | None = Field(default=None, max_length=253)
 
 
@@ -149,6 +153,7 @@ def source_output(row, accounts=None):
         "section": row.section,
         "subscribed": row.subscribed,
         "enabled": row.enabled,
+        "always_show": row.always_show,
         "mail_account_id": row.mail_account_id,
         "account_email": account.email if account else None,
         "sender": row.sender,
@@ -328,6 +333,8 @@ def update_source(
         row.subscribed = body.subscribed
     if body.enabled is not None:
         row.enabled = body.enabled
+    if body.always_show is not None:
+        row.always_show = body.always_show
     if body.link_domain is not None and row.kind == "newsletter":
         try:
             row.link_domain = newsletters.normalize_domain(body.link_domain)
@@ -842,8 +849,27 @@ def spread_publishers(ranked_stories, subscribed):
     return selection
 
 
+def priority_source_ids(sources):
+    """Enabled sources the owner wants to see always in Voor jou ("Altijd tonen")."""
+    return {source.id for source in sources if source.enabled and source.always_show}
+
+
+def place_priority(spread, priority_stories):
+    """Put up to five "Altijd tonen" stories right after the lead story of Voor jou.
+
+    ``priority_stories`` is [(articles, ranking, newest)], newest first; the lead story keeps
+    its place.
+    """
+    chosen = [(articles, ranking) for articles, ranking, _ in priority_stories]
+    return spread[:1] + chosen[:FOR_YOU_PRIORITY_LIMIT] + spread[1:]
+
+
 def ranked(db, user_id, now, query="", limit_rows=2500, *, source_names=None):
-    """Unread stories within the publisher's recommendation window, best first."""
+    """Unread stories within the publisher's recommendation window, best first.
+
+    Stories of an "Altijd tonen" source stay up to seven days, come right after the lead story
+    (newest first, at most five) and do not count for the limit of 40 or the publisher spread.
+    """
     sources = db.scalars(select(ReadingSource).where(ReadingSource.user_id == user_id)).all()
     if source_names is None:
         source_names = {source.name for source in sources}
@@ -852,19 +878,33 @@ def ranked(db, user_id, now, query="", limit_rows=2500, *, source_names=None):
         for source in sources if source.enabled
     }
     sparse = sparse_sources(db, publisher_ids, user_id, now)
+    priority = priority_source_ids(sources)
     sport_sources = sport_source_ids(sources)
     overrides = sport_overrides(db, user_id)
+
+    def regular(article):
+        published = aware(article.published_at)
+        return published >= now - FOR_YOU_WINDOW or (
+            article.source_id in sparse and published >= now - FOR_YOU_SPARSE_WINDOW
+        )
+
+    windows = [
+        ReadingArticle.published_at >= now - FOR_YOU_WINDOW,
+        and_(
+            ReadingArticle.source_id.in_(sparse),
+            ReadingArticle.published_at >= now - FOR_YOU_SPARSE_WINDOW,
+        ),
+    ]
+    if priority:
+        windows.append(and_(
+            or_(*(source_matches(db, value) for value in sorted(priority))),
+            ReadingArticle.published_at >= now - FOR_YOU_PRIORITY_WINDOW,
+        ))
     filters = [
         ReadingArticle.user_id == user_id,
         ReadingArticle.hidden_at.is_(None),
         ReadingArticle.read_at.is_(None),
-        or_(
-            ReadingArticle.published_at >= now - FOR_YOU_WINDOW,
-            and_(
-                ReadingArticle.source_id.in_(sparse),
-                ReadingArticle.published_at >= now - FOR_YOU_SPARSE_WINDOW,
-            ),
-        ),
+        or_(*windows),
     ]
 
     def candidates(extra_filters=()):
@@ -886,17 +926,32 @@ def ranked(db, user_id, now, query="", limit_rows=2500, *, source_names=None):
         recommendation_history(db, user_id, now), now,
         common_terms=score.common_terms(corpus, source_names), source_names=source_names,
     )
-    result = []
+    weights = (profile_row.weights if profile_row else None) or {}
+    result, priority_stories = [], []
     for articles in stories:
-        lead = pick_lead(articles, subscribed)
+        own = [a for a in articles if any(article_has_source(a, value) for value in priority)]
+        lead = pick_lead(articles, subscribed, source_ids=priority if own else None)
         ordered = [lead, *(article for article in articles if article is not lead)]
         ranking = score.score_story(
             ordered, profile_row, subscribed, now, patterns=patterns, source_names=source_names,
         )
-        if not ranking["muted"]:
+        if ranking["muted"]:
+            continue
+        # "Minder hiervan" or "Dit verhaal" ends the priority: the story ranks as usual.
+        reduced = own and score.reduction(
+            ordered, weights, blocked=score.blocked_topics(ordered, source_names),
+        )[0] < 1
+        if own and not reduced:
+            newest = max(aware(a.published_at) for a in own)
+            priority_stories.append((ordered, ranking, newest))
+        elif any(regular(article) for article in ordered):
+            result.append((ordered, ranking))
+    priority_stories.sort(key=lambda item: item[2], reverse=True)
+    for ordered, ranking, _ in priority_stories[FOR_YOU_PRIORITY_LIMIT:]:
+        if any(regular(article) for article in ordered):
             result.append((ordered, ranking))
     result.sort(key=lambda item: item[1]["score"], reverse=True)
-    return spread_publishers(result, subscribed), subscribed
+    return place_priority(spread_publishers(result, subscribed), priority_stories), subscribed
 
 
 def teletext_stories(db, user_id, now, query=""):
@@ -979,7 +1034,7 @@ def articles(
     db: Session = Depends(get_db),
 ):
     user_id = user.id
-    limit = limit or (FOR_YOU_LIMIT if view == "foryou" else 40)
+    limit = limit or (FOR_YOU_LIMIT + FOR_YOU_PRIORITY_LIMIT if view == "foryou" else 40)
     now = utcnow()
     source_ids = list(dict.fromkeys(str(value) for value in (source_id or [])))[:MAX_SOURCE_FILTER]
     for value in source_ids:

@@ -46,6 +46,10 @@ Ga naar **Instellingen** (of *Meer › Instellingen* op de hoofdpagina).
 - Per bron: **naam**, **aan/uit**, een **sectie** (anders uit de feed) en
   **Ik heb een abonnement**. Artikelen uit je abonnementen tellen zwaarder mee en openen
   standaard bij die krant als meerdere kranten hetzelfde verhaal brengen.
+- **Altijd tonen in Voor jou** (per bron, in de uitgeklapte bron onder Instellingen, of via
+  *Altijd tonen van {bron}* in het "…"-menu van een kaart): voor een bron die weinig publiceert
+  en die je nooit wilt missen, zoals een wekelijkse nieuwsbrief. Zie *Altijd tonen* hieronder.
+  Een bron met deze instelling krijgt in Instellingen het label *Altijd tonen*.
 
 ## Kranten die in de eigen app openen
 
@@ -124,6 +128,17 @@ uitgevers beschikbaar zijn. Een expliciet abonnement geeft het verhaal eenmaal +
 Per uitgever met een abonnement reserveert de selectie maximaal één plek voor het hoogst
 scorende verhaal waarvan die uitgever het hoofdartikel levert. Bij een cluster krijgt een
 in Lezen leesbaar abonnementsartikel voorrang. FT kan ook met een directe link in Voor jou staan.
+
+**Altijd tonen**: staat bij een ingeschakelde bron *Altijd tonen in Voor jou* aan
+(`ReadingSource.always_show`), dan blijven ongelezen artikelen van die bron tot 7 dagen in Voor jou
+(`FOR_YOU_PRIORITY_WINDOW`). Ze staan direct na het hoofdverhaal, nieuwste eerst, met maximaal 5
+tegelijk (`FOR_YOU_PRIORITY_LIMIT`), en tellen niet mee voor de 40 plekken of de 10 plekken per
+uitgever. Het hoofdverhaal blijft het best scorende gewone verhaal. Een verhaal telt als voorrang
+wanneer een artikel van zo'n bron erin zit; de kaart toont dan dat artikel. Een gelezen artikel
+verdwijnt zoals altijd. Na *Minder hiervan* of *Minder van dit verhaal* vervalt de voorrang en telt
+het verhaal gewoon mee in de rangschikking, als het binnen het gewone venster valt. Een zesde of
+later voorrangsverhaal doet ook gewoon mee als het binnen het gewone venster valt. Sport blijft
+buiten Voor jou en Teletekst houdt de eigen selectie. De kaart krijgt geen extra label.
 
 De score vertrekt vanuit nieuwsbelang. Elke uitgever telt één keer per verhaal, ook als hij
 verschillende feeds heeft. NOS Nieuws, de NOS-rubriekfeeds en NOS Teletekst heten in de
@@ -315,7 +330,8 @@ De telefoonweergave geldt tot 720 px breed en is ontworpen voor een iPhone 13 (3
   (`otherSourceCount`), en rechts een vierkante foto van 72 px. Op een breed scherm komt er één regel
   intro bij. Bovenaan Voor jou staat één hoofdverhaal met een brede foto (niet bij zoeken). De hele
   rij opent het artikel; het kleine "…" (aanraakvlak 44 × 44 via `::before`) opent een onderblad met
-  Lezen of Open in {krant}, Kies krant, Later lezen, Markeer als gelezen, Meer hiervan en Minder hiervan. Er staan
+  Lezen of Open in {krant}, Kies krant, Later lezen, Markeer als gelezen, Meer hiervan, Minder hiervan
+  en Altijd tonen van {bron} (`alwaysShowAction`; met compacte melding en Ongedaan maken). Er staan
   geen uitleglabels meer op de kaart; een afgezwakt artikel (`isReduced`) is licht gedimd. Geen
   dubbele kop: op de telefoon is de paginatitel alleen voor schermlezers, het zoekveld klapt open
   via het vergrootglas en *Nu verversen* is een icoon in de kop. Bij Per krant schuift de bronkeuze
@@ -360,6 +376,8 @@ De sportproef controleert de aanraakdoelen, het direct verdwijnen van de kaart e
 De liveblogproef controleert het label *Liveblog* in de metaregel (zelfde kleur als de tijd), vijf
 updates met de nieuwste bovenaan, *Lees verder* en *Oudere updates tonen* (44 px), geen overloop en
 dat sluiten onderaan het liveblog niet als gelezen markeert.
+De proef voor *Altijd tonen* controleert het menu-item (44 px), Ongedaan maken en de schakelaar in
+Instellingen (44 px hoog, geen overloop).
 `frontend/scripts/mock-backend.mjs` is een nagemaakte backend met verzonnen artikelen.
 
 ```bash
@@ -491,7 +509,7 @@ docker compose -f docker-compose.nas.yml --env-file .env.nas up -d --build
 ## Voor ontwikkelaars
 
 - Backend: `backend/app/` (`core/`, `users/`, `auth/`, `mail/`, `reading/`, `cli.py`, `main.py`).
-- Migraties: `backend/alembic/versions/`, met `0003_story_sport` als enige Alembic-head.
+- Migraties: `backend/alembic/versions/`, met `0004_source_always_show` als enige Alembic-head.
 - Frontend: `frontend/src/` (`app/`, `components/`, `lib/`).
 - Voeg alleen feeds aan de catalogus toe die de uitgever openbaar aanbiedt en die je zelf
   hebt opgehaald.
