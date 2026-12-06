@@ -2448,3 +2448,154 @@ def test_manual_sport_requires_login_origin_and_ownership(client, login):
     assert [item["id"] for item in result["items"]] == [other_id]
     with SessionLocal() as db:
         assert privacy_export(db, "another-reader")["reading_story_sport"] == []
+
+
+# ---------- Liveblogs ----------
+
+
+@pytest.mark.parametrize(("metadata", "expected"), [
+    ({"url": "https://nos.nl/liveblog/2500001-storm-trekt-over-het-land"}, True),
+    ({"url": "https://www.nu.nl/buitenland/1234567/liveblog-voorbeeldland.html"}, True),
+    ({"url": "https://www.ad.nl/buitenland/live-oorlog-in-voorbeeldland~a1b2c3/"}, True),
+    ({"url": "https://www.volkskrant.nl/nieuws/verkiezingen-live-de-uitslag~b1/"}, True),
+    ({"url": "https://www.voorbeeld.nl/live/2026/dec/06/verkiezingen"}, True),
+    ({"url": "https://www.voorbeeld.nl/nieuws/live-updates-storm"}, True),
+    ({"title": "LIVE | Storm trekt over het land"}, True),
+    ({"title": "Live | Kabinet presenteert plannen"}, True),
+    ({"title": "Live: debat in de Tweede Kamer"}, True),
+    ({"title": "🔴 LIVE Verkiezingsavond"}, True),
+    ({"title": "Liveblog: storm trekt over het land"}, True),
+    ({"title": "Oorlog in Voorbeeldland | Liveblog"}, True),
+    ({"section": "Liveblog"}, True),
+    ({"labels": ["Live"]}, True),
+    ({"url": "https://www.voorbeeld.nl/cultuur/live-muziek-keert-terug"}, False),
+    ({"url": "https://www.voorbeeld.nl/cultuur/kijk-live-mee-met-het-concert"}, False),
+    ({"url": "https://www.voorbeeld.nl/economie/delivery-bedrijf-groeit"}, False),
+    ({"url": "https://www.voorbeeld.nl/sport/oliver-wint-de-finale"}, False),
+    ({"title": "Live-muziek keert terug in de kroeg"}, False),
+    ({"title": "Live Nation koopt een festival"}, False),
+    ({"title": "Oliver wint de finale"}, False),
+    ({"title": "Langer leven door meer te bewegen"}, False),
+    ({"title": "Band speelt live in het stadion", "section": "Cultuur"}, False),
+    ({"section": "Binnenland", "labels": ["leven", "olivier"]}, False),
+])
+def test_liveblog_recognised_by_address_title_and_label(metadata, expected):
+    assert text.is_liveblog(**metadata) is expected
+
+
+LIVE_NOS = "https://nos.nl/liveblog/2500001-storm-trekt-over-het-land"
+
+
+def test_pick_lead_prefers_an_ordinary_article_over_a_liveblog():
+    pick = reading_router.pick_lead
+    live = link("s-nos", "NOS", LIVE_NOS, position=0, body_status=None,
+                title="Liveblog: storm trekt over het land")
+    nos = link("s-nos", "NOS-artikel", NOS, position=9, body_status=None)
+    fd = link("s-fd", "FD", FD_URL, position=9, body_status=None)
+    vk = link("s-vk", "de Volkskrant", VK, position=0, body_status=None)
+    assert pick([live, nos], set()).id == "NOS-artikel"
+    # A subscription does not outweigh the ordinary article of the same story.
+    assert pick([live, fd], {"s-nos"}).id == "FD"
+    # Readable in Lezen still goes first: a liveblog beats an article that opens in the app.
+    assert pick([live, vk], {"s-vk"}).id == "NOS"
+    # Only a liveblog: it stays the lead.
+    assert pick([live], set()).id == "NOS"
+    # Per krant: the chosen source wins, its ordinary article before its liveblog.
+    assert pick([live, nos, fd], set(), source_ids=["s-nos"]).id == "NOS-artikel"
+    assert pick([live, fd], set(), source_ids=["s-nos"]).id == "NOS"
+
+
+def test_liveblog_flag_and_separate_source_in_the_article_list(client, login):
+    login()
+    with SessionLocal() as db:
+        nos_source = insert_source(db, "NOS")
+        insert_links(db, "storm", "Storm trekt over het land", [
+            ("NOS", LIVE_NOS, {"source_id": nos_source}),
+            ("NOS", NOS, {"source_id": nos_source}),
+        ])
+        insert_links(db, "alleen-live", "LIVE | Verkiezingsavond in het land", [
+            ("NOS", "https://nos.nl/liveblog/2500002-verkiezingsavond", {"source_id": nos_source}),
+        ], hours=2)
+    items = {
+        item["title"]: item
+        for item in client.get("/api/reading/articles?view=latest").json()["items"]
+    }
+    storm = items["Storm trekt over het land"]
+    assert storm["url"] == NOS and storm["liveblog"] is False
+    # The liveblog stays reachable as a separate choice of the same publisher.
+    assert [(s["name"], s["liveblog"]) for s in storm["sources"]] == [
+        ("NOS", False), ("NOS", True),
+    ]
+    only = items["LIVE | Verkiezingsavond in het land"]
+    assert only["liveblog"] is True and "/liveblog/" in only["url"]
+
+
+def test_liveblog_detail_refreshes_stale_text_when_opened(client, login, monkeypatch):
+    login()
+    with SessionLocal() as db:
+        nos_source = insert_source(db, "NOS")
+        row = insert_links(db, "live", "Liveblog: storm trekt over het land", [
+            ("NOS", LIVE_NOS, {"source_id": nos_source}),
+        ])[0]
+        row.body_status = "full"
+        row.body_words = 40
+        row.body_fetched_at = utcnow() - timedelta(minutes=30)
+        row.body_ciphertext = seal(
+            {"blocks": [
+                {"type": "p", "text": "De storm trekt vandaag over het land."},
+                {"type": "time", "text": "14:32"},
+                {"type": "h", "text": "Bomen omgewaaid"},
+                {"type": "p", "text": "In het oosten zijn bomen omgewaaid."},
+                {"type": "time", "text": "", "at": "2026-12-06T13:05:00+00:00"},
+                {"type": "p", "text": "Het KNMI geeft code oranje af."},
+            ]},
+            OWNER,
+            body_context(row.id),
+        )
+        db.commit()
+        article_id = row.id
+    detail = client.get(f"/api/reading/articles/{article_id}").json()
+    assert detail["liveblog"] is True
+    assert detail["body"]["refresh"] is True and detail["body"]["can_fetch"] is False
+    assert [b["type"] for b in detail["body"]["blocks"]].count("time") == 2
+
+    calls = []
+    monkeypatch.setattr(
+        reading_router.fulltext, "fetch_now",
+        lambda db, user_id, article_id, force=True: calls.append(force),
+    )
+    response = client.post(
+        f"/api/reading/articles/{article_id}/fulltext", json={"force": False, "refresh": True},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 200, response.text
+    assert calls == [True]
+    # Recently fetched: no new fetch is forced.
+    with SessionLocal() as db:
+        db.execute(
+            update(ReadingArticle).where(ReadingArticle.id == article_id)
+            .values(body_fetched_at=utcnow())
+        )
+        db.commit()
+    assert client.get(f"/api/reading/articles/{article_id}").json()["body"]["refresh"] is False
+    client.post(
+        f"/api/reading/articles/{article_id}/fulltext", json={"force": False, "refresh": True},
+        headers=ORIGIN,
+    )
+    assert calls == [True, False]
+
+
+def test_ordinary_article_never_asks_for_a_refresh(client, login):
+    login()
+    with SessionLocal() as db:
+        row = insert_links(db, "gewoon", "Kabinet presenteert plannen", [("NOS", NOS, {})])[0]
+        row.body_status = "full"
+        row.body_fetched_at = utcnow() - timedelta(hours=3)
+        row.body_ciphertext = seal(
+            {"blocks": [{"type": "p", "text": "Het kabinet presenteert plannen."}]},
+            OWNER, body_context(row.id),
+        )
+        db.commit()
+        article_id = row.id
+    detail = client.get(f"/api/reading/articles/{article_id}").json()
+    assert detail["liveblog"] is False and detail["body"]["refresh"] is False

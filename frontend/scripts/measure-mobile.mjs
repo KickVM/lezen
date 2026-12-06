@@ -397,7 +397,74 @@ assert.ok(await reader.isVisible());
 await top.getByRole("button", { name: "Gelezen", pressed: false }).waitFor();
 result.reader.actions = actions;
 
+// Liveblog: rustig label op de kaart, updates nieuwste eerst, vijf zichtbaar, oudere op verzoek,
+// aanraakdoelen van 44 px en niet automatisch gelezen bij sluiten.
 page = mobilePage;
+reader = page.locator(".reading-article-dialog");
+await page.setViewportSize({ width: 390, height: 844 });
+await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+const liveStates = [];
+await page.route("**/api/reading/articles/*/state", async (route) => {
+  liveStates.push(route.request().postDataJSON().action);
+  await route.continue();
+});
+await open("/?tab=latest", ".reading-list > li");
+const liveCard = page.locator(".reading-list > li").filter({ hasText: "LIVE | Storm trekt" });
+result.liveblog = await liveCard.evaluate((li) => {
+  const label = li.querySelector(".story-live");
+  const time = li.querySelector(".story-meta time");
+  return {
+    label: label?.textContent?.replace(/[·\s]+/g, " ").trim() ?? null,
+    labelColor: label ? getComputedStyle(label).color : null,
+    timeColor: time ? getComputedStyle(time).color : null,
+    labels: document.querySelectorAll(".reading-list .story-live").length,
+  };
+});
+assert.equal(result.liveblog.label, "Liveblog");
+assert.equal(result.liveblog.labelColor, result.liveblog.timeColor);
+await liveCard.locator(".story-link").click();
+await reader.waitFor();
+await page.locator(".liveblog-update").first().waitFor();
+const liveMetrics = () => page.evaluate(() => ({
+  updates: document.querySelectorAll(".liveblog-update").length,
+  first: document.querySelector(".liveblog-title")?.textContent ?? null,
+  overflowX: document.documentElement.scrollWidth - innerWidth,
+  dialogOverflow: (() => {
+    const dialog = document.querySelector(".reading-article-dialog");
+    return dialog ? dialog.scrollWidth - dialog.clientWidth : null;
+  })(),
+  smallTargets: [...document.querySelectorAll(".liveblog-toggle, .liveblog-more")]
+    .map((el) => el.getBoundingClientRect()).filter((r) => r.height < 44 || r.width < 44).length,
+  meta: document.querySelector(".reading-meta")?.textContent ?? "",
+}));
+result.liveblog.reader = await liveMetrics();
+await page.screenshot({ path: `${OUT}/liveblog.png` });
+assert.equal(result.liveblog.reader.updates, 5);
+assert.equal(result.liveblog.reader.first, "Code oranje verlengd tot vanavond");
+assert.ok(result.liveblog.reader.meta.includes("Liveblog") && !result.liveblog.reader.meta.includes("leestijd"));
+assert.equal(result.liveblog.reader.smallTargets, 0);
+const toggle = page.locator(".liveblog-toggle").first();
+await toggle.click();
+assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+await page.getByRole("button", { name: "Oudere updates tonen (7)" }).click();
+result.liveblog.afterOlder = await liveMetrics();
+assert.equal(result.liveblog.afterOlder.updates, 12);
+assert.equal(await page.getByRole("button", { name: /Oudere updates tonen/ }).count(), 0);
+for (const metrics of [result.liveblog.reader, result.liveblog.afterOlder]) {
+  if (metrics.overflowX > 0 || metrics.dialogOverflow > 0)
+    failures.push(`liveblog: overloop ${metrics.overflowX}px / ${metrics.dialogOverflow}px`);
+}
+await scrollToEnd();
+await page.waitForTimeout(1700);
+await reader.locator("footer").getByRole("button", { name: "Terug" }).click();
+await reader.waitFor({ state: "hidden" });
+await page.waitForTimeout(300);
+result.liveblog.statesAfterClose = [...liveStates];
+assert.ok(!liveStates.includes("read"), "een liveblog wordt niet automatisch gelezen");
+await liveCard.waitFor();
+await page.unroute("**/api/reading/articles/*/state");
+
 result.additionalWidths = [];
 for (const viewport of [{ width: 375, height: 667 }, { width: 360, height: 800 }]) {
   await page.setViewportSize(viewport);

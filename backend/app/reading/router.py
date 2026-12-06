@@ -34,7 +34,7 @@ from app.reading import (
     score,
     teletext,
 )
-from app.reading.extract import image_url, minutes
+from app.reading.extract import has_live_updates, image_url, minutes
 from app.reading.models import (
     ReadingArticle,
     ReadingLogin,
@@ -43,7 +43,14 @@ from app.reading.models import (
     ReadingStorySport,
 )
 from app.reading.security import SealError, configured, seal
-from app.reading.text import fold, is_sport, source_topic_names, topic_choices, url_key
+from app.reading.text import (
+    fold,
+    is_liveblog,
+    is_sport,
+    source_topic_names,
+    topic_choices,
+    url_key,
+)
 from app.users.models import User
 
 router = APIRouter(prefix="/reading", tags=["reading"])
@@ -630,11 +637,23 @@ def opens_externally(article):
     return publishers.for_url(getattr(article, "url", "") or "").browser_only
 
 
+def liveblog_article(article):
+    """A liveblog by address, title, section or feed label (see ``text.is_liveblog``)."""
+    return is_liveblog(
+        url=getattr(article, "url", "") or "",
+        title=getattr(article, "title", "") or "",
+        section=getattr(article, "section", "") or "",
+        labels=getattr(article, "topics", None) or (),
+    )
+
+
 def pick_lead(articles, subscribed, source_ids=None):
     """The article to show for a story; with ``source_ids`` one of those sources wins.
 
     Without ``source_ids`` an article that is readable in Lezen goes before one that only opens
-    in the newspaper's own app, so a story that NOS or FD also brings is read in Lezen.
+    in the newspaper's own app, so a story that NOS or FD also brings is read in Lezen. Within
+    that rule an ordinary article goes before a liveblog of the same story; the liveblog stays
+    reachable as another source.
     """
     wanted = {str(value) for value in (source_ids or [])}
     if wanted:
@@ -642,13 +661,17 @@ def pick_lead(articles, subscribed, source_ids=None):
         if own:
             return max(
                 own, key=lambda a: (
-                    not score.is_teletext_article(a), aware(a.published_at), a.source_id in wanted,
+                    not score.is_teletext_article(a),
+                    not liveblog_article(a),
+                    aware(a.published_at),
+                    a.source_id in wanted,
                 ),
             )
     return min(
         articles,
         key=lambda a: (
             opens_externally(a),
+            liveblog_article(a),
             a.source_id not in subscribed,
             score.is_teletext_article(a),
             a.position,
@@ -661,22 +684,27 @@ def group_output(articles, lead, ranking=None, *, source_names=()):
     by_publisher = {}
     for article in [lead] + [a for a in articles if a is not lead]:
         external = opens_externally(article)
+        live = liveblog_article(article)
         names = [(score.article_publisher(article), article.source_id)]
         names.extend(
             (catalog.publisher_name(other.get("name") or ""), other.get("source_id"))
             for other in article.also or []
         )
         for name, source_id in names:
-            current = by_publisher.get(name)
+            # A publisher's liveblog stays a separate choice next to its ordinary article.
+            current = by_publisher.get((name, live))
             if name and (not current or (current["opens_externally"] and not external)):
-                by_publisher[name] = {
+                by_publisher[(name, live)] = {
                     "article_id": article.id,
                     "source_id": source_id,
                     "name": name,
                     "url": article.url,
                     "opens_externally": external,
+                    "liveblog": live,
                 }
-    sources_list = sorted(by_publisher.values(), key=lambda item: item["opens_externally"])
+    sources_list = sorted(
+        by_publisher.values(), key=lambda item: (item["opens_externally"], item["liveblog"])
+    )
     cover = (
         f"/api/reading/articles/{lead.id}/images/cover"
         if image_url(lead.image_url, lead.url)
@@ -707,6 +735,7 @@ def group_output(articles, lead, ranking=None, *, source_names=()):
         "hidden": all(a.hidden_at for a in articles),
         "sources": sources_list,
         "opens_externally": opens_externally(lead),
+        "liveblog": liveblog_article(lead),
         "score": ranking["score"] if ranking else None,
         "reasons": ranking["reasons"] if ranking else [],
         "full_text": lead.body_status == "full",
@@ -1280,6 +1309,19 @@ def summary(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 class FetchBody(InputModel):
     force: bool = True
+    # Opening a liveblog: fetch again when the stored text is older than LIVEBLOG_REFRESH.
+    refresh: bool = False
+
+
+LIVEBLOG_REFRESH = timedelta(minutes=10)
+
+
+def stale_liveblog(article, live, now):
+    """A liveblog whose stored text may have missed updates by now."""
+    fetched = aware(article.body_fetched_at)
+    return bool(
+        live and article.body_status == "full" and fetched and fetched < now - LIVEBLOG_REFRESH
+    )
 
 
 def can_fetch(adapter, status):
@@ -1304,10 +1346,12 @@ def article_detail(db, user_id, article):
     words = article.body_words if blocks else None
     primary, images = article_images(article, blocks)
     root = f"/api/reading/articles/{article.id}/images"
+    live = liveblog_article(article) or has_live_updates(blocks)
     return {
         **group_output(
             members or [article], article, source_names=account_source_names(db, user_id),
         ),
+        "liveblog": live,
         "image_url": f"{root}/cover" if primary and primary not in images.values() else None,
         "body": {
             "status": status,
@@ -1327,6 +1371,7 @@ def article_detail(db, user_id, article):
                 adapter.short if adapter.key != "generic" else score.article_publisher(article)
             ),
             "can_fetch": can_fetch(adapter, status) and configured(),
+            "refresh": stale_liveblog(article, live, utcnow()) and configured(),
             "configured": configured(),
         },
     }
@@ -1399,11 +1444,19 @@ def fetch_fulltext(
 ):
     """Fetch the full text now ('Volledige tekst ophalen', opening, 'Later lezen')."""
     user_id = user.id
-    owned(db, ReadingArticle, article_id, user_id)
+    row = owned(db, ReadingArticle, article_id, user_id)
     if not configured():
         raise HTTPException(503, fulltext.login_error("configuration"))
+    force = body.force or (
+        body.refresh
+        and stale_liveblog(
+            row,
+            liveblog_article(row) or has_live_updates(fulltext.body_of(row)),
+            utcnow(),
+        )
+    )
     db.rollback()
-    fulltext.fetch_now(db, user_id, str(article_id), force=body.force)
+    fulltext.fetch_now(db, user_id, str(article_id), force=force)
     db.expire_all()
     return article_detail(db, user_id, owned(db, ReadingArticle, article_id, user_id))
 

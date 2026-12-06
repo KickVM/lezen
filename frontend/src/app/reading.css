@@ -318,6 +318,10 @@
   flex: none;
   margin-inline-start: 6px;
 }
+/* Rustig label in de metaregel: zelfde kleur als de tijd, geen badge. */
+.story-live {
+  flex: none;
+}
 /* Klein "…" met een onzichtbaar aanraakvlak van 44 × 44 px, zonder de rij hoger te maken. */
 .story-more {
   position: relative;
@@ -867,6 +871,69 @@
 .reading-article-text :is(iframe, video, embed, object) {
   width: 100%;
   border: 0;
+}
+/* Liveblog: compacte updates, nieuwste eerst. */
+.reading-article-text .liveblog > * + * {
+  margin-top: 0;
+}
+.liveblog-heading {
+  margin: 0 0 var(--space-2, 8px);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+.reading-article-text ol.liveblog-updates {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.liveblog-update {
+  min-width: 0;
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--border);
+}
+.liveblog-update > * {
+  margin: 0;
+}
+.liveblog-update > * + * {
+  margin-top: 4px;
+}
+.liveblog-time {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.reading-article-text .liveblog-title {
+  font-size: 1.0625em;
+  line-height: 1.35;
+}
+.liveblog-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.liveblog-toggle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.reading-article-text .liveblog-more {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-height: var(--tap);
+  margin-top: 12px;
 }
 
 /* Onderbalk in de leesweergave: alleen op de telefoon (zie de media query hieronder). */

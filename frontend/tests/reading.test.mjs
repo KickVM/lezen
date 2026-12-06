@@ -24,6 +24,10 @@ import {
   isScrollable,
   reachedArticleEnd,
   shouldAutoMarkRead,
+  LIVE_VISIBLE,
+  liveblogLayout,
+  liveTime,
+  newestFirst,
   hasArticleText,
   storyLinks,
   teletextClock,
@@ -510,4 +514,86 @@ test("onderwerpvoorkeuren combineren interesses en duimen op één regel", () =>
     { label: "Israël", interest: true, more: true, less: true, muted: false },
     { label: "Klimaat", interest: false, more: false, less: false, muted: true },
   ]);
+});
+
+// ---------- Liveblogs ----------
+
+const p = (text) => ({ type: "p", text });
+const h = (text) => ({ type: "h", text });
+const time = (text, at) => (at ? { type: "time", text, at } : { type: "time", text });
+
+test("liveblogLayout splitst intro en updates en zet de nieuwste update bovenaan", () => {
+  const layout = liveblogLayout([
+    p("De storm trekt vandaag over het land."),
+    time("", "2026-12-06T13:20:00Z"),
+    h("Bomen omgewaaid"),
+    p("In het oosten zijn bomen omgewaaid."),
+    { type: "img", src: "/api/reading/articles/x/images/3", caption: "" },
+    p("Tweede alinea van deze update."),
+    time("", "2026-12-06T14:10:00Z"),
+    h("Code oranje"),
+    p("Het KNMI geeft code oranje af."),
+  ]);
+  assert.equal(layout.kind, "updates");
+  assert.deepEqual(layout.intro, [p("De storm trekt vandaag over het land.")]);
+  assert.deepEqual(layout.updates.map((u) => u.title), ["Code oranje", "Bomen omgewaaid"]);
+  const older = layout.updates[1];
+  assert.deepEqual(older.lead, p("In het oosten zijn bomen omgewaaid."));
+  assert.equal(older.rest.length, 2);
+  assert.equal(layout.updates[0].rest.length, 0);
+});
+
+test("liveblogLayout draait kloktijden om als de site de oudste update bovenaan zet", () => {
+  const oldestFirst = [
+    time("09:05"), p("Eerste melding."),
+    time("10:15"), p("Tweede melding."),
+    time("11:30"), p("Derde melding."),
+  ];
+  const layout = liveblogLayout(oldestFirst);
+  assert.equal(layout.kind, "updates");
+  assert.deepEqual(layout.updates.map((u) => u.text), ["11:30", "10:15", "09:05"]);
+  // Al nieuwste eerst: de volgorde blijft.
+  const newest = liveblogLayout([time("11:30"), p("C."), time("10:15"), p("B."), time("09:05"), p("A.")]);
+  assert.deepEqual(newest.updates.map((u) => u.text), ["11:30", "10:15", "09:05"]);
+  // Zonder tijden: de volgorde van de site.
+  const plain = newestFirst([{ text: "", at: null }, { text: "gisteren", at: null }]);
+  assert.deepEqual(plain.map((u) => u.text), ["", "gisteren"]);
+});
+
+test("liveblogLayout valt terug op een ingekorte gewone tekst als updates niet te scheiden zijn", () => {
+  const blocks = Array.from({ length: 12 }, (_, i) => p(`Alinea ${i} `.padEnd(300, "x")));
+  const layout = liveblogLayout(blocks);
+  assert.equal(layout.kind, "plain");
+  assert.equal(layout.visible.length, 5);
+  assert.equal(layout.hidden, 7);
+  // Eén tijdregel is geen betrouwbare scheiding; de tijdregel zelf verdwijnt uit de tekst.
+  const one = liveblogLayout([p("Intro."), time("14:32"), p("Enige update.")]);
+  assert.equal(one.kind, "plain");
+  assert.deepEqual(one.visible, [p("Intro."), p("Enige update.")]);
+  assert.equal(one.hidden, 0);
+});
+
+test("liveblogLayout slaat een enkele lege tijdregel over en houdt vijf updates zichtbaar", () => {
+  const blocks = [];
+  for (let i = 0; i < 9; i += 1) blocks.push(time(`1${i}:00`), p(`Update ${i}.`));
+  blocks.push(time("19:30"));
+  const layout = liveblogLayout(blocks);
+  assert.equal(layout.kind, "updates");
+  assert.equal(layout.updates.length, 9);
+  assert.equal(layout.updates[0].text, "18:00");
+  assert.equal(LIVE_VISIBLE, 5);
+});
+
+test("liveTime toont de kloktijd vandaag en de datum op een andere dag (Europe/Amsterdam)", () => {
+  const now = new Date("2026-12-06T15:00:00Z");
+  assert.equal(liveTime({ text: "", at: "2026-12-06T13:32:00Z" }, now), "14:32");
+  assert.match(liveTime({ text: "", at: "2026-12-05T20:05:00Z" }, now), /^5 dec 21:05$/);
+  assert.equal(liveTime({ text: "14:32", at: null }, now), "14:32");
+  assert.equal(liveTime({ text: "vandaag 9:05", at: "geen tijd" }, now), "vandaag 9:05");
+});
+
+test("een liveblog wordt bij sluiten nooit automatisch als gelezen gemarkeerd", () => {
+  const base = { loaded: true, textAvailable: true, read: false, reachedEnd: true, manualUnread: false };
+  assert.equal(shouldAutoMarkRead({ ...base, liveblog: true }), false);
+  assert.equal(shouldAutoMarkRead({ ...base, liveblog: false }), true);
 });

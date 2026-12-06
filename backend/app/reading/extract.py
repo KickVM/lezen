@@ -7,6 +7,11 @@ The result is a list of blocks with plain text only::
     {"type": "quote", "text": "..."}        quote
     {"type": "list", "ordered": False, "items": ["...", "..."]}
     {"type": "img", "src": "https://...", "caption": "..."}
+    {"type": "time", "text": "14:32", "at": "2026-12-06T13:32:00+00:00"}   liveblog update
+
+Time blocks only appear for a liveblog: from JSON-LD ``liveBlogUpdate`` or when the page
+carries at least ``LIVE_MIN_UPDATES`` time stamps (``<time>`` or a lone "14:32"). Every time
+block starts an update; the reader groups the blocks that follow it.
 
 Scripts, styles, forms, embeds, trackers and attributes never get through: only text and
 an https image address are kept, and the page renders these as text nodes. The article
@@ -19,6 +24,7 @@ import html as entities
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup, NavigableString, Tag
@@ -30,6 +36,15 @@ MAX_HTML = 3_000_000
 MAX_BLOCKS = 400
 MAX_WORDS = 30_000
 MAX_IMAGES = 12
+LIVE_MIN_UPDATES = 3  # time stamps in a page before Lezen treats them as liveblog updates
+MAX_LIVE_UPDATES = 150
+# A lone time stamp: "14:32", "14.32 uur", "vandaag 09:05", "6 dec 14:32", "za 21:10".
+TIME_ONLY = re.compile(
+    r"^(?:(?:vandaag|gisteren|maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|"
+    r"ma|di|wo|do|vr|za|zo)\.?,?\s+|\d{1,2}\s+[a-z]{3,9}\.?\s+(?:\d{4},?\s+)?)?"
+    r"(?:om\s+)?(?:[01]?\d|2[0-3])[:.][0-5]\d(?:\s*uur)?$",
+    re.I,
+)
 IMAGE_TRACKING_PARAM = re.compile(r"^(tracker|tracking|cb|cachebust|rand|_)$", re.I)
 TRACKER_HOSTS = (
     "doubleclick.net",
@@ -139,6 +154,22 @@ class Extracted:
     paywall_selectors: list = field(default_factory=list)
     authors: list = field(default_factory=list)
     image: str | None = None
+
+
+def has_live_updates(blocks):
+    """Whether stored blocks carry liveblog updates (time blocks)."""
+    return sum(1 for b in blocks or [] if isinstance(b, dict) and b.get("type") == "time") >= 2
+
+
+def iso_time(value):
+    """An ISO time stamp with a time zone, or None (naive or unreadable values are dropped)."""
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    try:
+        found = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    return found.isoformat() if found.tzinfo else None
 
 
 def clean(text):
@@ -294,8 +325,15 @@ def flag(value):
 
 
 def structured(soup, base):
-    result = {"body": "", "free": None, "selectors": [], "authors": [], "image": None}
+    result = {
+        "body": "", "free": None, "selectors": [], "authors": [], "image": None,
+        "intro": "", "updates": [],
+    }
     for item in ld_items(soup):
+        kinds = item.get("@type")
+        kinds = kinds if isinstance(kinds, list) else [kinds]
+        if any(str(k).lower() == "liveblogposting" for k in kinds if k):
+            live_updates(item, result)
         body = item.get("articleBody")
         if isinstance(body, str) and len(body) > len(result["body"]):
             result["body"] = entities.unescape(body)
@@ -335,6 +373,32 @@ def structured(soup, base):
                 result["image"] = found
                 break
     return result
+
+
+def live_updates(item, result):
+    """The updates of a JSON-LD LiveBlogPosting: time, headline and text of each one."""
+    updates = item.get("liveBlogUpdate")
+    updates = updates if isinstance(updates, list) else [updates]
+    found = []
+    for update in updates[:MAX_LIVE_UPDATES]:
+        if not isinstance(update, dict):
+            continue
+        headline = update.get("headline")
+        body = update.get("articleBody")
+        headline = clean(entities.unescape(headline)) if isinstance(headline, str) else ""
+        body = entities.unescape(body) if isinstance(body, str) else ""
+        if not headline and not clean(body):
+            continue
+        found.append({
+            "at": iso_time(update.get("datePublished") or update.get("dateCreated")),
+            "headline": headline[:300],
+            "body": body,
+        })
+    if len(found) > len(result["updates"]):
+        result["updates"] = found
+        description = item.get("description")
+        if isinstance(description, str):
+            result["intro"] = clean(entities.unescape(description))[:1500]
 
 
 def candidate_score(node):
@@ -390,14 +454,67 @@ def negative(node):
     return "display:none" in style
 
 
+def leading_time(node):
+    """A time stamp in its own element at the start of a paragraph or heading, or None."""
+    for item in node.children:
+        if isinstance(item, NavigableString):
+            if str(item).strip():
+                return None
+            continue
+        if not isinstance(item, Tag):
+            continue
+        if item.name == "time" or TIME_ONLY.match(text_of(item)):
+            return item
+        inner = item.find("time")
+        if inner is not None and text_of(item) == text_of(inner):
+            return inner
+        return None
+    return None
+
+
 class Builder:
-    def __init__(self, base):
+    def __init__(self, base, times=False):
         self.base = base
+        self.times = times  # turn time stamps into time blocks (liveblog updates)
         self.blocks = []
         self.words = 0
         self.images = 0
         self.seen_images = set()
         self.stopped = False
+
+    def updates(self):
+        return sum(1 for block in self.blocks if block["type"] == "time")
+
+    def add_time(self, text="", at=None):
+        text = clean(text)[:40]
+        if self.full() or not (text or at):
+            return
+        block = {"type": "time", "text": text}
+        if at:
+            block["at"] = at
+        if self.blocks and self.blocks[-1]["type"] == "time":
+            # Two stamps in a row (date and time): one update, keep the most precise one.
+            self.blocks[-1] = {**self.blocks[-1], **{k: v for k, v in block.items() if v}}
+            return
+        self.blocks.append(block)
+
+    def add_time_element(self, element):
+        at = iso_time(element.get("datetime")) if element.name == "time" else None
+        self.add_time(text_of(element), at)
+
+    def split_time(self, node, text):
+        """In liveblog mode: a leading time stamp becomes a time block; the rest is returned."""
+        if not self.times:
+            return text
+        if TIME_ONLY.match(text):
+            stamp = node.find("time")
+            self.add_time(text, iso_time(stamp.get("datetime")) if stamp is not None else None)
+            return ""
+        stamp = leading_time(node)
+        if stamp is None:
+            return text
+        self.add_time_element(stamp)
+        return text.removeprefix(text_of(stamp)).lstrip(" |-\u2013\u2014\u00b7\u2022:")
 
     def full(self):
         return self.stopped or len(self.blocks) >= MAX_BLOCKS or self.words >= MAX_WORDS
@@ -435,11 +552,14 @@ class Builder:
             name = child.name
             if name in DROP or negative(child):
                 continue
-            if name in HEADINGS:
+            if name == "time" and self.times:
+                self.add_time_element(child)
+            elif name in HEADINGS:
                 text = text_of(child)
                 if STOP.match(text):
                     self.stopped = True
                     return
+                text = self.split_time(child, text)
                 if text and len(text) < 300:
                     self.blocks.append({"type": "h", "text": text})
                     self.words += words_in(text)
@@ -450,6 +570,7 @@ class Builder:
                 if (img is not None or picture is not None) and len(text) < 3:
                     self.add_image(img, picture=picture)
                 else:
+                    text = self.split_time(child, text)
                     if text and link_density(child, text) < 0.6:
                         self.add_text("p", text)
                     if img is not None or picture is not None:
@@ -458,6 +579,13 @@ class Builder:
                 text = text_of(child)
                 if text and len(text) < 3000:
                     self.add_text("quote", text)
+            elif name in {"ul", "ol"} and self.times and any(
+                li.find(["time", "p", *HEADINGS]) is not None
+                for li in child.find_all("li", recursive=False)
+            ):
+                # A liveblog that lists its updates as list items with their own paragraphs.
+                for li in child.find_all("li", recursive=False):
+                    self.walk(li)
             elif name in {"ul", "ol"}:
                 items = []
                 for li in child.find_all("li", recursive=False):
@@ -481,7 +609,7 @@ class Builder:
                 self.add_image(child.find("img"), picture=child)
             elif name in {"div", "span", "section"} and child.find(BLOCK_TAGS) is None:
                 # A text block without <p> (some sites put the lead in a plain div).
-                text = text_of(child)
+                text = self.split_time(child, text_of(child))
                 if len(text) >= 25 and link_density(child, text) < 0.6:
                     self.add_text("p", text)
             else:
@@ -531,14 +659,21 @@ def extract(html, base_url="", selectors=()):
             break
     if container is None:
         container = best_container(soup)
-    builder = Builder(base_url)
+    builder = Builder(base_url, times=True)
     if container is not None:
         builder.walk(container)
+    if builder.updates() < LIVE_MIN_UPDATES:
+        # Not a liveblog page: the ordinary walk, without time blocks.
+        builder = Builder(base_url)
+        if container is not None:
+            builder.walk(container)
     body_words = words_in(data["body"])
-    if body_words >= 60 and builder.words < 0.7 * body_words:
+    if body_words >= 60 and builder.words < 0.7 * body_words and not builder.updates():
         builder = Builder(base_url)
         for paragraph in split_body(data["body"]):
             builder.add_text("p", paragraph)
+    if len(data["updates"]) >= max(2, builder.updates() + 1):
+        builder = live_builder(data, base_url)
     return Extracted(
         blocks=builder.blocks,
         words=builder.words,
@@ -547,6 +682,26 @@ def extract(html, base_url="", selectors=()):
         authors=data["authors"],
         image=data["image"],
     )
+
+
+def live_builder(data, base_url):
+    """Blocks from JSON-LD liveblog updates: the intro, then time, headline and text each."""
+    builder = Builder(base_url, times=True)
+    if data["intro"]:
+        builder.add_text("p", data["intro"])
+    for update in data["updates"]:
+        if builder.full():
+            break
+        # Every update starts with a time block, also when the page gives no time.
+        builder.blocks.append(
+            {"type": "time", "text": "", **({"at": update["at"]} if update["at"] else {})}
+        )
+        if update["headline"]:
+            builder.blocks.append({"type": "h", "text": update["headline"]})
+            builder.words += words_in(update["headline"])
+        for paragraph in split_body(update["body"])[:20]:
+            builder.add_text("p", paragraph)
+    return builder
 
 
 def minutes(words):

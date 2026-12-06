@@ -32,6 +32,10 @@ import {
   isReadingView,
   isReduced,
   isScrollable,
+  LIVE_STEP,
+  LIVE_VISIBLE,
+  liveblogLayout,
+  liveTime,
   otherSourceCount,
   preferredTarget,
   reachedArticleEnd,
@@ -49,6 +53,7 @@ import {
   type FeedbackChoice,
   type FeedbackDirection,
   type FeedbackUndo,
+  type LiveUpdate,
   type ReadingArticle,
   type ReadingSource,
   type ReadingView,
@@ -809,6 +814,11 @@ function StoryCard({
           <span className="story-source">{story.source_name}</span>
           <span aria-hidden="true"> · </span>
           <time dateTime={story.published_at}>{shortTime(story.published_at)}</time>
+          {story.liveblog && (
+            <span className="story-live">
+              <span aria-hidden="true"> · </span>Liveblog
+            </span>
+          )}
           {others > 0 && (
             <span className="story-others">
               <span aria-hidden="true">+{others}</span>
@@ -907,6 +917,7 @@ function StoryCard({
                     }}>
                     <span>
                       {source.name}
+                      {source.liveblog && <small className="reading-choice-note">Liveblog</small>}
                       <small className="reading-choice-external">
                         <ExternalLink size={12} aria-hidden="true" /> Opent in app/browser
                       </small>
@@ -918,7 +929,10 @@ function StoryCard({
                     close();
                     onOpen(source.article_id);
                   }}>
-                    {source.name}
+                    <span>
+                      {source.name}
+                      {source.liveblog && <small className="reading-choice-note">Liveblog</small>}
+                    </span>
                   </button>
                 )}
               </li>
@@ -981,10 +995,11 @@ function ArticleReader({
             if (!controller.signal.aborted) setChanging(false);
           });
         }
-        if (detail.body.can_fetch) {
+        // Een liveblog met oudere tekst wordt bij openen opnieuw opgehaald (nieuwe updates).
+        if (detail.body.can_fetch || detail.body.refresh) {
           setFetching(true);
           const result = await api<ReadingArticle>(`${address}/fulltext`, {
-            ...send("POST", { force: false }),
+            ...send("POST", { force: false, refresh: Boolean(detail.body.refresh) }),
             signal: controller.signal,
           });
           if (!controller.signal.aborted) setArticle((current) => mergeBody(current, result));
@@ -1050,6 +1065,7 @@ function ArticleReader({
         read: article.read,
         reachedEnd: reachedBottomRef.current,
         manualUnread: manualUnreadRef.current,
+        liveblog: article.liveblog,
       })
     ) {
       void onAction(article, "read", "unread");
@@ -1131,7 +1147,8 @@ function ArticleReader({
               {article.section && <span>{article.section}</span>}
               {article.author && <span>{article.author}</span>}
               <time dateTime={article.published_at}>{ago(article.published_at)}</time>
-              {article.body.minutes && <span>{article.body.minutes} min leestijd</span>}
+              {article.liveblog && <span>Liveblog</span>}
+              {article.body.minutes && !article.liveblog && <span>{article.body.minutes} min leestijd</span>}
             </p>
             <div className="reading-actions">
               <button type="button" className="desk-secondary reading-top-toggle" disabled={changing}
@@ -1180,7 +1197,11 @@ function ArticleReader({
             )}
             <div className="reading-article-text">
               {article.body.blocks ? (
-                article.body.blocks.map((block, index) => <ReadBlock key={index} block={block} />)
+                article.liveblog ? (
+                  <LiveblogBody blocks={article.body.blocks} refreshing={fetching} />
+                ) : (
+                  article.body.blocks.map((block, index) => <ReadBlock key={index} block={block} />)
+                )
               ) : (
                 <>
                   {article.summary && <p>{article.summary}</p>}
@@ -1248,8 +1269,77 @@ function ArticleImage({
   );
 }
 
+/**
+ * Een liveblog behapbaar: eerst de intro, dan de updates nieuwste eerst als compacte items (tijd,
+ * kop, eerste alinea; de rest achter "Lees verder"). Standaard vijf updates, daarna "Oudere updates
+ * tonen". Zijn de updates niet te scheiden, dan de gewone tekst ingekort met "Alles tonen".
+ */
+function LiveblogBody({ blocks, refreshing }: { blocks: ArticleBlock[]; refreshing: boolean }) {
+  const layout = useMemo(() => liveblogLayout(blocks), [blocks]);
+  const [shown, setShown] = useState(LIVE_VISIBLE);
+  const [all, setAll] = useState(false);
+  if (layout.kind === "plain") {
+    return (
+      <>
+        {(all ? blocks.filter((block) => block.type !== "time") : layout.visible).map((block, index) => (
+          <ReadBlock key={index} block={block} />
+        ))}
+        {!all && layout.hidden > 0 && (
+          <button type="button" className="desk-secondary liveblog-more" onClick={() => setAll(true)}>
+            Alles tonen
+          </button>
+        )}
+      </>
+    );
+  }
+  const visible = layout.updates.slice(0, shown);
+  const older = layout.updates.length - visible.length;
+  return (
+    <>
+      {layout.intro.map((block, index) => <ReadBlock key={`intro-${index}`} block={block} />)}
+      <section className="liveblog" aria-label="Updates van het liveblog">
+        <p className="liveblog-heading" role={refreshing ? "status" : undefined}>
+          {refreshing ? "Nieuwe updates ophalen…" : `${layout.updates.length} updates, nieuwste eerst`}
+        </p>
+        <ol className="liveblog-updates">
+          {visible.map((update, index) => <LiveItem key={`${update.at ?? update.text}-${index}`} update={update} />)}
+        </ol>
+        {older > 0 && (
+          <button type="button" className="desk-secondary liveblog-more"
+            onClick={() => setShown((count) => count + LIVE_STEP)}>
+            Oudere updates tonen ({older})
+          </button>
+        )}
+      </section>
+    </>
+  );
+}
+
+function LiveItem({ update }: { update: LiveUpdate }) {
+  const [open, setOpen] = useState(false);
+  const time = liveTime(update);
+  return (
+    <li className="liveblog-update">
+      {time && <time className="liveblog-time" dateTime={update.at ?? undefined}>{time}</time>}
+      {update.title && <h3 className="liveblog-title">{update.title}</h3>}
+      {update.lead && <ReadBlock block={update.lead} />}
+      {open && update.rest.map((block, index) => <ReadBlock key={index} block={block} />)}
+      {update.rest.length > 0 && (
+        <button type="button" className="liveblog-toggle" aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}>
+          {open ? "Minder tonen" : "Lees verder"}
+        </button>
+      )}
+    </li>
+  );
+}
+
 function ReadBlock({ block }: { block: ArticleBlock }) {
   switch (block.type) {
+    case "time": {
+      const time = liveTime({ text: block.text, at: block.at ?? null });
+      return time ? <p className="liveblog-time">{time}</p> : null;
+    }
     case "h": return <h3>{block.text}</h3>;
     case "p": return <p>{block.text}</p>;
     case "quote": return <blockquote>{block.text}</blockquote>;

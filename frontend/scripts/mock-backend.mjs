@@ -53,6 +53,38 @@ const REASONS = [
   [],
 ];
 
+// Verhaal 3 heeft alleen een liveblog; verhaal 0 heeft naast het gewone artikel een liveblog.
+const LIVEBLOG = 3;
+const LIVE_TITLE = "LIVE | Storm trekt over het land, code oranje in het noorden";
+const UPDATES = [
+  "Code oranje verlengd tot vanavond",
+  "Treinen rijden minder vaak in Groningen",
+  "Boom op de weg bij Assen",
+  "Veerdiensten naar de eilanden vallen uit",
+  "KNMI: zwaarste windstoten verwacht rond 16.00 uur",
+  "Brandweer rukt honderden keren uit",
+  "Scholen sturen leerlingen eerder naar huis",
+  "Schiphol schrapt vluchten",
+  "Rijkswaterstaat sluit de Afsluitdijk voor vrachtverkeer",
+  "Storm bereikt de kust",
+  "Waarschuwing voor hoog water in de havens",
+  "Weerbericht: storm trekt vanmiddag over het land",
+];
+
+function liveBlocks() {
+  const blocks = [{
+    type: "p",
+    text: "Een verzonnen storm trekt vandaag over het land. In dit liveblog houden we je op de hoogte van de gevolgen.",
+  }];
+  UPDATES.forEach((title, i) => {
+    blocks.push({ type: "time", text: "", at: minutes(4 + i * 17) });
+    blocks.push({ type: "h", text: title });
+    blocks.push({ type: "p", text: `${title}. ${SUMMARY}` });
+    if (i % 3 === 0) blocks.push({ type: "p", text: "Een tweede verzonnen alinea met meer achtergrond bij deze update." });
+  });
+  return blocks;
+}
+
 const itemStates = new Map();
 const sports = new Set([7, 22, 38, 42]);
 const sportOverrides = new Map();
@@ -66,12 +98,18 @@ function story(index, view) {
     name,
     url: `https://voorbeeld.invalid/${index}/${i}`,
     opens_externally: false,
+    liveblog: index === LIVEBLOG && i === 0,
   }));
+  if (index === 0)
+    sources.push({
+      article_id: "a0-live", source_id: "s-NOS", name: "NOS",
+      url: "https://voorbeeld.invalid/0/live", opens_externally: false, liveblog: true,
+    });
   return {
     id: `a${index}-0`,
     version: 1,
     story_key: `k${index}`,
-    title: TITLES[index % TITLES.length],
+    title: index === LIVEBLOG ? LIVE_TITLE : TITLES[index % TITLES.length],
     summary: SUMMARY,
     url: `https://voorbeeld.invalid/${index}`,
     image_url: index % 5 === 4 ? null : `/api/mock-image/${index}.svg`,
@@ -89,6 +127,7 @@ function story(index, view) {
     hidden: false,
     sources,
     opens_externally: false,
+    liveblog: index === LIVEBLOG,
     score: 10 - index / 10,
     reasons: REASONS[index % REASONS.length],
     page_number: view === "teletext" ? 102 + index : null,
@@ -192,18 +231,23 @@ const server = createServer(async (req, res) => {
     return json(story(index, "latest"));
   }
   const detail = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)$/);
-  if (detail)
+  if (detail) {
+    const index = Number(detail[1].slice(1).split("-")[0]);
     return json({
-      ...story(Number(detail[1].slice(1).split("-")[0]), "latest"),
+      ...story(index, "latest"),
       opened: true,
       body: {
         status: "ok",
-        blocks: Array.from({ length: 18 }, () => ({ type: "p", text: SUMMARY })),
+        blocks: index === LIVEBLOG
+          ? liveBlocks()
+          : Array.from({ length: 18 }, () => ({ type: "p", text: SUMMARY })),
         minutes: 2,
         reason: null,
         can_fetch: false,
+        refresh: false,
       },
     });
+  }
   json({ detail: "Niet gevonden" }, 404);
 });
 

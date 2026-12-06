@@ -1126,3 +1126,81 @@ def test_candidates_skip_financial_times_and_ignore_browser_only_login_alerts(
         picked = fulltext.candidates(db, utcnow())
         assert [article_id for _, article_id, _ in picked] == [nos]
         assert fulltext.failing_login_alerts(db, OWNER) == []
+
+
+# ---------- Liveblogs ----------
+
+
+def test_extract_turns_liveblog_time_stamps_into_updates():
+    updates = "".join(
+        f'<div class="update"><time datetime="2026-12-06T1{i}:0{i}:00+01:00">1{i}:0{i}</time>'
+        f"<h2>Update {i}</h2><p>{words(30, f'Bericht{i}')}.</p></div>"
+        for i in range(4)
+    )
+    page = html(f"<main><article><p>{words(40, 'Intro')}.</p>{updates}</article></main>")
+    found = extract.extract(page, "https://nos.nl/liveblog/2500001-voorbeeld")
+    kinds = [b["type"] for b in found.blocks]
+    assert kinds == ["p"] + ["time", "h", "p"] * 4
+    assert found.blocks[1] == {"type": "time", "text": "10:00", "at": "2026-12-06T10:00:00+01:00"}
+    assert extract.has_live_updates(found.blocks)
+
+
+def test_extract_recognises_lone_and_leading_time_stamps():
+    page = html(
+        "<main><article>"
+        f"<p>{words(40, 'Intro')}.</p>"
+        f"<div><span>14:32</span></div><p>{words(30, 'Een')}.</p>"
+        f"<p><strong>13.05 uur</strong> {words(30, 'Twee')}.</p>"
+        f"<ul><li><p><time>vandaag 12:10</time></p><p>{words(30, 'Drie')}.</p></li></ul>"
+        "</article></main>"
+    )
+    found = extract.extract(page, "https://www.nu.nl/liveblog/1-voorbeeld")
+    times = [b["text"] for b in found.blocks if b["type"] == "time"]
+    assert times == ["14:32", "13.05 uur", "vandaag 12:10"]
+    second = found.blocks[found.blocks.index({"type": "time", "text": "13.05 uur"}) + 1]
+    assert second["type"] == "p" and second["text"].startswith("Twee")
+
+
+def test_extract_leaves_ordinary_articles_without_time_blocks():
+    page = html(
+        "<main><article>"
+        '<p><time datetime="2026-12-06T10:00:00+01:00">6 dec 10:00</time></p>'
+        f"<p>{words(40, 'Het')}.</p><p>Om 14:32 begon het debat over {words(30, 'de')}.</p>"
+        f"<p>10.000 mensen kwamen kijken, {words(30, 'en')}.</p>"
+        "</article></main>"
+    )
+    found = extract.extract(page, "https://www.example.nl/a")
+    assert not any(b["type"] == "time" for b in found.blocks)
+    assert not extract.has_live_updates(found.blocks)
+
+
+def test_extract_uses_json_ld_liveblog_updates():
+    page = html(
+        f"<main><p>{words(30, 'Korte')}.</p></main>",
+        head=ld({
+            "@context": "https://schema.org",
+            "@type": "LiveBlogPosting",
+            "description": "De storm trekt vandaag over het land.",
+            "liveBlogUpdate": [
+                {"@type": "BlogPosting", "headline": "Code oranje",
+                 "datePublished": "2026-12-06T15:10:00+01:00",
+                 "articleBody": "Het KNMI geeft code oranje af.\n\nTreinen rijden minder."},
+                {"@type": "BlogPosting", "headline": "Bomen omgewaaid",
+                 "datePublished": "2026-12-06T14:20:00+01:00",
+                 "articleBody": "In het oosten zijn bomen omgewaaid."},
+                {"@type": "BlogPosting", "headline": "", "articleBody": ""},
+                "geen update",
+            ],
+        }),
+    )
+    found = extract.extract(page, "https://nos.nl/liveblog/2500001-voorbeeld")
+    assert found.blocks == [
+        {"type": "p", "text": "De storm trekt vandaag over het land."},
+        {"type": "time", "text": "", "at": "2026-12-06T15:10:00+01:00"},
+        {"type": "h", "text": "Code oranje"},
+        {"type": "p", "text": "Het KNMI geeft code oranje af."},
+        {"type": "p", "text": "Treinen rijden minder."},
+        {"type": "time", "text": "", "at": "2026-12-06T14:20:00+01:00"},
+        {"type": "h", "text": "Bomen omgewaaid"},
+        {"type": "p", "text": "In het oosten zijn bomen omgewaaid."},
+    ]

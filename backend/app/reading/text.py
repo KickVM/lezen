@@ -260,6 +260,56 @@ def is_sport(*, section="", url="", labels=(), topics=(), title=""):
     return any(" ".join(fold(topic).split()) in SPORT_LABELS - extracted for topic in topics)
 
 
+LIVE_LABELS = {"live", "liveblog", "liveblogs", "live blog", "live updates", "live-updates"}
+LIVE_SEGMENTS = {"live", "liveblog", "liveblogs", "live-blog", "live-updates", "liveupdates"}
+# "live" next to these words is a concert, recording or video stream, not a liveblog.
+LIVE_NOT_AFTER = {
+    "muziek", "optreden", "optredens", "concert", "concerten", "album", "show", "shows", "stream",
+    "streams", "versie", "uitvoering", "act", "acts", "band", "tour", "sessie", "sessies",
+    "opname", "opnames", "registratie", "nation", "action", "music", "aid",
+}
+LIVE_NOT_BEFORE = {"muziek", "concert", "band", "kijk", "luister", "jazz", "unplugged", "word"}
+LIVE_TITLE = re.compile(
+    r"^\W*(?:LIVE\b|Live\s*[|:\u00b7\u2022\u2013\u2014-](?!\w)|[Ll]ive-?[Uu]pdates?\b)"
+)
+LIVE_TITLE_FOLDED = re.compile(r"\blive-?blogs?\b")
+
+
+def _live_slug(segment):
+    tokens = [t for t in re.split(r"[-_~.,+]+", segment) if t]
+    for index, token in enumerate(tokens):
+        if token in {"liveblog", "liveblogs", "liveupdates"}:
+            return True
+        if token != "live":
+            continue
+        after = tokens[index + 1] if index + 1 < len(tokens) else ""
+        before = tokens[index - 1] if index else ""
+        if after in {"blog", "blogs", "updates", "update"}:
+            return True
+        if after not in LIVE_NOT_AFTER and before not in LIVE_NOT_BEFORE:
+            return True
+    return False
+
+
+def is_liveblog(*, url="", title="", section="", labels=()):
+    """Recognise a liveblog by its address, title start or feed label; never by loose words.
+
+    'Live' only counts as a path segment, a slug word (``/live-oorlog-in-...``, ``-live-``) or
+    at the start of a title (``LIVE``, ``Live |``); words such as *leven*, *Oliver* or
+    *live-muziek* do not make an article a liveblog.
+    """
+    try:
+        path = fold(urlsplit(url).path)
+    except ValueError:
+        path = ""
+    for segment in path.split("/"):
+        if segment in LIVE_SEGMENTS or _live_slug(segment):
+            return True
+    if LIVE_TITLE.search(str(title or "")) or LIVE_TITLE_FOLDED.search(fold(title)):
+        return True
+    return any(" ".join(fold(label).split()) in LIVE_LABELS for label in (section, *labels))
+
+
 def topics_for(title, categories):
     """Up to ten lower-case topics: the feed's own categories, then key words of the title."""
     result = ["sport"] if is_sport(labels=categories) else []

@@ -206,6 +206,26 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   verdwijnt meteen uit de huidige lijst. **Ongedaan maken** herstelt de vorige keuze of de
   automatische herkenning. De correctie geldt voor alle bronnen van het verhaal en staat in
   je privacy-export.
+- **Liveblogs** blijven gewoon nieuws: ze tellen mee in Voor jou, Nieuwste en Per krant met de
+  normale rangschikking. Lezen herkent een liveblog aan het adres (`/liveblog/`, `/live/`,
+  `liveblog-…`, `live-…` of `-live-` in de slug), aan een titel die begint met *LIVE*, *Live |*,
+  *Live:* of *Live-updates*, of *Liveblog* bevat, en aan een feedlabel of rubriek *Live*/*Liveblog*
+  (`is_liveblog` in `text.py`). Losse woorden als *leven*, *Oliver* of *live-muziek* tellen niet.
+  - Brengt hetzelfde verhaal ook een gewoon artikel, dan wordt dat de kop van de kaart en opent dat
+    in de lezer (`pick_lead`; in Lezen leesbaar gaat nog steeds voor). Het liveblog blijft onder
+    *Kies krant* staan, met *Liveblog* bij de naam.
+  - Is er alleen een liveblog, dan staat er een rustig *Liveblog* in de metaregel, in dezelfde
+    kleur als de tijd.
+  - In de lezer staat eerst de intro, daarna de updates **nieuwste eerst** als compacte items
+    (tijd, kop, eerste alinea; de rest achter *Lees verder*). Vijf updates zijn direct zichtbaar,
+    *Oudere updates tonen* laat er telkens tien meer zien. Updates komen uit JSON-LD
+    `liveBlogUpdate` of uit minstens drie tijdstempels op de pagina (`<time>` of een losse
+    "14:32"); die worden blokken van het type `time` (`extract.py`). Zijn de updates niet
+    betrouwbaar te scheiden, dan toont Lezen de gewone tekst ingekort tot ongeveer de eerste
+    schermen met *Alles tonen* (`liveblogLayout` in `lib/reading.ts`).
+  - Een liveblog wordt bij sluiten **niet** automatisch als gelezen gemarkeerd; de knop *Gelezen*
+    werkt wel. Is de opgeslagen tekst ouder dan tien minuten, dan haalt openen hem opnieuw op
+    (`body.refresh`); de geplande taak haalt liveblogs niet extra vaak op.
 - **Gelezen verdwijnt uit de feeds**: een gelezen artikel verhuist van Voor jou, Nieuwste,
   Sport en Per krant naar **Gelezen**. Later lezen houdt bewaarde artikelen tot je ze
   eruit haalt; Teletekst houdt gelezen koppen (gedimd), zodat de paginanummers 102–116 stabiel blijven.
@@ -337,6 +357,9 @@ de zes navigatielabels en hun aanraakdoelen, en de Teletekst-weergave (40 kolomm
 aanraakdoelen, springen naar 104 en pijl rechts). De lezerproef controleert direct sluiten,
 terugkerende focus, de acties en de compacte melding met Ongedaan maken in licht en donker.
 De sportproef controleert de aanraakdoelen, het direct verdwijnen van de kaart en Ongedaan maken.
+De liveblogproef controleert het label *Liveblog* in de metaregel (zelfde kleur als de tijd), vijf
+updates met de nieuwste bovenaan, *Lees verder* en *Oudere updates tonen* (44 px), geen overloop en
+dat sluiten onderaan het liveblog niet als gelezen markeert.
 `frontend/scripts/mock-backend.mjs` is een nagemaakte backend met verzonnen artikelen.
 
 ```bash

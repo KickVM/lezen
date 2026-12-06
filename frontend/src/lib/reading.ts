@@ -22,6 +22,8 @@ export type StorySource = {
   url: string;
   /** Alleen te openen in de eigen app of browser van de krant (DPG Media, Financial Times). */
   opens_externally?: boolean;
+  /** Een liveblog van deze krant, naast een gewoon artikel over hetzelfde verhaal. */
+  liveblog?: boolean;
 };
 
 export type Story = {
@@ -47,6 +49,8 @@ export type Story = {
   sources: StorySource[];
   /** De gekozen krant opent het artikel alleen in de eigen app of browser. */
   opens_externally?: boolean;
+  /** Het hoofdartikel is een liveblog (alleen als het verhaal geen gewoon artikel heeft). */
+  liveblog?: boolean;
   score: number | null;
   reasons: string[];
   /** Alleen in de Teletekst-weergave: paginanummer (102 t/m 116) en korte samenvatting. */
@@ -66,7 +70,9 @@ export type StoryPage = {
 export type ArticleBlock =
   | { type: "h" | "p" | "quote"; text: string }
   | { type: "list"; ordered: boolean; items: string[] }
-  | { type: "img"; src: string; caption: string };
+  | { type: "img"; src: string; caption: string }
+  /** Begin van een liveblogupdate: tijd als tekst ("14:32") en zo mogelijk als ISO-tijd. */
+  | { type: "time"; text: string; at?: string };
 
 export type ReadingArticle = Story & {
   body: {
@@ -75,6 +81,8 @@ export type ReadingArticle = Story & {
     minutes: number | null;
     reason: string | null;
     can_fetch: boolean;
+    /** Liveblog met tekst die al even oud is: bij openen opnieuw ophalen. */
+    refresh?: boolean;
     /** Korte naam van de uitgever, bijvoorbeeld "DPG Media". */
     publisher?: string;
   };
@@ -416,17 +424,142 @@ export function hasArticleText(blocks: ArticleBlock[] | null | undefined, proble
   });
 }
 
-/** Of sluiten het artikel automatisch als gelezen markeert. */
+/**
+ * Of sluiten het artikel automatisch als gelezen markeert. Een liveblog verandert nog en wordt
+ * nooit automatisch gelezen; de knop Gelezen werkt wel.
+ */
 export function shouldAutoMarkRead(state: {
   loaded: boolean;
   textAvailable: boolean;
   read: boolean;
   reachedEnd: boolean;
   manualUnread: boolean;
+  liveblog?: boolean;
 }): boolean {
   return (
-    state.loaded && state.textAvailable && !state.read && state.reachedEnd && !state.manualUnread
+    state.loaded && state.textAvailable && !state.read && state.reachedEnd && !state.manualUnread &&
+    !state.liveblog
   );
+}
+
+/** Zoveel liveblogupdates zijn direct zichtbaar; "Oudere updates tonen" toont er telkens meer. */
+export const LIVE_VISIBLE = 5;
+export const LIVE_STEP = 10;
+/** Tekens van een liveblog zonder herkenbare updates voordat "Alles tonen" verschijnt. */
+export const LIVE_PLAIN_CHARS = 1500;
+
+export type LiveUpdate = {
+  /** Tijd zoals de site hem toont ("14:32"), of leeg. */
+  text: string;
+  /** ISO-tijd, als de site die meegeeft. */
+  at: string | null;
+  title: string | null;
+  /** Eerste alinea (of citaat of lijst) van de update. */
+  lead: ArticleBlock | null;
+  /** De rest van de update: achter "Lees verder". */
+  rest: ArticleBlock[];
+};
+
+export type LiveblogLayout =
+  | { kind: "updates"; intro: ArticleBlock[]; updates: LiveUpdate[] }
+  | { kind: "plain"; visible: ArticleBlock[]; hidden: number };
+
+function minutesOfDay(text: string): number | null {
+  const match = /(\d{1,2})[:.](\d{2})(?!\d)/.exec(text);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : null;
+}
+
+function blockLength(block: ArticleBlock): number {
+  if (block.type === "list") return block.items.join(" ").length;
+  if (block.type === "img") return 200;
+  return block.text.length;
+}
+
+/**
+ * Een liveblog als intro plus updates, nieuwste eerst. Elke tijdregel (blok `time`) begint een
+ * update; een kop direct erna is de titel, de eerste alinea de samenvatting. Zijn er geen twee
+ * updates met tekst, dan zijn ze niet betrouwbaar te scheiden: dan de gewone tekst, ingekort tot
+ * ongeveer de eerste schermen (`hidden` blokken achter "Alles tonen").
+ */
+export function liveblogLayout(blocks: ArticleBlock[], plainChars = LIVE_PLAIN_CHARS): LiveblogLayout {
+  const intro: ArticleBlock[] = [];
+  const updates: LiveUpdate[] = [];
+  let current: LiveUpdate | null = null;
+  for (const block of blocks) {
+    if (block.type === "time") {
+      current = { text: block.text.trim(), at: block.at ?? null, title: null, lead: null, rest: [] };
+      updates.push(current);
+    } else if (!current) {
+      intro.push(block);
+    } else if (block.type === "h" && !current.title && !current.lead && !current.rest.length) {
+      current.title = block.text;
+    } else if (!current.lead && (block.type === "p" || block.type === "quote" || block.type === "list")) {
+      current.lead = block;
+    } else {
+      current.rest.push(block);
+    }
+  }
+  const filled = updates.filter((update) => update.title || update.lead || update.rest.length);
+  // Betrouwbaar: minstens twee updates met inhoud en hooguit een enkele lege tijdregel.
+  if (filled.length >= 2 && filled.length >= updates.length * 0.8) {
+    return { kind: "updates", intro, updates: newestFirst(filled) };
+  }
+  let used = 0;
+  let count = 0;
+  for (const block of blocks) {
+    if (block.type === "time") {
+      count += 1;
+      continue;
+    }
+    if (used >= plainChars) break;
+    used += blockLength(block);
+    count += 1;
+  }
+  const visible = blocks.slice(0, count).filter((block) => block.type !== "time");
+  const hidden = blocks.slice(count).filter((block) => block.type !== "time").length;
+  return { kind: "plain", visible, hidden };
+}
+
+/** Nieuwste update eerst: op ISO-tijd als elke update die heeft, anders op de volgorde van de site. */
+export function newestFirst(updates: LiveUpdate[]): LiveUpdate[] {
+  const times = updates.map((update) => (update.at ? Date.parse(update.at) : Number.NaN));
+  if (times.every((time) => !Number.isNaN(time))) {
+    return updates
+      .map((update, index) => ({ update, index, time: times[index] }))
+      .sort((a, b) => b.time - a.time || a.index - b.index)
+      .map(({ update }) => update);
+  }
+  // Alleen kloktijden: oplopend op de site (oudste bovenaan)? Dan omdraaien.
+  const clock = updates.map((update) => minutesOfDay(update.text));
+  const known = clock.filter((value): value is number => value !== null);
+  if (known.length >= 2) {
+    let rising = 0;
+    let falling = 0;
+    for (let i = 1; i < known.length; i += 1) {
+      if (known[i] > known[i - 1]) rising += 1;
+      if (known[i] < known[i - 1]) falling += 1;
+    }
+    if (rising > falling) return [...updates].reverse();
+  }
+  return updates;
+}
+
+/** Tijd van een liveblogupdate: "14:32" vandaag, anders "5 dec 14:32" (Europe/Amsterdam). */
+export function liveTime(update: Pick<LiveUpdate, "text" | "at">, now: Date = new Date()): string {
+  const at = update.at ? new Date(update.at) : null;
+  if (!at || Number.isNaN(at.getTime())) return update.text;
+  const zone = { timeZone: "Europe/Amsterdam" } as const;
+  const day = (d: Date) =>
+    new Intl.DateTimeFormat("nl-NL", { ...zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  const clock = new Intl.DateTimeFormat("nl-NL", { ...zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+  if (day(at) === day(now)) return clock;
+  const date = new Intl.DateTimeFormat("nl-NL", { ...zone, day: "numeric", month: "short" })
+    .format(at)
+    .replace(/\.$/, "");
+  return `${date} ${clock}`;
 }
 
 /** Where the address of an article points to, shown as "nrc.nl". */
