@@ -196,8 +196,43 @@ result.teletext.lightBackground = await page.evaluate(() => {
   return screen ? getComputedStyle(screen).backgroundColor : null;
 });
 
-// Lezeracties. De API wordt opgehouden om het directe sluiten vóór het antwoord te controleren.
 await page.setViewportSize({ width: 390, height: 844 });
+const sportEndpoint = "**/api/reading/articles/*/sport";
+let releaseSport;
+await page.route(sportEndpoint, async (route) => {
+  if (route.request().postDataJSON().expected === undefined) {
+    await new Promise((resolve) => { releaseSport = resolve; });
+  }
+  await route.continue();
+});
+result.sport = {};
+for (const [view, label] of [["foryou", "Dit is sport"], ["sport", "Geen sport"]]) {
+  await open(`/?tab=${view}`, ".reading-list > li");
+  const list = page.locator(".reading-list");
+  const firstStory = list.locator(".story-link").first();
+  const storyHeading = await firstStory.evaluate((link) => link.closest("h3").id);
+  const card = list.locator(`#${storyHeading} .story-link`);
+  if (view === "foryou") await list.locator(".story-more").first().click();
+  else await firstStory.click();
+  const action = page.getByRole("dialog").getByRole("button", { name: label, exact: true });
+  const target = await action.boundingBox();
+  assert.ok(target.width >= 44 && target.height >= 44);
+  const request = page.waitForRequest((req) => req.url().endsWith("/sport") && req.method() === "PUT");
+  await action.click();
+  await request;
+  await card.waitFor({ state: "hidden" });
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.ok(releaseSport, "De kaart verdwijnt terwijl de API-aanroep nog wacht");
+  releaseSport();
+  releaseSport = undefined;
+  const notice = page.locator('.reading-notice-slot[data-compact="true"]');
+  await notice.getByRole("button", { name: "Ongedaan maken" }).click();
+  await card.waitFor();
+  result.sport[view] = { target: [target.width, target.height], restored: true };
+}
+await page.unroute(sportEndpoint);
+
+// Lezeracties. De API wordt opgehouden om het directe sluiten vóór het antwoord te controleren.
 await open("/?tab=latest", ".reading-list > li");
 const actions = [];
 let unblock;

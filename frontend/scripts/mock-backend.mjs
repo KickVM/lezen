@@ -55,6 +55,7 @@ const REASONS = [
 
 const itemStates = new Map();
 const sports = new Set([7, 22, 38, 42]);
+const sportOverrides = new Map();
 
 function story(index, view) {
   const source = SOURCES[index % SOURCES.length];
@@ -101,13 +102,12 @@ function story(index, view) {
 
 function page(view, offset, limit) {
   const all = Array.from({ length: view === "teletext" ? 15 : 60 }, (_, i) => story(i, view))
-    .filter((item) => {
+    .filter((item, index) => {
       if (view === "teletext") return true;
       if (view === "saved") return item.saved;
       if (view === "read") return item.read;
-      return !item.read && (
-        view === "sport" ? item.section === "Sport" : view !== "foryou" || item.section !== "Sport"
-      );
+      const sport = sportOverrides.get(index) ?? sports.has(index);
+      return !item.read && (view === "sport" ? sport : view !== "foryou" || !sport);
     }).slice(0, view === "foryou" ? 40 : undefined);
   return {
     items: all.slice(offset, offset + limit),
@@ -161,6 +161,18 @@ const server = createServer(async (req, res) => {
     const offset = Number(url.searchParams.get("offset") ?? 0);
     const limit = Number(url.searchParams.get("limit") ?? 40);
     return json(page(view, offset, limit));
+  }
+  const sportChange = url.pathname.match(/^\/api\/reading\/articles\/a(\d+)-\d+\/sport$/);
+  if (req.method === "PUT" && sportChange) {
+    const index = Number(sportChange[1]);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { sport, expected } = JSON.parse(Buffer.concat(chunks).toString());
+    const previous = sportOverrides.get(index) ?? null;
+    if (expected !== undefined && expected !== previous) return json({ detail: "Gewijzigd" }, 409);
+    if (sport === null) sportOverrides.delete(index);
+    else sportOverrides.set(index, sport);
+    return json({ previous });
   }
   const state = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)\/state$/);
   if (state) {

@@ -5,7 +5,13 @@ from sqlalchemy.orm import Session
 
 from app.core.database import aware, utcnow
 from app.mail.models import MailAccount
-from app.reading.models import ReadingArticle, ReadingLogin, ReadingProfile, ReadingSource
+from app.reading.models import (
+    ReadingArticle,
+    ReadingLogin,
+    ReadingProfile,
+    ReadingSource,
+    ReadingStorySport,
+)
 from app.users.models import User
 
 
@@ -23,6 +29,11 @@ def privacy_export(db: Session, user_id: str) -> dict:
     ).all()
     profiles = db.scalars(
         select(ReadingProfile).where(ReadingProfile.user_id == user_id)
+    ).all()
+    sport_marks = db.scalars(
+        select(ReadingStorySport)
+        .where(ReadingStorySport.user_id == user_id)
+        .order_by(ReadingStorySport.story_key)
     ).all()
     logins = db.scalars(
         select(ReadingLogin)
@@ -91,6 +102,7 @@ def privacy_export(db: Session, user_id: str) -> dict:
         "reading_articles": [
             {
                 "id": row.id,
+                "story_key": row.story_key,
                 "source_id": row.source_id,
                 "source_name": row.source_name,
                 "url": row.url,
@@ -107,6 +119,10 @@ def privacy_export(db: Session, user_id: str) -> dict:
                 "body_status": row.body_status,
             }
             for row in articles
+        ],
+        "reading_story_sport": [
+            {"story_key": row.story_key, "sport": row.sport}
+            for row in sport_marks
         ],
         "reading_logins": [
             {"publisher": row.publisher, "configured": True}

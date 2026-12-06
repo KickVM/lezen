@@ -1974,6 +1974,15 @@ def test_migration_restores_stories_hidden_by_less(test_db):
         assert min(row.version for row in rows if row.story_key == "less") == 2
 
 
+def test_story_sport_is_the_only_migration_head():
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    assert scripts.get_heads() == ["0003_story_sport"]
+    assert scripts.get_revision("0003_story_sport").down_revision == "0002_less_reduces"
+
+
 def test_three_opened_articles_make_a_pattern_in_foryou(client, login):
     login()
     with SessionLocal() as db:
@@ -2355,3 +2364,87 @@ def test_sport_view_excludes_sport_from_foryou_and_preserves_other_views(client,
     mark(client, sport["items"][0]["id"], "read")
     assert client.get("/api/reading/articles?view=sport").json()["total"] == 1
     assert client.get("/api/reading/articles?view=read").json()["items"][0]["title"] == main
+
+
+def test_manual_sport_applies_to_the_story_and_restores_the_previous_value(client, login):
+    login()
+    with SessionLocal() as db:
+        paper_id = insert_source(db, "Voorbeeldkrant")
+        lead, other = insert_story(
+            db, "finale", "Thuisploeg bereikt de finale", sources=("Voorbeeldkrant", "Dagblad B"),
+            source_id=paper_id,
+        )
+        auto, = insert_story(db, "stadion", "Onderzoek naar het stadion", section="Sport")
+        lead_id, other_id, auto_id = lead.id, other.id, auto.id
+
+    def stories(view, **params):
+        response = client.get("/api/reading/articles", params={"view": view, **params})
+        assert response.status_code == 200
+        return {item["story_key"]: item for item in response.json()["items"]}
+
+    def classify(article_id, sport, **condition):
+        return client.put(f"/api/reading/articles/{article_id}/sport", headers=ORIGIN,
+                          json={"sport": sport, **condition})
+
+    assert set(stories("foryou")) == {"finale"}
+    assert set(stories("sport")) == {"stadion"}
+    result = classify(other_id, True)
+    assert result.status_code == 200 and result.json() == {"previous": None}
+    assert not stories("foryou")
+    assert len(stories("sport")["finale"]["sources"]) == 2
+    with SessionLocal() as db:
+        insert_story(db, "finale", "Thuisploeg bereikt de finale", sources=("Dagblad C",), hours=0)
+        export = privacy_export(db, OWNER)
+        assert export["reading_story_sport"] == [{"story_key": "finale", "sport": True}]
+    assert len(stories("sport", q="finale")["finale"]["sources"]) == 3
+    assert not stories("foryou", q="finale")
+    assert set(stories("latest")) == {"finale", "stadion"}
+    assert set(stories("sources", source_id=paper_id)) == {"finale"}
+
+    assert classify(lead_id, False).json() == {"previous": True}
+    assert set(stories("foryou")) == {"finale"}
+    assert set(stories("sport")) == {"stadion"}
+    assert classify(other_id, None, expected=True).status_code == 409
+    assert classify(other_id, True, expected=False).json() == {"previous": False}
+    assert set(stories("sport")) == {"finale", "stadion"}
+    assert classify(lead_id, None, expected=True).json() == {"previous": True}
+    assert set(stories("foryou")) == {"finale"}
+
+    assert classify(auto_id, False).json() == {"previous": None}
+    assert set(stories("foryou")) == {"finale", "stadion"}
+    assert not stories("sport")
+    assert classify(auto_id, None, expected=False).json() == {"previous": False}
+    assert set(stories("sport")) == {"stadion"}
+    with SessionLocal() as db:
+        assert privacy_export(db, OWNER)["reading_story_sport"] == []
+
+
+def test_manual_sport_requires_login_origin_and_ownership(client, login):
+    with SessionLocal() as db:
+        owner_article, = insert_story(db, "zelfde", "Finale in de buurt")
+        owner_id = owner_article.id
+        db.add(User(
+            id="another-reader", email="andere-lezer@voorbeeld.nl", name="Voorbeeld",
+            password_hash=hasher.hash("test-andere-lezer"),
+        ))
+        db.commit()
+        other_article, = insert_story(
+            db, "zelfde", "Finale in de buurt", user_id="another-reader",
+        )
+        other_id = other_article.id
+    path = f"/api/reading/articles/{owner_id}/sport"
+    assert client.put(path, headers=ORIGIN, json={"sport": True}).status_code == 401
+    login()
+    assert client.put(path, json={"sport": True}).status_code == 403
+    assert client.put(path, headers=ORIGIN, json={}).status_code == 422
+    assert client.put(path, headers=ORIGIN, json={"sport": "true"}).status_code == 422
+    assert client.put(
+        f"/api/reading/articles/{other_id}/sport", headers=ORIGIN, json={"sport": True}
+    ).status_code == 404
+    assert client.put(path, headers=ORIGIN, json={"sport": True}).status_code == 200
+    client.cookies.clear()
+    login(email="andere-lezer@voorbeeld.nl", password="test-andere-lezer")
+    result = client.get("/api/reading/articles?view=foryou").json()
+    assert [item["id"] for item in result["items"]] == [other_id]
+    with SessionLocal() as db:
+        assert privacy_export(db, "another-reader")["reading_story_sport"] == []

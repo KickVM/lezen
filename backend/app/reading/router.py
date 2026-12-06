@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from PIL import Image, UnidentifiedImageError
-from pydantic import EmailStr, Field, SecretStr
+from pydantic import EmailStr, Field, SecretStr, StrictBool
 from sqlalchemy import Date, and_, cast, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
@@ -35,7 +35,13 @@ from app.reading import (
     teletext,
 )
 from app.reading.extract import image_url, minutes
-from app.reading.models import ReadingArticle, ReadingLogin, ReadingProfile, ReadingSource
+from app.reading.models import (
+    ReadingArticle,
+    ReadingLogin,
+    ReadingProfile,
+    ReadingSource,
+    ReadingStorySport,
+)
 from app.reading.security import SealError, configured, seal
 from app.reading.text import fold, is_sport, source_topic_names, topic_choices, url_key
 from app.users.models import User
@@ -577,6 +583,11 @@ class StateChange(InputModel):
     opened_article_id: UUID | None = None
 
 
+class SportChange(InputModel):
+    sport: StrictBool | None
+    expected: StrictBool | None = None
+
+
 class Feedback(InputModel):
     target: Literal["story", "topic"]
     topic: str | None = Field(default=None, max_length=60)
@@ -720,7 +731,17 @@ def sport_source_ids(sources):
     }
 
 
-def sport_article(article, sport_sources):
+def sport_overrides(db, user_id):
+    return dict(db.execute(
+        select(ReadingStorySport.story_key, ReadingStorySport.sport)
+        .where(ReadingStorySport.user_id == user_id)
+    ).tuples().all())
+
+
+def sport_article(article, sport_sources, overrides):
+    manual = overrides.get(article.story_key)
+    if manual is not None:
+        return manual
     return (
         article.source_id in sport_sources
         or any(item.get("source_id") in sport_sources for item in article.also or [])
@@ -803,6 +824,7 @@ def ranked(db, user_id, now, query="", limit_rows=2500, *, source_names=None):
     }
     sparse = sparse_sources(db, publisher_ids, user_id, now)
     sport_sources = sport_source_ids(sources)
+    overrides = sport_overrides(db, user_id)
     filters = [
         ReadingArticle.user_id == user_id,
         ReadingArticle.hidden_at.is_(None),
@@ -824,7 +846,7 @@ def ranked(db, user_id, now, query="", limit_rows=2500, *, source_names=None):
             .execution_options(yield_per=200)
         )
         return grouped(islice(
-            (article for article in rows if not sport_article(article, sport_sources)), limit_rows,
+            (row for row in rows if not sport_article(row, sport_sources, overrides)), limit_rows,
         ))
 
     profile_row = profile_for(db, user_id)
@@ -977,9 +999,10 @@ def articles(
             sport_sources = sport_source_ids(db.scalars(
                 select(ReadingSource).where(ReadingSource.user_id == user_id)
             ))
+            overrides = sport_overrides(db, user_id)
             rows = db.scalars(statement.execution_options(yield_per=200))
             stories = grouped(islice(
-                (article for article in rows if sport_article(article, sport_sources)), 3000,
+                (row for row in rows if sport_article(row, sport_sources, overrides)), 3000,
             ))
         else:
             stories = grouped(db.scalars(statement.limit(3000)))
@@ -1124,6 +1147,34 @@ def change_state(
     if body.action == "save" and configured() and article.body_status != "full":
         background.add_task(fulltext.fetch_background, user_id, article.id)
     return group_output(members, article, source_names=account_source_names(db, user_id))
+
+
+@router.put("/articles/{article_id}/sport", dependencies=mutations)
+def change_sport(
+    article_id: UUID,
+    body: SportChange,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    article = owned(db, ReadingArticle, article_id, user.id)
+    # Serialise changes through different sources of the same story, including the first mark.
+    lock_owner(db, user.id)
+    row = db.get(ReadingStorySport, (user.id, article.story_key))
+    previous = row.sport if row is not None else None
+    if "expected" in body.model_fields_set and body.expected != previous:
+        raise HTTPException(409, CHANGED)
+    if body.sport != previous:
+        if body.sport is None:
+            db.delete(row)
+        elif row is None:
+            db.add(ReadingStorySport(
+                user_id=user.id, story_key=article.story_key, sport=body.sport,
+            ))
+        else:
+            row.sport = body.sport
+        audit(db, user.id, "reading.story_sport_changed", article.id)
+    commit(db)
+    return {"previous": previous}
 
 
 @router.post("/articles/{article_id}/less", dependencies=mutations)

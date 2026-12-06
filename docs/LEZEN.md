@@ -200,6 +200,12 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   bepalen welke artikelen meetellen. Algemeen nieuws over bijvoorbeeld sportbeleid blijft
   in het nieuwsaanbod. Sportartikelen vallen buiten Voor jou en blijven zichtbaar in Nieuwste
   en Per krant.
+- Via **Dit is sport** in het kaartmenu van Voor jou, Nieuwste en Per krant verplaats je een
+  verhaal naar Sport. Kies in Sport **Geen sport** om het terug te laten komen in Voor jou
+  als het aan de selectievoorwaarden voldoet. Beide acties staan ook in de lezer. De kaart
+  verdwijnt meteen uit de huidige lijst. **Ongedaan maken** herstelt de vorige keuze of de
+  automatische herkenning. De correctie geldt voor alle bronnen van het verhaal en staat in
+  je privacy-export.
 - **Gelezen verdwijnt uit de feeds**: een gelezen artikel verhuist van Voor jou, Nieuwste,
   Sport en Per krant naar **Gelezen**. Later lezen houdt bewaarde artikelen tot je ze
   eruit haalt; Teletekst houdt gelezen koppen (gedimd), zodat de paginanummers 102–116 stabiel blijven.
@@ -330,6 +336,7 @@ kaarten in de eerste viewport, de positie van de ondernavigatie bij 0, 25, 50, 7
 de zes navigatielabels en hun aanraakdoelen, en de Teletekst-weergave (40 kolommen, zwart,
 aanraakdoelen, springen naar 104 en pijl rechts). De lezerproef controleert direct sluiten,
 terugkerende focus, de acties en de compacte melding met Ongedaan maken in licht en donker.
+De sportproef controleert de aanraakdoelen, het direct verdwijnen van de kaart en Ongedaan maken.
 `frontend/scripts/mock-backend.mjs` is een nagemaakte backend met verzonnen artikelen.
 
 ```bash
@@ -461,7 +468,7 @@ docker compose -f docker-compose.nas.yml --env-file .env.nas up -d --build
 ## Voor ontwikkelaars
 
 - Backend: `backend/app/` (`core/`, `users/`, `auth/`, `mail/`, `reading/`, `cli.py`, `main.py`).
-- Migraties: `backend/alembic/versions/`, met `0002_less_reduces` als enige Alembic-head.
+- Migraties: `backend/alembic/versions/`, met `0003_story_sport` als enige Alembic-head.
 - Frontend: `frontend/src/` (`app/`, `components/`, `lib/`).
 - Voeg alleen feeds aan de catalogus toe die de uitgever openbaar aanbiedt en die je zelf
   hebt opgehaald.

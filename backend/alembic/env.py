@@ -14,6 +14,7 @@ from app.reading.models import (  # noqa: F401
     ReadingLogin,
     ReadingProfile,
     ReadingSource,
+    ReadingStorySport,
 )
 from app.users.models import AuditLog, User, UserSession  # noqa: F401
 

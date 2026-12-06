@@ -41,6 +41,7 @@ import {
   SHORT_READ_MS,
   shortTime,
   sourceChoices,
+  sportAction,
   storyLinks,
   staysInView,
   type ArticleBlock,
@@ -136,8 +137,10 @@ export function ReadingWorkspace() {
     [readerId, setReaderId] = useState<string | null>(null),
     [searchOpen, setSearchOpen] = useState(false),
     [reload, setReload] = useState(0);
+  const [sportDismissals, setSportDismissals] = useState({ scope: "", keys: new Set<string>() });
   const searchRef = useRef<HTMLInputElement>(null);
   const noticeRequest = useRef(0);
+  const listRequestAddress = useRef("");
   const pageRef = useRef<HTMLDivElement>(null);
   const readerStoryId = useRef<string | null>(null);
   const restoreFocus = useRef<string[] | null>(null);
@@ -149,7 +152,7 @@ export function ReadingWorkspace() {
       .map((id) => document.getElementById(`story-${id}`)?.querySelector<HTMLElement>(".story-link"))
       .find(Boolean);
     (link ?? pageRef.current)?.focus({ preventScroll: true });
-  }, [readerId]);
+  }, [readerId, sportDismissals]);
   useScrollMemory("lezen", !loading);
   const choices = useMemo(() => sourceChoices(sources, catalog), [sources, catalog]);
   const selection = useMemo(
@@ -159,6 +162,12 @@ export function ReadingWorkspace() {
   const sourceKey = selection?.ids.join(",") ?? "";
   const address = (offset: number) =>
     articlesAddress(view, query, sourceKey ? sourceKey.split(",") : [], offset);
+  const listAddress = address(0);
+  // In Nieuwste en Per krant verdwijnt een gemarkeerd verhaal alleen uit de huidige lijst.
+  if (sportDismissals.scope !== listAddress) {
+    setSportDismissals({ scope: listAddress, keys: new Set() });
+  }
+  const items = (data?.items ?? []).filter((item) => !sportDismissals.keys.has(item.story_key));
 
   useEffect(() => {
     api<SourcesOverview>("/reading/sources")
@@ -171,11 +180,10 @@ export function ReadingWorkspace() {
 
   useEffect(() => {
     if (view === "sources" && !sourceKey) return;
+    listRequestAddress.current = listAddress;
     const controller = new AbortController();
     const timer = setTimeout(() => setLoading(true), 0);
-    api<StoryPage>(articlesAddress(view, query, sourceKey ? sourceKey.split(",") : [], 0), {
-      signal: controller.signal,
-    })
+    api<StoryPage>(listAddress, { signal: controller.signal })
       .then((value) => {
         setData(value);
         setError("");
@@ -190,7 +198,7 @@ export function ReadingWorkspace() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [view, query, sourceKey, reload]);
+  }, [view, sourceKey, listAddress, reload]);
 
   // Typing searches after a short pause; the address keeps the search.
   useEffect(() => {
@@ -292,6 +300,52 @@ export function ReadingWorkspace() {
     }
   }
 
+  function showSportStory(storyKey: string) {
+    setSportDismissals((current) => {
+      if (current.scope !== listAddress) return current;
+      const keys = new Set(current.keys);
+      keys.delete(storyKey);
+      return { ...current, keys };
+    });
+  }
+
+  async function markSport(story: Story, sport: boolean) {
+    setError("");
+    const noticeId = ++noticeRequest.current;
+    const index = items.findIndex((item) => item.story_key === story.story_key);
+    if (index >= 0) {
+      restoreFocus.current = [items[index + 1]?.id, items[index - 1]?.id].filter(Boolean);
+    }
+    setSportDismissals((current) => ({
+      ...current, keys: new Set([...current.keys, story.story_key]),
+    }));
+    const endpoint = `/reading/articles/${story.id}/sport`;
+    try {
+      const { previous } = await api<{ previous: boolean | null }>(endpoint, send("PUT", { sport }));
+      if (view === "foryou" || view === "sport" || listRequestAddress.current !== listAddress) {
+        setReload((r) => r + 1);
+      }
+      if (noticeId === noticeRequest.current) {
+        setNotice({
+          compact: true,
+          text: sport ? "Als sport gemarkeerd" : "Geen sport",
+          undo: async () => {
+            try {
+              await api(endpoint, send("PUT", { sport: previous, expected: sport }));
+              showSportStory(story.story_key);
+              setReload((r) => r + 1);
+            } catch (e) {
+              setError(errorText(e));
+            }
+          },
+        });
+      }
+    } catch (e) {
+      showSportStory(story.story_key);
+      setError(errorText(e));
+    }
+  }
+
   async function undoFeedback(direction: FeedbackDirection, undo: FeedbackUndo) {
     setError("");
     try {
@@ -353,7 +407,6 @@ export function ReadingWorkspace() {
     }
   }
 
-  const items = data?.items ?? [];
   const showSearch = searchOpen || Boolean(search);
   const noSources = data ? !data.has_sources : !sources.length && !loading;
   return (
@@ -530,21 +583,22 @@ export function ReadingWorkspace() {
                       onOpen={(articleId) => openReader(story, articleId)}
                       onAction={(action, undo, opened) => void act(story, action, undo, opened)}
                       onFeedback={(direction, choice) => void feedback(story, direction, choice)}
+                      onSport={(sport) => void markSport(story, sport)}
                     />
                   </li>
                 ))}
               </ol>
             )}
-            {view !== "foryou" && view !== "teletext" && data && data.items.length < data.total && (
-              <button
-                className="desk-secondary reading-more"
-                onClick={() => void loadMore()}
-                disabled={more}
-              >
-                {more ? "Laden…" : "Meer artikelen"}
-              </button>
-            )}
           </>
+        )}
+        {view !== "foryou" && view !== "teletext" && data && data.items.length < data.total && (
+          <button
+            className="desk-secondary reading-more"
+            onClick={() => void loadMore()}
+            disabled={more}
+          >
+            {more ? "Laden…" : "Meer artikelen"}
+          </button>
         )}
         {view === "saved" && (
           <p className="reading-selection-end"><Link href="/?tab=read">Naar Gelezen</Link></p>
@@ -565,6 +619,11 @@ export function ReadingWorkspace() {
           close={closeReader}
           error={error}
           onAction={act}
+          sport={sportAction(view)}
+          onSport={(story, sport) => {
+            void markSport(story, sport);
+            closeReader();
+          }}
           onFeedback={async (story, direction, choice) => {
             if (await feedback(story, direction, choice)) closeReader();
           }}
@@ -701,6 +760,7 @@ function StoryCard({
   onOpen,
   onAction,
   onFeedback,
+  onSport,
 }: {
   story: Story;
   view: ReadingView;
@@ -708,6 +768,7 @@ function StoryCard({
   onOpen: (articleId?: string) => void;
   onAction: (action: StoryAction, undo?: StoryAction, openedArticleId?: string) => void;
   onFeedback: (direction: FeedbackDirection, choice: FeedbackChoice) => void;
+  onSport: (sport: boolean) => void;
 }) {
   const links = storyLinks(story.sources);
   const [menu, setMenu] = useState<CardMenu | null>(null);
@@ -717,6 +778,7 @@ function StoryCard({
   const appName = appLabel(target.sourceName);
   const choose = links.length > 1;
   const others = otherSourceCount(story);
+  const sport = sportAction(view);
   const classes = [
     "story",
     lead && "is-lead",
@@ -804,6 +866,14 @@ function StoryCard({
                 <Check size={16} aria-hidden="true" />
               </button>
             </li>
+            {sport && (
+              <li>
+                <button type="button" onClick={() => { close(); onSport(sport.sport); }}>
+                  <span>{sport.label}</span>
+                  <Trophy size={16} aria-hidden="true" />
+                </button>
+              </li>
+            )}
             {(["more", "less"] as const).map((direction) => {
               const Icon = feedbackIcons[direction];
               return (
@@ -866,12 +936,16 @@ function ArticleReader({
   error,
   onAction,
   onFeedback,
+  sport,
+  onSport,
 }: {
   id: string;
   close: (action?: "read" | "save") => void;
   error: string;
   onAction: (story: Story, action: StoryAction, undo?: StoryAction) => Promise<Story | undefined>;
   onFeedback: (story: Story, direction: FeedbackDirection, choice: FeedbackChoice) => Promise<void>;
+  sport: ReturnType<typeof sportAction>;
+  onSport: (story: Story, sport: boolean) => void;
 }) {
   const [article, setArticle] = useState<ReadingArticle | null>(null);
   const [fetching, setFetching] = useState(false);
@@ -1070,6 +1144,13 @@ function ArticleReader({
               </button>
               <ReaderFeedback story={article} disabled={changing}
                 onFeedback={(direction, choice) => void onFeedback(article, direction, choice)} />
+              {sport && (
+                <button type="button" className="desk-secondary" aria-label={sport.label}
+                  disabled={changing} onClick={() => onSport(article, sport.sport)}>
+                  <Trophy size={15} aria-hidden="true" />
+                  <span className="reading-action-label">{sport.label}</span>
+                </button>
+              )}
               {!openApp && (
                 <a className="desk-secondary" href={article.url} target="_blank" rel="noopener noreferrer">
                   <ExternalLink size={15} aria-hidden /> Openen op de site

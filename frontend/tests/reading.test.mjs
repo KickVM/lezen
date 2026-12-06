@@ -19,6 +19,7 @@ import {
   sourceChoices,
   siteOf,
   sourceLine,
+  sportAction,
   staysInView,
   isScrollable,
   reachedArticleEnd,
@@ -70,6 +71,16 @@ test("zeven weergaven met Voor jou vooraan en Sport na Nieuwste", () => {
   assert.ok(isReadingView("saved"));
   assert.ok(isReadingView("teletext"));
   assert.ok(!isReadingView("onbekend"));
+});
+
+test("sportcorrecties staan alleen in de vier nieuwslijsten", () => {
+  for (const view of ["foryou", "latest", "sources"]) {
+    assert.deepEqual(sportAction(view), { sport: true, label: "Dit is sport" });
+  }
+  assert.deepEqual(sportAction("sport"), { sport: false, label: "Geen sport" });
+  for (const view of ["saved", "read", "teletext"]) {
+    assert.equal(sportAction(view), null);
+  }
 });
 
 test("times read naturally in Dutch", () => {

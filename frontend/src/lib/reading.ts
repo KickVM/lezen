@@ -219,6 +219,19 @@ export function topicPreferences(profile: ReadingProfile) {
 
 export type StoryAction = "open" | "save" | "unsave" | "read" | "unread" | "hide" | "unhide";
 
+export function sportAction(view: ReadingView) {
+  switch (view) {
+    case "sport":
+      return { sport: false, label: "Geen sport" };
+    case "foryou":
+    case "latest":
+    case "sources":
+      return { sport: true, label: "Dit is sport" };
+    default:
+      return null;
+  }
+}
+
 export function isReadingView(value: string | undefined): value is ReadingView {
   return READING_VIEWS.some(([id]) => id === value);
 }

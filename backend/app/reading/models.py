@@ -132,6 +132,17 @@ class ReadingLogin(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ReadingStorySport(Base):
+    """Manual classification shared by all articles of one owner's story."""
+
+    __tablename__ = "reading_story_sport"
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    story_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sport: Mapped[bool] = mapped_column(Boolean)
+
+
 class ReadingProfile(Base):
     __tablename__ = "reading_profiles"
     __table_args__ = (UniqueConstraint("user_id", name="uq_reading_profile_owner"),)
