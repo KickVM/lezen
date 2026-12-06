@@ -88,6 +88,14 @@ export type ReadingArticle = Story & {
   };
 };
 
+export function articleCover(src: string | null, blocks: ArticleBlock[] | null): string | null {
+  if (!src || !blocks) return src;
+  // Vergelijk alleen de proxyroute. De backend vergelijkt de originele afbeeldingsadressen.
+  const path = src.split(/[?#]/, 1)[0];
+  return blocks.some((block) => block.type === "img" && block.src.split(/[?#]/, 1)[0] === path)
+    ? null : src;
+}
+
 export type NewspaperLogin = {
   publisher: string;
   name: string;

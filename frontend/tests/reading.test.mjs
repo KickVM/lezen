@@ -15,6 +15,7 @@ import {
   topicPreferences,
   preferredTarget,
   appLabel,
+  articleCover,
   choiceSections,
   resolveChoice,
   sourceChoices,
@@ -43,6 +44,16 @@ import {
   TELETEXT_COLUMNS,
   teletextPage,
 } from "../src/lib/reading.ts";
+
+test("de lezer toont een proxyafbeelding met bijschrift slechts eenmaal", () => {
+  const root = "/api/reading/articles/a1/images";
+  const cover = `${root}/cover`;
+  const figure = { type: "img", src: `${cover}?v=2#foto`, caption: "Foto bij het artikel" };
+  assert.equal(articleCover(cover, [figure]), null);
+  assert.equal(articleCover(cover, [{ ...figure, src: `${root}/0` }]), cover);
+  assert.equal(articleCover(cover, null), cover);
+  assert.equal(articleCover(null, [figure]), null);
+});
 
 const story = {
   id: "a1",

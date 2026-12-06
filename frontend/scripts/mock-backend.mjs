@@ -191,6 +191,10 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(body));
   };
   if (url.pathname === "/api/auth/me") return json({ id: "u1", email: "lezer@voorbeeld.nl", name: "Lezer" });
+  if (url.pathname === "/api/reading/articles/a0-0/images/cover") {
+    res.writeHead(200, { "Content-Type": "image/svg+xml" });
+    return res.end(image(0));
+  }
   if (url.pathname.startsWith("/api/mock-image/")) {
     res.writeHead(200, { "Content-Type": "image/svg+xml" });
     return res.end(image(url.pathname.split("/").pop()?.replace(".svg", "")));
@@ -255,14 +259,18 @@ const server = createServer(async (req, res) => {
   const detail = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)$/);
   if (detail) {
     const index = Number(detail[1].slice(1).split("-")[0]);
+    const cover = detail[1] === "a0-0" ? "/api/reading/articles/a0-0/images/cover" : null;
+    const blocks = index === LIVEBLOG
+      ? liveBlocks()
+      : Array.from({ length: 18 }, () => ({ type: "p", text: SUMMARY }));
+    if (cover) blocks.unshift({ type: "img", src: `${cover}?v=2`, caption: "Een verzonnen bijschrift" });
     return json({
       ...story(index, "latest"),
+      image_url: cover,
       opened: true,
       body: {
         status: "ok",
-        blocks: index === LIVEBLOG
-          ? liveBlocks()
-          : Array.from({ length: 18 }, () => ({ type: "p", text: SUMMARY })),
+        blocks,
         minutes: 2,
         reason: null,
         can_fetch: false,

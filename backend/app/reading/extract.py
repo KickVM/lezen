@@ -23,6 +23,7 @@ structured data (JSON-LD ``articleBody``) with clearly more text, that wins.
 import html as entities
 import json
 import re
+from base64 import b64decode
 from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
@@ -46,6 +47,20 @@ TIME_ONLY = re.compile(
     re.I,
 )
 IMAGE_TRACKING_PARAM = re.compile(r"^(tracker|tracking|cb|cachebust|rand|_)$", re.I)
+IMAGE_SIZE = re.compile(r"[0-9]{1,6}")
+IMAGE_SIZE_PATH = re.compile(r"(?:/(?:w|h)/[0-9]{1,6})+(?=/|$)")
+IMAGE_TRANSFORMS = {"w", "width", "h", "height", "dpr", "q", "quality", "fm", "format", "fit"}
+DPG_IMAGE = re.compile(
+    r"(?:[a-f0-9]+/)?dio/([0-9]+)/(?:fit-width/([0-9]{1,6})"
+    r"|focus-and-fill/[0-9.]+/[0-9.]+/([0-9]{1,6})/[0-9]{1,6})"
+)
+IMAGE_CDN_PATHS = {
+    "image.volkskrant.nl": re.compile(r"(/\d+)/(?:width|feature-crop)/([0-9]{1,6})/.*"),
+    "images.cdn.nos.nl": re.compile(
+        r"(/.+)/[0-9]+x[0-9]+x[0-9]+x[0-9]+-([0-9]{1,6})x[0-9]+\.(?:webp|jpe?g|png)"
+    ),
+    "images.nu.nl": re.compile(r"(/m/[a-z0-9]+)_(?:sqr|std|wd)([0-9]{1,6})/.*"),
+}
 TRACKER_HOSTS = (
     "doubleclick.net",
     "googlesyndication.com",
@@ -219,6 +234,47 @@ def image_url(value, base):
     ]
     cleaned_query = urlencode(params, doseq=True)
     return urlunsplit((parts.scheme, parts.netloc, parts.path, cleaned_query, ""))
+
+
+def image_variant(url):
+    """Return a comparison key and requested width. Keep the download URL intact."""
+    parts = urlsplit(url)
+    pattern = IMAGE_CDN_PATHS.get(parts.hostname)
+    if pattern and (match := pattern.fullmatch(parts.path)):
+        asset, width = match.groups()
+        return (parts.netloc, asset, ()), int(width)
+    if parts.hostname in {"images.ad.nl", "images.volkskrant.nl"}:
+        # DPG embeds the asset ID, resize or crop and optional signature in a base64 token.
+        token = parts.path.lstrip("/").partition("/")[0]
+        try:
+            decoded = b64decode(token + "=" * (-len(token) % 4), altchars=b"-_", validate=True)
+            match = DPG_IMAGE.fullmatch(decoded.decode("ascii"))
+        except ValueError:
+            match = None
+        if match:
+            asset, fit_width, crop_width = match.groups()
+            return (parts.netloc, f"/dio/{asset}", ()), int(fit_width or crop_width)
+
+    params = parse_qsl(parts.query, keep_blank_values=True)
+    path_width = re.search(r"/w/([0-9]{1,6})(?=/|$)", parts.path)
+    query_widths = [
+        int(value) for key, value in params if key in {"w", "width"} and IMAGE_SIZE.fullmatch(value)
+    ]
+    width = max(query_widths, default=int(path_width[1]) if path_width else 0)
+    identity_params = tuple(sorted(
+        (key, value) for key, value in params if key not in IMAGE_TRANSFORMS
+    ))
+    return (parts.netloc, IMAGE_SIZE_PATH.sub("", parts.path), identity_params), width
+
+
+def merge_image_variants(first, second):
+    """Combine two adjacent versions of an image, keeping its caption and sharper URL."""
+    first_key, first_width = image_variant(first["src"])
+    second_key, second_width = image_variant(second["src"])
+    if first_key != second_key:
+        return None
+    preferred = second if second_width > first_width else first
+    return {**preferred, "caption": first.get("caption") or second.get("caption", "")}
 
 
 def _srcset_candidates(raw):
@@ -532,16 +588,26 @@ class Builder:
 
     def add_image(self, img, caption="", picture=None):
         has_caption = bool(clean(caption))
-        if self.images >= MAX_IMAGES or self.full() or tiny(img, has_caption=has_caption):
+        if self.full() or tiny(img, has_caption=has_caption):
             return
         src = best_src(img, self.base, picture=picture)
-        if not src or src in self.seen_images:
+        if not src:
+            return
+        alt = img.get("alt") if img is not None else ""
+        block = {"type": "img", "src": src, "caption": clean(caption or alt or "")[:500]}
+        if self.blocks and self.blocks[-1]["type"] == "img":
+            merged = merge_image_variants(self.blocks[-1], block)
+            if merged:
+                if has_caption:
+                    merged["caption"] = block["caption"]
+                self.blocks[-1] = merged
+                self.seen_images.add(src)
+                return
+        if self.images >= MAX_IMAGES or src in self.seen_images:
             return
         self.seen_images.add(src)
         self.images += 1
-        alt = img.get("alt") if img is not None else ""
-        text_caption = clean(caption or alt or "")[:500]
-        self.blocks.append({"type": "img", "src": src, "caption": text_caption})
+        self.blocks.append(block)
 
     def walk(self, node):
         for child in list(node.children):

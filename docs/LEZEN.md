@@ -95,6 +95,9 @@ in de eigen krantenapp of browser:
   zichtbaar meedraagt. Persoonlijke parameters in nieuwsbrieflinks worden weggelaten.
 - Afbeeldingen in de leesweergave lopen via de Lezen-backend zonder krantenlogins of
   sessiecookies mee te sturen.
+- De lezer toont een kopfoto één keer als dezelfde foto aan het begin van de tekst staat.
+  Lezen herkent ook formaatvarianten, kiest de grotere versie als de breedtes bekend zijn
+  en behoudt het bijschrift. Dit geldt ook voor eerder opgehaalde artikelen.
 
 ## Ophalen en geplande taak
 

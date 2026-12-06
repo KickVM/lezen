@@ -331,6 +331,8 @@ const first = (await listLinks.nth(0).textContent()).trim();
 const next = (await listLinks.nth(1).textContent()).trim();
 await listLinks.nth(0).click();
 await reader.locator("footer").getByRole("button", { name: "Later lezen" }).waitFor();
+await reader.getByText("Een verzonnen bijschrift", { exact: true }).waitFor();
+assert.equal(await reader.locator("figure img").count(), 1);
 await scrollToEnd();
 await actInReader(reader.locator("footer").getByRole("button", { name: "Later lezen" }),
   "Bewaard", { action: "save", focus: first });

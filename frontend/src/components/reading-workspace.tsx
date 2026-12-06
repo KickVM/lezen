@@ -29,6 +29,7 @@ import {
   alwaysShowAction,
   ago,
   appLabel,
+  articleCover,
   applyAction,
   choiceSections,
   isReadingView,
@@ -1016,6 +1017,7 @@ function ArticleReader({
   const closingRef = useRef(false);
   const address = `/reading/articles/${id}`;
   const openApp = Boolean(article?.opens_externally && !article.body.blocks && !article.body.can_fetch);
+  const cover = article ? articleCover(article.image_url, article.body.blocks) : null;
   const onActionRef = useRef(onAction);
   useEffect(() => {
     onActionRef.current = onAction;
@@ -1237,9 +1239,7 @@ function ArticleReader({
                 </p>
               </div>
             )}
-            {article.image_url && !article.body.blocks?.some((block) => block.type === "img" && block.src === article.image_url) && (
-              <ArticleImage src={article.image_url} cover />
-            )}
+            {cover && <ArticleImage key={cover} src={cover} cover />}
             <div className="reading-article-text">
               {article.body.blocks ? (
                 article.liveblog ? (

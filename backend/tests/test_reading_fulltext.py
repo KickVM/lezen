@@ -245,6 +245,105 @@ def test_srcset_preserves_commas_inside_cloudflare_image_url():
     assert extract.best_src(img, "https://ai-report.beehiiv.com/p/test") == url
 
 
+@pytest.mark.parametrize(
+    ("small", "large"),
+    [
+        ("https://cdn.example.nl/foto?id=1&w=320&fm=webp",
+         "https://cdn.example.nl/w/1200/h/800/foto?format=jpeg&id=1"),
+        ("https://image.volkskrant.nl/101/feature-crop/320/320/voorbeeld",
+         "https://image.volkskrant.nl/101/width/1280/voorbeeld"),
+        ("https://images.cdn.nos.nl/A/b/voorbeeld/0x10x800x600-320x240.webp",
+         "https://images.cdn.nos.nl/A/b/voorbeeld/0x0x1200x900-1200x900.jpg"),
+        ("https://images.nu.nl/m/voorbeeld_sqr256/0/0/200/200/oud.jpg",
+         "https://images.nu.nl/m/voorbeeld_wd1280/0/0/1280/720/nieuw.jpg"),
+    ],
+)
+def test_extract_merges_adjacent_image_variants(small, large):
+    found = extract.extract(html(
+        f'<article><img src="{small}"><figure><img src="{large}">'
+        f"<figcaption>Bijschrift</figcaption></figure>{paragraphs(4)}</article>"
+    ))
+    assert found.blocks[0] == {"type": "img", "src": large, "caption": "Bijschrift"}
+    assert found.blocks[1]["type"] == "p"
+
+
+def test_image_identity_keeps_query_parameters_that_select_the_asset():
+    first = {"src": "https://cdn.example.nl/foto?id=1&w=320"}
+    second = {"src": "https://cdn.example.nl/foto?id=2&w=1280"}
+    assert extract.merge_image_variants(first, second) is None
+
+
+@pytest.mark.parametrize(("cached", "cover_width"), [(False, 400), (True, 400), (True, 1600)])
+def test_ad_opening_image_keeps_best_url_and_caption(
+    client, login, web, monkeypatch, cached, cover_width
+):
+    def ad_image(path):
+        token = base64.urlsafe_b64encode(path.encode()).decode().rstrip("=")
+        return f"https://images.ad.nl/{token}/voorbeeld"
+
+    cover = ad_image(f"abcdef012345/dio/1001/fit-width/{cover_width}")
+    small = ad_image("dio/1001/focus-and-fill/0.5/0.5/676/400")
+    large = ad_image("dio/1001/fit-width/1352")
+    other = ad_image("dio/1002/fit-width/1352")
+    article_url = "https://www.ad.nl/nieuws/voorbeeld~a1234/"
+    routes, _ = web
+    routes[("GET", "www.ad.nl", "/nieuws/voorbeeld~a1234/")] = httpx.Response(
+        200, text=html(
+            '<article id="article-content">'
+            f'<img src="{small}" alt="Voorbeeld"><figure><img src="{large}">'
+            f"<figcaption>Bijschrift</figcaption></figure>{paragraphs(4)}"
+            f'<img src="{other}"></article>',
+            head=ld({"@type": "NewsArticle", "isAccessibleForFree": True}),
+        ),
+    )
+    login()
+    with SessionLocal() as db:
+        article_id, _ = add_article(db, article_url, source_name="AD")
+        row = db.get(ReadingArticle, article_id)
+        row.image_url = cover
+        if cached:
+            row.body_status = "full"
+            row.body_words = 300
+            row.body_ciphertext = fulltext.seal(
+                {"v": 1, "blocks": [
+                    {"type": "p", "text": "Een verzonnen intro."},
+                    {"type": "p", "text": "Een tweede inleidende alinea."},
+                    {"type": "img", "src": small, "caption": ""},
+                    {"type": "img", "src": large, "caption": "Bijschrift"},
+                    {"type": "p", "text": "Een verzonnen alinea."},
+                    {"type": "img", "src": other, "caption": ""},
+                ]},
+                OWNER, fulltext.body_context(article_id),
+            )
+        db.commit()
+    path = f"/api/reading/articles/{article_id}"
+    response = client.get(path) if cached else client.post(
+        f"{path}/fulltext", json={"force": True}, headers=ORIGIN
+    )
+    assert response.status_code == 200
+    detail = response.json()
+    assert detail["image_url"] is None
+    assert detail["body"]["status"] == "full"
+    first, second = [b for b in detail["body"]["blocks"] if b["type"] == "img"]
+    first_slot = "cover" if cover_width > 1352 else (3 if cached else 0)
+    assert first == {"type": "img", "src": f"{path}/images/{first_slot}", "caption": "Bijschrift"}
+    if cached:
+        assert second["src"] == f"{path}/images/5"
+
+    requested = []
+
+    def fake_download(url, **options):
+        requested.append(url)
+        buf = BytesIO()
+        Image.new("RGB", (200, 120)).save(buf, format="PNG")
+        return net.Page(url, buf.getvalue(), "image/png", None, None)
+
+    monkeypatch.setattr(net, "download", fake_download)
+    assert client.get(first["src"]).status_code == 200
+    assert client.get(second["src"]).status_code == 200
+    assert requested == [cover if cover_width > 1352 else large, other]
+
+
 def test_opening_article_proxies_cover_and_inline_cdn_images(
     client, login, sealed, web, monkeypatch
 ):

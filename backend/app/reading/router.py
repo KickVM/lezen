@@ -34,7 +34,13 @@ from app.reading import (
     score,
     teletext,
 )
-from app.reading.extract import has_live_updates, image_url, minutes
+from app.reading.extract import (
+    has_live_updates,
+    image_url,
+    image_variant,
+    merge_image_variants,
+    minutes,
+)
 from app.reading.models import (
     ReadingArticle,
     ReadingLogin,
@@ -1401,22 +1407,17 @@ def article_detail(db, user_id, article):
     words = article.body_words if blocks else None
     primary, images = article_images(article, blocks)
     root = f"/api/reading/articles/{article.id}/images"
+    cover, display_blocks = reader_images(root, primary, blocks, images)
     live = liveblog_article(article) or has_live_updates(blocks)
     return {
         **group_output(
             members or [article], article, source_names=account_source_names(db, user_id),
         ),
         "liveblog": live,
-        "image_url": f"{root}/cover" if primary and primary not in images.values() else None,
+        "image_url": cover,
         "body": {
             "status": status,
-            "blocks": [
-                {**block, "src": f"{root}/{i}"} if i in images else block
-                for i, block in enumerate(blocks)
-                if block["type"] != "img" or i in images
-            ]
-            if blocks
-            else None,
+            "blocks": display_blocks if blocks else None,
             "words": words,
             "minutes": minutes(words) if words else None,
             "reason": fulltext.reason(SimpleNamespace(body_status=status), login, adapter)
@@ -1439,6 +1440,49 @@ def article_images(article, blocks):
         if block["type"] == "img" and (url := image_url(block["src"], article.url)):
             images[i] = url
     return primary, images
+
+
+def reader_images(root, primary, blocks, images):
+    """Compare original URLs before substituting the owner's image proxy addresses."""
+    indexed = []
+    for i, block in enumerate(blocks or []):
+        if block["type"] != "img":
+            indexed.append((i, block))
+        elif i in images:
+            current = {**block, "src": images[i]}
+            if indexed and indexed[-1][1]["type"] == "img":
+                previous_index, previous = indexed[-1]
+                merged = merge_image_variants(previous, current)
+                if merged:
+                    index = previous_index if merged["src"] == previous["src"] else i
+                    indexed[-1] = (index, merged)
+                    continue
+            indexed.append((i, current))
+
+    cover = f"{root}/cover" if primary and primary not in images.values() else None
+    display = [
+        {**block, "src": f"{root}/{i}"} if block["type"] == "img" else block
+        for i, block in indexed
+    ]
+    if cover:
+        primary_key, primary_width = image_variant(primary)
+        # The first set of photos can follow an intro. Keep photos in later sets
+        # and individual liveblog updates in their original context.
+        start = next(
+            (pos for pos, (_, block) in enumerate(indexed) if block["type"] in {"img", "time"}),
+            len(indexed),
+        )
+        for pos in range(start, len(indexed)):
+            _, block = indexed[pos]
+            if block["type"] != "img":
+                break
+            key, width = image_variant(block["src"])
+            if key == primary_key:
+                if width and primary_width > width:
+                    display[pos]["src"] = cover
+                cover = None
+                break
+    return cover, display
 
 
 @router.get("/articles/{article_id}")
