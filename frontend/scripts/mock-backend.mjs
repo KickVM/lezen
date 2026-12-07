@@ -184,6 +184,11 @@ function image(index) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="hsl(${hue} 45% 55%)"/><circle cx="460" cy="120" r="70" fill="hsl(${hue} 60% 75%)"/><rect y="250" width="640" height="110" fill="hsl(${hue} 35% 35%)"/></svg>`;
 }
 
+// Widgetcodes (alleen metadata; de nagemaakte code is verzonnen).
+const widgetTokens = [];
+/** Artikel-id: "a3-0" of een deep-link-id zoals 00000000-0000-4000-8000-000000000003. */
+const articleIndex = (id) => (/^[0-9a-f-]{36}$/.test(id) ? Number(id.slice(-12)) : Number(id.slice(1).split("-")[0]));
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://mock");
   const json = (body, status = 200) => {
@@ -198,6 +203,24 @@ const server = createServer(async (req, res) => {
   if (url.pathname.startsWith("/api/mock-image/")) {
     res.writeHead(200, { "Content-Type": "image/svg+xml" });
     return res.end(image(url.pathname.split("/").pop()?.replace(".svg", "")));
+  }
+  if (url.pathname === "/api/widget/tokens" && req.method === "GET") {
+    return json({ tokens: widgetTokens, max_tokens: 5 });
+  }
+  if (url.pathname === "/api/widget/tokens" && req.method === "POST") {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { name } = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+    const item = { id: `w${widgetTokens.length + 1}`, name: name || "iPhone", created_at: minutes(0), last_used_at: null };
+    widgetTokens.push(item);
+    return json({ token: "lzw_nagemaakte-widgetcode-voor-de-meting", item }, 201);
+  }
+  const widgetToken = url.pathname.match(/^\/api\/widget\/tokens\/([^/]+)$/);
+  if (widgetToken && req.method === "DELETE") {
+    const index = widgetTokens.findIndex((item) => item.id === widgetToken[1]);
+    if (index >= 0) widgetTokens.splice(index, 1);
+    res.writeHead(204);
+    return res.end();
   }
   if (url.pathname === "/api/reading/profile") return json({
     version: 1, interests: ["Gaza"], muted: ["Voetbal"],
@@ -241,7 +264,7 @@ const server = createServer(async (req, res) => {
   }
   const state = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)\/state$/);
   if (state) {
-    const index = Number(state[1].slice(1).split("-")[0]);
+    const index = articleIndex(state[1]);
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const { action } = JSON.parse(Buffer.concat(chunks).toString());
@@ -258,7 +281,7 @@ const server = createServer(async (req, res) => {
   }
   const detail = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)$/);
   if (detail) {
-    const index = Number(detail[1].slice(1).split("-")[0]);
+    const index = articleIndex(detail[1]);
     const cover = detail[1] === "a0-0" ? "/api/reading/articles/a0-0/images/cover" : null;
     const blocks = index === LIVEBLOG
       ? liveBlocks()

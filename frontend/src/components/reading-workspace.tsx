@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   BookmarkCheck,
@@ -71,6 +72,7 @@ import { EmptyState } from "./ui/empty-state";
 import { Dialog } from "./ui/dialog";
 import { TeletextView } from "./teletext-view";
 import { HEADER_SLOT_ID } from "@/lib/navigation";
+import { ARTICLE_PARAM, articleParam, withoutArticleParam } from "@/lib/widget";
 
 const PAGE = 30;
 const TOAST_MS = 3000;
@@ -134,6 +136,8 @@ export function ReadingWorkspace() {
   const view: ReadingView = isReadingView(state.tab) ? state.tab : "foryou";
   const query = state.q ?? "";
   const [search, setSearch] = useState(query);
+  // Een link uit de widget (/?artikel=<id>) opent het artikel meteen in de lezer.
+  const deepLink = articleParam(useSearchParams().get(ARTICLE_PARAM));
   const [data, setData] = useState<StoryPage | null>(null),
     [sources, setSources] = useState<ReadingSource[]>([]),
     [catalog, setCatalog] = useState<CatalogItem[]>([]),
@@ -142,7 +146,7 @@ export function ReadingWorkspace() {
     [error, setError] = useState(""),
     [notice, setNotice] = useState<Notice | null>(null),
     [refreshing, setRefreshing] = useState(false),
-    [readerId, setReaderId] = useState<string | null>(null),
+    [readerId, setReaderId] = useState<string | null>(deepLink),
     [searchOpen, setSearchOpen] = useState(false),
     [reload, setReload] = useState(0);
   const [sportDismissals, setSportDismissals] = useState({ scope: "", keys: new Set<string>() });
@@ -150,7 +154,7 @@ export function ReadingWorkspace() {
   const noticeRequest = useRef(0);
   const listRequestAddress = useRef("");
   const pageRef = useRef<HTMLDivElement>(null);
-  const readerStoryId = useRef<string | null>(null);
+  const readerStoryId = useRef<string | null>(deepLink);
   const restoreFocus = useRef<string[] | null>(null);
   useEffect(() => {
     if (readerId !== null || !restoreFocus.current) return;
@@ -162,6 +166,12 @@ export function ReadingWorkspace() {
     (link ?? pageRef.current)?.focus({ preventScroll: true });
   }, [readerId, sportDismissals]);
   useScrollMemory("lezen", !loading);
+  useEffect(() => {
+    // Haal ?artikel= uit het adres, zodat sluiten of verversen de lezer niet opnieuw opent.
+    if (!new URLSearchParams(window.location.search).has(ARTICLE_PARAM)) return;
+    const { pathname, search: current, hash } = window.location;
+    window.history.replaceState(window.history.state, "", pathname + withoutArticleParam(current) + hash);
+  }, []);
   const choices = useMemo(() => sourceChoices(sources, catalog), [sources, catalog]);
   const selection = useMemo(
     () => (view === "sources" ? resolveChoice(choices, state.bron, state.sectie) : null),

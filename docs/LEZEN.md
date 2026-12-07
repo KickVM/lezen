@@ -18,7 +18,7 @@ python -m app.cli delete-user --email lezer@voorbeeld.nl
 
 Authenticatie werkt met Argon2id-wachtwoordhashes, een `HttpOnly`-sessiecookie,
 `Origin`-controle op mutaties en rate limiting op inloggen en wijzigingen. Via
-**Instellingen › Account** kun je je wachtwoord wijzigen, een privacy-export in JSON
+**Instellingen › Account** kun je je wachtwoord wijzigen (dat trekt ook widgetcodes in), een privacy-export in JSON
 downloaden of uitloggen.
 
 ## Kranten kiezen
@@ -381,6 +381,9 @@ updates met de nieuwste bovenaan, *Lees verder* en *Oudere updates tonen* (44 px
 dat sluiten onderaan het liveblog niet als gelezen markeert.
 De proef voor *Altijd tonen* controleert het menu-item (44 px), Ongedaan maken en de schakelaar in
 Instellingen (44 px hoog, geen overloop).
+De widgetproef opent `/?artikel=<id>` (de lezer gaat open en het adres wordt opgeschoond) en
+controleert de sectie *Widget op beginscherm* in licht en donker: geen overloop, aanraakdoelen van
+44 px en invoer van 16 px.
 `frontend/scripts/mock-backend.mjs` is een nagemaakte backend met verzonnen artikelen.
 
 ```bash
@@ -401,6 +404,67 @@ Controleer bij wijzigingen aan de opmaak op 390 × 844 (WebKit, iPhone 13), 375 
 `document.documentElement.scrollWidth <= window.innerWidth` geldt op `/inloggen`, `/`
 (alle weergaven), `/instellingen` en in de leesweergave, in licht en donker. Gebruik daarvoor
 nagemaakte gegevens, nooit echte accounts of nieuwsbrieven.
+
+## Widget op het beginscherm (iPhone)
+
+Een PWA kan op iOS geen widgets leveren en een eigen iOS-app vereist Xcode en een
+Apple-ontwikkelaarsaccount. Lezen gebruikt daarom de gratis iOS-app **Scriptable** met een eigen
+script en een alleen-lezen **widgetcode**. De widget toont de bovenste ongelezen verhalen uit
+Voor jou, in dezelfde volgorde als de app (sport eruit, *Altijd tonen*-bronnen mee), met titel en
+"bron · tijd" (plus "Liveblog" en "+N" voor andere kranten). Afbeeldingen zitten er bewust niet in:
+de afbeeldingenproxy werkt alleen met de sessiecookie.
+
+### Instellen
+
+1. Installeer **Scriptable** uit de App Store.
+2. Ga in Lezen (Safari of de beginschermapp) naar **Instellingen › Widget op beginscherm** en tik
+   op **Script kopiëren**. Het basisadres van je Lezen (`window.location.origin`, bijvoorbeeld
+   `https://<node>.ts.net`) staat dan al in het script.
+3. Open Scriptable, tik op **+**, plak het script en noem het *Lezen*.
+4. Tik in Lezen op **Widgetcode maken** en daarna op **Code kopiëren**. De code is maar één keer
+   zichtbaar. Tik in Scriptable op het script en plak de code; die komt in de iOS-sleutelhanger
+   (`Keychain`) van het toestel.
+5. Houd een lege plek op het beginscherm ingedrukt › **Wijzig** › **Voeg widget toe** (of **+**),
+   kies Scriptable en een formaat: klein (2 artikelen), middel (4) of groot (6). Houd de widget
+   ingedrukt › **Wijzig widget** › Script: *Lezen*.
+
+Het script staat in `frontend/public/widget/lezen-widget.js` (served op `/widget/lezen-widget.js`)
+met een kopie in `docs/scriptable/lezen-widget.js`; een test bewaakt dat beide gelijk zijn. Het
+voorbeeldadres `https://jouw-node.voorbeeld.ts.net` wordt bij kopiëren vervangen
+(`fillWidgetScript` in `frontend/src/lib/widget.ts`).
+
+### Gedrag en beperkingen
+
+- **Tikken**: in de middelgrote en grote widget opent elke regel het artikel via
+  `https://<node>.ts.net/?artikel=<id>`; de kleine widget heeft één tikvlak (het eerste artikel).
+  iOS opent zo'n link in Safari, niet in de beginschermapp (die heeft een eigen cookieopslag). Ben
+  je in Safari niet ingelogd, dan gaat het artikel na het inloggen alsnog open
+  (`/inloggen?artikel=<id>`; alleen een geldig artikel-id gaat mee, nooit een ander adres).
+  Na openen verdwijnt `?artikel=` uit het adres.
+- **Verversen**: het script vraagt via `refreshAfterDate` om ongeveer elke 15 minuten opnieuw te
+  laden, maar iOS bepaalt zelf wanneer de widget echt ververst; dat kan langer duren.
+- **Tailscale**: Lezen is alleen via Tailscale bereikbaar. Laat Tailscale op de iPhone aan staan,
+  bijvoorbeeld met *VPN op aanvraag* (VPN on demand) in de Tailscale-app. Zonder verbinding toont
+  de widget "Geen verbinding met Lezen – staat Tailscale aan?" met de laatst opgehaalde lijst en
+  "bijgewerkt hh:mm" (bewaard in `FileManager.local()`).
+- **Ingetrokken of ongeldige code**: de widget toont een melding en wist de bewaarde lijst. Open
+  het script in Scriptable om de code te vervangen of te verwijderen.
+- **Licht en donker** volgen het toestel (`Color.dynamic`).
+
+### Beveiliging
+
+- De widgetcode is `lzw_` plus 32 willekeurige bytes. Lezen bewaart alleen de SHA-256-hash
+  (`widget_tokens.token_hash`); de code zelf wordt één keer getoond.
+- De code werkt alleen voor `GET /api/widget/voor-jou?limit=N` (standaard 5, maximaal 10) met
+  `Authorization: Bearer <code>`. Alle andere endpoints blijven de sessiecookie vereisen; het
+  widget-endpoint negeert cookies. Een code in het adres (`?token=`) wordt niet geaccepteerd, zodat
+  hij niet in toegangslogs belandt. Antwoorden hebben `Cache-Control: no-store`.
+- Maximaal vijf codes per account. Aanmaken en intrekken gaat met sessie, `Origin`-controle en de
+  gewone rate limiting; het widget-endpoint heeft een eigen limiet (30 verzoeken per minuut per
+  IP). Beide acties staan in het auditlog (`widget.token_created`, `widget.token_revoked`).
+- Wachtwoord wijzigen (ook via `python -m app.cli reset-password`) trekt alle widgetcodes in.
+- De privacy-export bevat per code alleen naam, aanmaakmoment en laatst gebruikt, nooit de code of
+  de hash.
 
 ## Uitrol (Docker Compose en Railway)
 
@@ -511,8 +575,9 @@ docker compose -f docker-compose.nas.yml --env-file .env.nas up -d --build
 
 ## Voor ontwikkelaars
 
-- Backend: `backend/app/` (`core/`, `users/`, `auth/`, `mail/`, `reading/`, `cli.py`, `main.py`).
-- Migraties: `backend/alembic/versions/`, met `0004_source_always_show` als enige Alembic-head.
+- Backend: `backend/app/` (`core/`, `users/`, `auth/`, `mail/`, `reading/`, `widget/`, `cli.py`,
+  `main.py`).
+- Migraties: `backend/alembic/versions/`, met `0005_widget_tokens` als enige Alembic-head.
 - Frontend: `frontend/src/` (`app/`, `components/`, `lib/`).
 - Voeg alleen feeds aan de catalogus toe die de uitgever openbaar aanbiedt en die je zelf
   hebt opgehaald.

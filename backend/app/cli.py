@@ -11,6 +11,7 @@ from app.core.database import SessionLocal, utcnow
 from app.core.jobs import recorded
 from app.reading import job as reading_job
 from app.users.models import User, UserSession
+from app.widget.models import revoke_widget_tokens
 
 
 def cmd_create_user(args: argparse.Namespace) -> int:
@@ -48,6 +49,7 @@ def cmd_reset_password(args: argparse.Namespace) -> int:
         user.password_hash = hasher.hash(args.password)
         user.updated_at = utcnow()
         db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+        revoke_widget_tokens(db, user.id)
         db.commit()
         print(json.dumps({"email": user.email, "status": "password_updated"}))
     return 0

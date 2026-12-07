@@ -8,6 +8,7 @@ from app.auth.router import router as auth_router
 from app.core.config import get_settings
 from app.mail.router import router as mail_router
 from app.reading.router import router as reading_router
+from app.widget.router import router as widget_router
 
 settings = get_settings()
 
@@ -55,3 +56,4 @@ def health():
 app.include_router(auth_router, prefix="/api")
 app.include_router(mail_router, prefix="/api")
 app.include_router(reading_router, prefix="/api")
+app.include_router(widget_router, prefix="/api")

@@ -13,6 +13,7 @@ from app.reading.models import (
     ReadingStorySport,
 )
 from app.users.models import User
+from app.widget.models import WidgetToken
 
 
 def privacy_export(db: Session, user_id: str) -> dict:
@@ -44,6 +45,12 @@ def privacy_export(db: Session, user_id: str) -> dict:
         select(MailAccount)
         .where(MailAccount.user_id == user_id)
         .order_by(MailAccount.created_at, MailAccount.id)
+    ).all()
+
+    widget_tokens = db.scalars(
+        select(WidgetToken)
+        .where(WidgetToken.user_id == user_id)
+        .order_by(WidgetToken.created_at, WidgetToken.id)
     ).all()
 
     return {
@@ -128,5 +135,17 @@ def privacy_export(db: Session, user_id: str) -> dict:
         "reading_logins": [
             {"publisher": row.publisher, "configured": True}
             for row in logins
+        ],
+        # Only metadata: the token and its hash never leave the server.
+        "widget_tokens": [
+            {
+                "id": row.id,
+                "name": row.name,
+                "created_at": aware(row.created_at).isoformat() if row.created_at else None,
+                "last_used_at": (
+                    aware(row.last_used_at).isoformat() if row.last_used_at else None
+                ),
+            }
+            for row in widget_tokens
         ],
     }

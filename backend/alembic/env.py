@@ -17,6 +17,7 @@ from app.reading.models import (  # noqa: F401
     ReadingStorySport,
 )
 from app.users.models import AuditLog, User, UserSession  # noqa: F401
+from app.widget.models import WidgetToken  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

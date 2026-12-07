@@ -991,6 +991,55 @@ input[type="radio"] {
   gap: var(--space-2);
 }
 
+/* Widget op beginscherm */
+
+.widget-steps {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: 1.4em;
+  color: var(--text-secondary);
+}
+.widget-token-new {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+}
+.widget-token-new label,
+.widget-token-form label {
+  display: grid;
+  gap: var(--space-1);
+}
+.widget-token-new input {
+  width: 100%;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.widget-token-form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 460px;
+}
+.widget-script summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.widget-script textarea {
+  width: 100%;
+  max-width: 100%;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-xs);
+}
+.widget-settings .desk-primary,
+.widget-settings .desk-secondary {
+  min-height: var(--tap);
+}
+
 /* Ondernavigatie (alleen op de telefoon) */
 
 .mobile-nav {

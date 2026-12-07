@@ -27,9 +27,9 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   }
 }
 
-/** Pagina's voor ingelogde gebruikers: stuurt anders door naar /inloggen. */
-export async function requireUser(): Promise<CurrentUser> {
+/** Pagina's voor ingelogde gebruikers: stuurt anders door naar /inloggen (of `loginPath`). */
+export async function requireUser(loginPath = "/inloggen"): Promise<CurrentUser> {
   const user = await getCurrentUser();
-  if (!user) redirect("/inloggen");
+  if (!user) redirect(loginPath);
   return user;
 }

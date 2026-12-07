@@ -33,7 +33,7 @@ export function AccountSettings({ name, email }: { name: string; email: string }
     try {
       await api("/auth/password", send("POST", { current_password: current, new_password: next }));
       form.reset();
-      setNotice("Wachtwoord gewijzigd. Andere apparaten zijn uitgelogd.");
+      setNotice("Wachtwoord gewijzigd. Andere apparaten zijn uitgelogd en widgetcodes zijn ingetrokken.");
     } catch (e) {
       setError(errorText(e));
     } finally {

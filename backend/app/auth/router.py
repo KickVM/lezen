@@ -22,6 +22,7 @@ from app.core.rate_limit import limit_login
 from app.core.schemas import InputModel
 from app.users.models import User, UserSession
 from app.users.privacy import privacy_export
+from app.widget.models import revoke_widget_tokens
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -96,6 +97,9 @@ def change_password(
     user.password_hash = hasher.hash(body.new_password.get_secret_value())
     user.updated_at = utcnow()
     db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+    # A new password also ends the widget codes: they may have been shared with the old one.
+    if revoke_widget_tokens(db, user.id):
+        audit(db, user.id, "widget.tokens_revoked")
     token = create_session(db, user)
     audit(db, user.id, "auth.password_changed")
     db.commit()

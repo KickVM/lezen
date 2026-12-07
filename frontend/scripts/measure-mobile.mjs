@@ -494,6 +494,48 @@ assert.ok(!liveStates.includes("read"), "een liveblog wordt niet automatisch gel
 await liveCard.waitFor();
 await page.unroute("**/api/reading/articles/*/state");
 
+// Widget op beginscherm: deep link uit de widget en de sectie in Instellingen.
+result.widget = {};
+const deepId = "00000000-0000-4000-8000-000000000003";
+await page.goto(`${BASE}/?artikel=${deepId}`, { waitUntil: "networkidle" });
+reader = page.locator(".reading-article-dialog");
+await reader.waitFor();
+result.widget.deepLink = {
+  title: (await reader.locator("h1, h2").first().textContent())?.trim(),
+  address: new URL(page.url()).search,
+};
+assert.equal(result.widget.deepLink.address, "", "?artikel= verdwijnt uit het adres");
+await reader.locator("footer").getByRole("button", { name: "Terug" }).click();
+await reader.waitFor({ state: "hidden" });
+for (const theme of ["light", "dark"]) {
+  await page.emulateMedia({ colorScheme: theme });
+  await open("/instellingen#widget", "#widget-titel");
+  const section = page.locator("#widget");
+  if (theme === "light") {
+    await section.getByRole("button", { name: "Widgetcode maken" }).click();
+    await section.locator(".widget-token-new input").waitFor();
+  }
+  await section.scrollIntoViewIfNeeded();
+  const metrics = await section.evaluate((el) => ({
+    overflowX: document.documentElement.scrollWidth - innerWidth,
+    small: [...el.querySelectorAll("button, summary, input")]
+      .map((node) => node.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height < 44).length,
+    inputFont: el.querySelector("input") ? getComputedStyle(el.querySelector("input")).fontSize : null,
+    background: getComputedStyle(el).backgroundColor,
+  }));
+  result.widget[theme] = metrics;
+  await section.screenshot({ path: `${OUT}/widget-${theme}.png` });
+  if (metrics.overflowX > 0) failures.push(`widget ${theme}: overloop ${metrics.overflowX}px`);
+  if (metrics.small > 0) failures.push(`widget ${theme}: ${metrics.small} aanraakdoelen kleiner dan 44px`);
+  if (metrics.inputFont !== "16px") failures.push(`widget ${theme}: invoer ${metrics.inputFont}`);
+}
+assert.ok(await page.locator("#widget .mailbox-list li").count() === 1);
+assert.ok(await page.getByRole("button", { name: "Script kopiëren" }).isEnabled());
+await page.emulateMedia({ colorScheme: "light" });
+// Headless WebKit crasht bij het wijzigen van de viewport op een ver gescrolde pagina.
+await page.evaluate(() => window.scrollTo(0, 0));
+
 result.additionalWidths = [];
 for (const viewport of [{ width: 375, height: 667 }, { width: 360, height: 800 }]) {
   await page.setViewportSize(viewport);

@@ -53,3 +53,9 @@ def limit_login(request: Request, email: str = "") -> None:
 def limit_mutation(request: Request) -> None:
     ip = client_ip(request)
     limiter.hit(f"mut:{ip}", limit=240, window_seconds=60)
+
+
+def limit_widget(request: Request) -> None:
+    """The homescreen widget refreshes a few times per hour; this slows down guessing."""
+    ip = client_ip(request)
+    limiter.hit(f"widget:ip:{ip}", limit=30, window_seconds=60)

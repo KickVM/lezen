@@ -6,7 +6,7 @@ import { api, send } from "@/lib/api";
 type LoginResult = { id: string; email: string; name: string };
 
 /** Inlogpagina. Er is geen openbare registratie: accounts worden door de eigenaar beheerd. */
-export function LoginForm() {
+export function LoginForm({ next = "/" }: { next?: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -22,7 +22,8 @@ export function LoginForm() {
         send("POST", { email: String(fields.get("email") ?? "").trim(), password: fields.get("password") }),
       );
       // Volledige navigatie, zodat de server de nieuwe sessiecookie meteen ziet.
-      window.location.assign("/");
+      // `next` is "/" of een artikellink uit de widget (zie afterLoginHref).
+      window.location.assign(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Inloggen is niet gelukt. Probeer opnieuw.");
       setBusy(false);

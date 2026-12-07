@@ -21,6 +21,7 @@ from app.reading.models import (  # noqa: F401
     ReadingSource,
 )
 from app.users.models import AuditLog, User, UserSession  # noqa: F401
+from app.widget.models import WidgetToken  # noqa: F401
 
 ORIGIN = {"Origin": "http://localhost:3000"}
 OWNER = "test-owner"
