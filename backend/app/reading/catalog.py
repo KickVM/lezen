@@ -186,6 +186,16 @@ CATALOG = [
         False,
         FEED,
     ),
+    (
+        "tech-policy-press",
+        "Tech Policy Press",
+        "Tech Policy Press",
+        "https://techpolicy.press/rss/feed.xml",
+        "Internationaal technologiebeleid",
+        "https://www.techpolicy.press",
+        False,
+        FEED,
+    ),
 ]
 
 BY_KEY = {
@@ -201,6 +211,7 @@ BY_KEY = {
     }
     for key, publisher, name, feed_url, section, site, subscribed, kind in CATALOG
 }
+BY_KEY["tech-policy-press"]["language"] = "en"
 
 
 def host_of(url):

@@ -487,6 +487,12 @@ PUBLISHERS = {
         Ft(),
         AiReport(),
         Free(
+            "tech-policy-press",
+            "Tech Policy Press",
+            ("techpolicy.press",),
+            ("tech-policy-press",),
+        ),
+        Free(
             "nos",
             "NOS",
             ("nos.nl",),

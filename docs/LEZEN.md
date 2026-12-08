@@ -30,7 +30,7 @@ Ga naar **Instellingen** (of *Meer › Instellingen* op de hoofdpagina).
     Het Financieele Dagblad (FD), Follow the Money, de Volkskrant (ook Nieuws & achtergrond,
     Opinie en Economie) en AD.
   - *Gratis*: AT5, NOS (ook Binnenland, Buitenland, Economie en Politiek), NOS Teletekst,
-    RTV Utrecht, NU.nl en AI Report.
+    RTV Utrecht, NU.nl, AI Report en Tech Policy Press (Engelstalig, internationaal technologiebeleid).
 - **NOS Teletekst** heeft geen RSS. Lezen gebruikt de openbare paginagegevens van nos.nl
   (`teletekst-data.nos.nl/json/<pagina>`): de koppen van pagina 101 met hun nieuwspagina,
   de volledige kop en de eerste regels als intro. *Openen op de site* gaat naar
@@ -112,6 +112,8 @@ in de eigen krantenapp of browser:
   hooguit 3 MB per feed op en volgt hooguit 4 doorverwijzingen. Alleen `http`/`https` naar
   openbare adressen op poort 80/443 (en voor IMAP alleen openbare IP-adressen): interne en
   lokale netwerken (`127.0.0.1`, `10.x`, `192.168.x`, `localhost`) worden geweigerd.
+  Lezen verwerkt per feed de eerste 120 items en slaat nieuwe artikelen tot 30 dagen oud op.
+  Bij Tech Policy Press staan de nieuwste artikelen bovenaan in de RSS-feed.
 - **Dubbel**: hetzelfde adres (zonder `utm_`- en andere trackingparameters, met of zonder
   `www.`) wordt één artikel. Verhalen over hetzelfde nieuws bij verschillende kranten worden
   op titel herkend en als één verhaal met meerdere bronnen getoond.

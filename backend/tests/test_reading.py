@@ -20,6 +20,7 @@ from app.reading import (
     feeds,
     net,
     newsletters,
+    publishers,
     score,
     teletext,
     text,
@@ -784,6 +785,79 @@ def test_catalog_defaults_follow_the_owners_subscriptions(client, login, monkeyp
     assert ai_report["subscribed"] is False and ai_report["section"] == "AI"
     assert add(client, "ad", subscribed=False)["subscribed"] is False
     assert add(client, "nos-teletekst")["kind"] == "teletext"
+
+
+def test_tech_policy_press_catalog_can_be_enabled(client, login):
+    login()
+    key = "tech-policy-press"
+    listing = client.get("/api/reading/sources").json()
+    entry = next(item for item in listing["catalog"] if item["key"] == key)
+    assert entry == {
+        "key": key,
+        "publisher": "Tech Policy Press",
+        "name": "Tech Policy Press",
+        "feed_url": "https://techpolicy.press/rss/feed.xml",
+        "site_url": "https://www.techpolicy.press",
+        "section": "Internationaal technologiebeleid",
+        "subscribed": False,
+        "kind": catalog.FEED,
+        "language": "en",
+        "added": False,
+    }
+    assert catalog.publisher_name("Eigen naam", url=entry["site_url"]) == entry["publisher"]
+    adapter = publishers.for_url(entry["site_url"])
+    assert adapter.catalog == (key,) and not adapter.paid and not adapter.browser_only
+    source = add(client, key, enabled=False)
+    assert source["enabled"] is False
+    response = client.patch(
+        f"/api/reading/sources/{source['id']}",
+        json={"enabled": True, "version": source["version"]},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 200 and response.json()["enabled"] is True
+
+
+def test_tech_policy_press_import_limits_large_feed_and_uses_sparse_window(
+    client, login, monkeypatch
+):
+    login()
+    source = add(client, "tech-policy-press")
+    recent = [
+        ("Municipal library adopts open source software", 18),
+        ("Regulators review satellite licensing", 72),
+        ("Schools debate biometric attendance systems", 94),
+    ]
+    items = [
+        {
+            "title": title,
+            "url": f"https://example.org/article/{index}",
+            "date": now_rfc(age),
+        }
+        for index, (title, age) in enumerate(recent)
+    ]
+    for index in range(len(items), 4200):
+        items.append({
+            "title": f"Archive example {index}",
+            "url": f"https://example.org/article/{index}",
+            "date": now_rfc(100 if index < 121 else 90 * 24),
+        })
+    payload = rss("Voorbeeldfeed", items)
+    assert len(payload) < net.MAX_BYTES
+
+    def download(url, **kwargs):
+        assert url == source["feed_url"]
+        return net.Page(url, payload, "text/xml", None, None)
+
+    monkeypatch.setattr(net, "download", download)
+    response = client.post("/api/reading/refresh", headers=ORIGIN)
+    assert response.status_code == 200
+    assert response.json() == {"articles": 120, "sources": 1, "failed": 0}
+    with SessionLocal() as db:
+        urls = set(db.scalars(select(ReadingArticle.url).where(
+            ReadingArticle.source_id == source["id"]
+        )))
+    assert urls == {item["url"] for item in items[:120]}
+    assert set(foryou(client)) == {title for title, _ in recent}
 
 
 def teletext_page(lines):
