@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables."""
 
 import json
+import re
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -33,6 +34,7 @@ class Settings(BaseSettings):
     allowed_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:3000"]
     )
+    login_aliases: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict)
     cookie_name: str = "lezen_session"
     cookie_secure: bool = False
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
@@ -51,6 +53,34 @@ class Settings(BaseSettings):
         if isinstance(value, list):
             return [str(part).strip().rstrip("/") for part in value if str(part).strip()]
         return value
+
+    @field_validator("login_aliases", mode="before")
+    @classmethod
+    def _parse_login_aliases(cls, value: object) -> dict[str, str]:
+        if value is None:
+            return {}
+        if isinstance(value, str) and value.lstrip().startswith("{"):
+            value = json.loads(value)
+        if isinstance(value, dict):
+            pairs = value.items()
+        elif isinstance(value, str):
+            pairs = [
+                re.split("[=:]", pair, maxsplit=1) for pair in value.split(",") if pair.strip()
+            ]
+        else:
+            raise ValueError("Gebruik een object of alias=e-mailadres voor LOGIN_ALIASES")
+
+        aliases = {}
+        for pair in pairs:
+            if len(pair) != 2:
+                raise ValueError("Gebruik alias=e-mailadres voor LOGIN_ALIASES")
+            alias, email = pair
+            if not isinstance(alias, str) or not isinstance(email, str):
+                raise ValueError("Aliassen en e-mailadressen moeten tekst zijn")
+            alias, email = alias.strip().lower(), email.strip().lower()
+            if alias and email:
+                aliases[alias] = email
+        return aliases
 
 
 @lru_cache

@@ -21,6 +21,13 @@ Authenticatie werkt met Argon2id-wachtwoordhashes, een `HttpOnly`-sessiecookie,
 **Instellingen › Account** kun je je wachtwoord wijzigen (dat trekt ook widgetcodes in), een privacy-export in JSON
 downloaden of uitloggen.
 
+Je kunt hoofdletterongevoelig inloggen met je e-mailadres of met een korte gebruikersnaam
+die de beheerder aan een bestaand account koppelt. Stel voor die koppeling de optionele
+backendvariabele `LOGIN_ALIASES=lezer=lezer@voorbeeld.nl` in via `.env` voor lokale Compose,
+`.env.nas` op de NAS of de backendvariabelen op Railway. Meerdere koppelingen kunnen
+komma-gescheiden met `alias=e-mailadres` of `alias:e-mailadres`, of als JSON-object.
+De gebruikersnaam en het e-mailadres delen dezelfde limiet voor inlogpogingen.
+
 ## Kranten kiezen
 
 Ga naar **Instellingen** (of *Meer › Instellingen* op de hoofdpagina).

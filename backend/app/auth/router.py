@@ -1,8 +1,8 @@
 """Authentication routes: login, logout, current user, password change, privacy export."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import EmailStr, Field, SecretStr
-from sqlalchemy import delete, select
+from pydantic import Field, SecretStr
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.auth.security import (
@@ -25,10 +25,11 @@ from app.users.privacy import privacy_export
 from app.widget.models import revoke_widget_tokens
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+LOGIN_ERROR = "E-mailadres, gebruikersnaam of wachtwoord klopt niet."
 
 
 class LoginRequest(InputModel):
-    email: EmailStr
+    email: str = Field(min_length=1, max_length=254)
     password: SecretStr = Field(min_length=1, max_length=500)
 
 
@@ -48,13 +49,16 @@ def login(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    email = body.email.strip().lower()
+    identifier = body.email.strip().lower()
+    if not identifier:
+        raise HTTPException(status_code=401, detail=LOGIN_ERROR)
+    email = get_settings().login_aliases.get(identifier, identifier)
     limit_login(request, email)
-    user = db.scalar(select(User).where(User.email == email))
+    user = db.scalar(select(User).where(func.lower(User.email) == email))
     if user is None or not user.is_active or not verify_password(
         user.password_hash, body.password.get_secret_value()
     ):
-        raise HTTPException(status_code=401, detail="E-mailadres of wachtwoord klopt niet.")
+        raise HTTPException(status_code=401, detail=LOGIN_ERROR)
     if hasher.check_needs_rehash(user.password_hash):
         user.password_hash = hasher.hash(body.password.get_secret_value())
         user.updated_at = utcnow()

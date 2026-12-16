@@ -57,6 +57,84 @@ def test_login_origin_check_and_logout(client, login):
     assert client.get("/api/auth/me").status_code == 401
 
 
+def test_login_ignores_email_case_and_spaces(login):
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == "eigenaar@voorbeeld.nl"))
+        user.email = "Eigenaar@Voorbeeld.NL"
+        db.commit()
+
+    assert login(email="  EIGENAAR@voorbeeld.nl  ")["email"] == "Eigenaar@Voorbeeld.NL"
+
+
+@pytest.fixture
+def aliases(monkeypatch):
+    monkeypatch.setattr(get_settings(), "login_aliases", {"lezer": "eigenaar@voorbeeld.nl"})
+
+
+@pytest.mark.parametrize("identifier", ["lezer", "LEZER", " LeZeR "])
+def test_login_with_alias(login, aliases, identifier):
+    assert login(email=identifier)["email"] == "eigenaar@voorbeeld.nl"
+
+
+@pytest.mark.parametrize("identifier", ["onbekend", "   "])
+def test_login_rejects_unknown_or_blank_identifier(client, aliases, identifier):
+    response = client.post(
+        "/api/auth/login",
+        json={"email": identifier, "password": "test-wachtwoord-eigenaar"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 401
+    assert response.json()["detail"] == "E-mailadres, gebruikersnaam of wachtwoord klopt niet."
+
+
+def test_login_alias_shares_email_rate_limit(client, aliases):
+    for identifier in [" LeZeR ", "Eigenaar@Voorbeeld.nl"] * 5:
+        response = client.post(
+            "/api/auth/login",
+            json={"email": identifier, "password": "verkeerd-wachtwoord"},
+            headers=ORIGIN,
+        )
+        assert response.status_code == 401
+
+    response = client.post(
+        "/api/auth/login",
+        json={"email": "eigenaar@voorbeeld.nl", "password": "test-wachtwoord-eigenaar"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 429
+
+
+@pytest.mark.parametrize(
+    ("configured_aliases", "expected"),
+    [
+        (None, {}),
+        ("", {}),
+        ("  ", {}),
+        ("  LeZeR = LEZER@Voorbeeld.NL  ", {"lezer": "lezer@voorbeeld.nl"}),
+        (
+            "lezer:lezer@voorbeeld.nl, Redactie=redactie@voorbeeld.nl, , leeg=, =leeg@voorbeeld.nl",
+            {"lezer": "lezer@voorbeeld.nl", "redactie": "redactie@voorbeeld.nl"},
+        ),
+        (' {" LeZeR ": " Lezer@Voorbeeld.NL ", "leeg": ""} ', {"lezer": "lezer@voorbeeld.nl"}),
+    ],
+)
+def test_login_aliases_from_environment(monkeypatch, configured_aliases, expected):
+    if configured_aliases is None:
+        monkeypatch.delenv("LOGIN_ALIASES", raising=False)
+    else:
+        monkeypatch.setenv("LOGIN_ALIASES", configured_aliases)
+    assert Settings(_env_file=None).login_aliases == expected
+
+
+def test_login_aliases_from_direct_settings():
+    assert Settings(login_aliases=None, _env_file=None).login_aliases == {}
+    settings = Settings(
+        login_aliases={" LeZeR ": " LeZeR@Voorbeeld.NL ", " ": "leeg@voorbeeld.nl"},
+        _env_file=None,
+    )
+    assert settings.login_aliases == {"lezer": "lezer@voorbeeld.nl"}
+
+
 @pytest.mark.parametrize(
     "configured_origins",
     [

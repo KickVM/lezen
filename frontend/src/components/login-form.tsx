@@ -19,7 +19,7 @@ export function LoginForm({ next = "/" }: { next?: string }) {
     try {
       await api<LoginResult>(
         "/auth/login",
-        send("POST", { email: String(fields.get("email") ?? "").trim(), password: fields.get("password") }),
+        send("POST", { email: String(fields.get("email") ?? ""), password: fields.get("password") }),
       );
       // Volledige navigatie, zodat de server de nieuwe sessiecookie meteen ziet.
       // `next` is "/" of een artikellink uit de widget (zie afterLoginHref).
@@ -44,16 +44,17 @@ export function LoginForm({ next = "/" }: { next?: string }) {
         </div>
         <form className="form" onSubmit={submit}>
           <label>
-            E-mailadres
+            E-mailadres of gebruikersnaam
             <input
-              type="email"
+              type="text"
               name="email"
               autoComplete="username"
               autoCapitalize="none"
+              autoCorrect="off"
               spellCheck={false}
               required
               maxLength={254}
-              placeholder="naam@voorbeeld.nl"
+              placeholder="naam@voorbeeld.nl of gebruikersnaam"
             />
           </label>
           <label>

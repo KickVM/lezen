@@ -11,6 +11,8 @@ Lezen is een zelfstandige Nederlandstalige nieuws- en leesapp (kranten, nieuwssi
 
 ## Architectuur en uitgangspunten
 
+- **Inloggen** werkt hoofdletterongevoelig met een e-mailadres of een optionele korte gebruikersnaam. De backend koppelt gebruikersnamen aan bestaande accounts via `LOGIN_ALIASES` (bijvoorbeeld `lezer=lezer@voorbeeld.nl`). Beide invoervormen delen dezelfde limiet voor inlogpogingen.
+
 - **Stack**: Next.js App Router (TypeScript, standalone output + `/api`-proxy) frontend in `frontend/`, FastAPI + SQLAlchemy + PostgreSQL + Alembic backend in `backend/`. Lokaal via `docker-compose.yml`; in productie via `docker-compose.nas.yml` of Railway (`backend/railway.toml`, `frontend/railway.toml`).
 - **Modules (backend)**:
   - `app/core/`: instellingen (`config.py`), database (`database.py`), schemas, HTTP-helpers (`http.py`), rate limiting (`rate_limit.py`), slim zoeken (`search_query.py`) en job-registratie (`jobs.py`).
