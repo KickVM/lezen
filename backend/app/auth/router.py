@@ -6,6 +6,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.auth.security import (
+    DUMMY_HASH,
     clear_session_cookie,
     create_session,
     current_user,
@@ -58,6 +59,8 @@ def login(
     limit_login(request, email)
     user = db.scalar(select(User).where(func.lower(User.email) == email))
     if user is None or not user.is_active:
+        # Same work as a wrong password: the response time does not reveal which accounts exist.
+        verify_password(DUMMY_HASH, body.password.get_secret_value())
         raise HTTPException(status_code=401, detail=LOGIN_ERROR)
     checked_hash = user.password_hash
     if not verify_password(checked_hash, body.password.get_secret_value()):

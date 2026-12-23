@@ -332,3 +332,77 @@ def test_login_still_works_without_concurrent_change(login):
     login()
     with SessionLocal() as db:
         assert db.scalar(select(func.count(UserSession.id))) == 1
+
+
+def _login_attempt(client, email="meting@voorbeeld.nl", **headers):
+    return client.post(
+        "/api/auth/login",
+        json={"email": email, "password": "fout-wachtwoord-123"},
+        headers={**ORIGIN, **headers},
+    ).status_code
+
+
+def test_trusted_client_ip_header_ignores_spoofed_forwarded_for(client, monkeypatch):
+    """A03: behind Cloudflare only CF-Connecting-IP counts, not a visitor's X-Forwarded-For."""
+    monkeypatch.setattr(get_settings(), "client_ip_header", "CF-Connecting-IP")
+    statuses = [
+        _login_attempt(
+            client, **{"X-Forwarded-For": f"198.51.100.{i}", "CF-Connecting-IP": "203.0.113.7"}
+        )
+        for i in range(12)
+    ]
+    assert statuses[:10] == [401] * 10 and statuses[10:] == [429, 429]
+    # Another real visitor is not affected; an unusable header value falls back to the peer.
+    assert _login_attempt(client, **{"CF-Connecting-IP": "203.0.113.8"}) == 401
+    other = _login_attempt(client, email="ander@voorbeeld.nl", **{"CF-Connecting-IP": "geen-ip"})
+    assert other == 401
+
+
+def test_account_limit_holds_across_addresses(client, monkeypatch):
+    """A03: rotating addresses does not give unlimited guesses for one account."""
+    from app.core import rate_limit
+
+    monkeypatch.setattr(rate_limit, "LOGIN_PER_ACCOUNT", (5, 3600))
+    statuses = [
+        _login_attempt(client, **{"X-Forwarded-For": f"198.51.100.{i}"}) for i in range(6)
+    ]
+    assert statuses == [401] * 5 + [429]
+    # A different account from the same addresses still gets its own attempts.
+    spoofed = {"X-Forwarded-For": "198.51.100.1"}
+    other = _login_attempt(client, email="ander@voorbeeld.nl", **spoofed)
+    assert other == 401
+
+
+def test_limiter_forgets_expired_buckets(monkeypatch):
+    """A04: old one-off addresses do not stay in memory until a restart."""
+    from app.core import rate_limit
+
+    clock = [1000.0]
+    monkeypatch.setattr(rate_limit.time, "monotonic", lambda: clock[0])
+    limiter = rate_limit.RateLimiter()
+    for i in range(50):
+        limiter.hit(f"login:ip:198.51.100.{i}", limit=20, window_seconds=300)
+    limiter.hit("mut:203.0.113.1", limit=240, window_seconds=60)
+    assert len(limiter) == 51
+    clock[0] += 120  # the 60-second bucket has expired, the 300-second ones not yet
+    limiter.hit("mut:203.0.113.2", limit=240, window_seconds=60)
+    assert len(limiter) == 51
+    clock[0] += 400
+    limiter.hit("mut:203.0.113.3", limit=240, window_seconds=60)
+    assert len(limiter) == 1
+
+
+def test_unknown_account_costs_one_password_check(client, monkeypatch):
+    """A05: an unknown or inactive account is checked against a dummy hash, like a wrong one."""
+    from app.auth import router as auth_router
+
+    calls = []
+    real_verify = auth_router.verify_password
+
+    def counting(password_hash, password):
+        calls.append(password_hash)
+        return real_verify(password_hash, password)
+
+    monkeypatch.setattr(auth_router, "verify_password", counting)
+    assert _login_attempt(client, email="bestaat-niet@voorbeeld.nl") == 401
+    assert calls == [auth_router.DUMMY_HASH]

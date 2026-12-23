@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     session_days: int = 30
+    # Header that a trusted proxy in front of Lezen fills with the visitor's address, such as
+    # ``cf-connecting-ip`` behind a Cloudflare tunnel. Empty: the first X-Forwarded-For entry.
+    client_ip_header: str = ""
 
     @field_validator("database_url", mode="before")
     @classmethod

@@ -28,6 +28,14 @@ backendvariabele `LOGIN_ALIASES=lezer=lezer@voorbeeld.nl` in via `.env` voor lok
 komma-gescheiden met `alias=e-mailadres` of `alias:e-mailadres`, of als JSON-object.
 De gebruikersnaam en het e-mailadres delen dezelfde limiet voor inlogpogingen.
 
+Inlogpogingen zijn begrensd per adres (20 per 5 minuten), per adres en account (10 per
+5 minuten) en per account over alle adressen samen (100 per uur). Een onbekend of uitgeschakeld
+account doorloopt dezelfde wachtwoordcontrole als een fout wachtwoord. Achter een proxy die het
+bezoekersadres in een eigen kop zet, stel je `CLIENT_IP_HEADER` in (achter een Cloudflare-tunnel
+`CLIENT_IP_HEADER=cf-connecting-ip`); dan telt alleen die kop en niet een door de bezoeker
+meegestuurde `X-Forwarded-For`. Zonder deze variabele geldt het eerste adres uit
+`X-Forwarded-For`. Verlopen tellers worden elke minuut opgeruimd.
+
 ## Kranten kiezen
 
 Ga naar **Instellingen** (of *Meer › Instellingen* op de hoofdpagina).

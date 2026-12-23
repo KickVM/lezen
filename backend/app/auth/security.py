@@ -29,6 +29,10 @@ def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
+# Checked for unknown or inactive accounts, so they take as long as a wrong password.
+DUMMY_HASH = hasher.hash(secrets.token_urlsafe(24))
+
+
 def create_session(db: Session, user: User) -> str:
     settings = get_settings()
     token = secrets.token_urlsafe(32)
