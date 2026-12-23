@@ -101,7 +101,11 @@ in de eigen krantenapp of browser:
 - Mail blijft **alleen-lezen** (IMAP `EXAMINE`): niets wordt gemarkeerd, verplaatst of
   verwijderd. Lezen volgt geen kliklinks in nieuwsbrieven (dan zou de krant een klik
   registreren); een link telt alleen als hij naar de site van de krant wijst of dat adres
-  zichtbaar meedraagt. Persoonlijke parameters in nieuwsbrieflinks worden weggelaten.
+  zichtbaar meedraagt. Klikdiensten op een subdomein van de krant (`email.`, `links.`, `click.`
+  en dergelijke) of met een doorverwijspad (`/r/`, `/c/`, `/ls/click`) tellen nooit; een ander
+  subdomein alleen met een artikelslug in het pad (`article_host` in `reading/newsletters.py`).
+  Een kapotte link slaat alleen die link over. Persoonlijke parameters in nieuwsbrieflinks
+  worden weggelaten.
 - Afbeeldingen in de leesweergave lopen via de Lezen-backend zonder krantenlogins of
   sessiecookies mee te sturen.
 - De lezer toont een kopfoto één keer als dezelfde foto aan het begin van de tekst staat.

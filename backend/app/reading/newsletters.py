@@ -32,6 +32,21 @@ SKIP_LABEL = re.compile(
     re.I,
 )
 SECOND_LEVEL = {"co.uk", "com.au", "co.nz", "org.uk", "ac.uk", "co.za"}
+# Subdomains that newsletter services use for click tracking (email.krant.nl/c/...): following
+# such a link registers a personal click, so it never counts as an article address.
+TRACKING_HOST = re.compile(
+    r"(e|em|email|emails|mail|mailing|mailings|mailer|newsletter|newsletters|nieuwsbrief|"
+    r"nieuwsbrieven|click|clicks|c|l|link|links|lnk|t|tr|track|tracking|trk|go|r|redirect|"
+    r"url|u|mg|sg|ct|cl|o|open)\d*",
+    re.I,
+)
+# Paths of redirect services, also on the newspaper's own host (krant.nl/r/...).
+TRACKING_PATH = re.compile(
+    r"^/(r|c|l|t|ct|ls|wf|e|click|clicks|track|tracking|redirect|redir|out|go|link|links)/",
+    re.I,
+)
+# An article slug: words joined by hyphens (nieuwe-brug-over-het-ij-a12).
+SLUG = re.compile(r"[a-z]+(-[a-z0-9]+){2,}", re.I)
 
 
 def normalize_sender(value):
@@ -57,8 +72,31 @@ def normalize_domain(value):
 
 
 def on_domain(url, domain):
-    host = (urlsplit(url).hostname or "").lower()
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:  # a broken link in the newsletter: skip just this one
+        return False
     return host == domain or host.endswith("." + domain)
+
+
+def article_host(url, domain):
+    """True for an address on the newspaper's site that is not a click-tracking link.
+
+    The site itself (krant.nl, www.krant.nl) counts; another subdomain only when it is not a
+    known tracking name and the path looks like an article slug.
+    """
+    if not on_domain(url, domain):
+        return False
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if TRACKING_PATH.match(parts.path or "/"):
+        return False
+    if host in {domain, "www." + domain, "m." + domain}:
+        return True
+    label = host.split(".", 1)[0]
+    if TRACKING_HOST.fullmatch(label):
+        return False
+    return any(SLUG.fullmatch(segment) for segment in parts.path.split("/"))
 
 
 def sender_matches(address, sender):
@@ -106,14 +144,16 @@ def unwrap(href, domain):
     if not href:
         return None
     if on_domain(href, domain):
-        return href
+        return href if article_host(href, domain) else None
     try:
         values = parse_qsl(urlsplit(href).query, True)
     except ValueError:
         return None
     for _, value in values:
-        value = unquote(value)
-        if value.startswith(("http://", "https://")) and on_domain(value, domain):
+        # parse_qsl already decoded once; decode again only for a doubly encoded address.
+        if not value.startswith(("http://", "https://")):
+            value = unquote(value)
+        if value.startswith(("http://", "https://")) and article_host(value, domain):
             return value
     return None
 
@@ -127,8 +167,11 @@ def links(html, domain, received_at=None):
         pass
     items, seen = [], set()
     for href, label in parser.links:
-        target = unwrap(href, domain)
-        url = article_url(target, keep_query=False) if target else None
+        try:
+            target = unwrap(href, domain)
+            url = article_url(target, keep_query=False) if target else None
+        except ValueError:  # one broken link must not cost the other articles
+            continue
         if not url:
             continue
         path = urlsplit(url).path

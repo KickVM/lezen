@@ -2758,3 +2758,30 @@ def test_removing_a_source_keeps_articles_another_source_brought(client, login, 
     # The remaining source no longer refers to the removed one, and the article stays listed.
     items = client.get(f"/api/reading/articles?view=read&source_id={second['id']}").json()["items"]
     assert [item["url"] for item in items] == [shared]
+
+
+def test_newsletter_links_skip_click_tracking_on_the_newspaper_domain():
+    """Click trackers on the newspaper's own (sub)domain never become articles (no click)."""
+    html = """<html><body>
+    <a href="https://email.krant.example.nl/c/eJyNkM1uwjAQhF8l8rkHzDZgPAVBQX">
+      Gemeente kiest voor nieuwe brug over het IJ</a>
+    <a href="https://links.krant.example.nl/ls/click?upn=abc">
+      Huizenprijzen dalen in alle regio's</a>
+    <a href="https://www.krant.example.nl/r/abcdef0123456789abcdef">
+      Kabinet valt over het asielplan</a>
+    <a href="http://[kapot-adres/">Een kapotte link die niets mag breken hier</a>
+    <a href="https://www.krant.example.nl/nieuws/2026/12/23/storm-legt-treinverkeer-stil-a1">
+      Storm legt treinverkeer in het noorden stil</a>
+    <a href="https://tracker.example.com/x?u=https%253A%252F%252Fwww.krant.example.nl%252Feconomie%252Finflatie-daalt-voor-het-eerst-a2">
+      Inflatie daalt voor het eerst in maanden</a>
+    <a href="https://sport.krant.example.nl/voetbal/bondscoach-kiest-nieuwe-aanvoerder-a3">
+      Bondscoach kiest nieuwe aanvoerder voor het elftal</a>
+    <a href="https://email.krant.example.nl/voetbal/bondscoach-kiest-andere-aanvoerder-a4">
+      Bondscoach kiest andere aanvoerder voor het elftal</a>
+    </body></html>"""
+    assert [item["url"] for item in newsletters.links(html, "example.nl")] == [
+        "https://www.krant.example.nl/nieuws/2026/12/23/storm-legt-treinverkeer-stil-a1",
+        "https://www.krant.example.nl/economie/inflatie-daalt-voor-het-eerst-a2",
+        "https://sport.krant.example.nl/voetbal/bondscoach-kiest-nieuwe-aanvoerder-a3",
+    ]
+    assert not newsletters.on_domain("http://[kapot-adres/", "example.nl")
