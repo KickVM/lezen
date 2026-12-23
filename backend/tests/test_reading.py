@@ -700,7 +700,8 @@ def test_newsletter_source_reads_mail_read_only(client, login, monkeypatch):
             {
                 "id": "imap:INBOX:m1",
                 "sender": {"email": "ochtend@krant.example.nl"},
-                "received_at": "2026-11-23T06:00:00+00:00",
+                # Relative to now: newsletters older than 30 days are skipped.
+                "received_at": (utcnow() - timedelta(hours=2)).isoformat(),
                 "html_body": NEWSLETTER,
             }
         ]
