@@ -566,6 +566,12 @@ Tailscale Serve biedt de frontend op HTTPS-poort 443 binnen je tailnet aan.
      python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer" --password "<wachtwoord>"
    ```
 
+Met `ENVIRONMENT=production` weigert de backend (en de geplande taak) te starten als
+`SECRET_KEY` korter is dan 32 tekens of als `SECRET_KEY`, het databasewachtwoord of
+`READING_ENCRYPTION_KEY` nog een voorbeeldwaarde uit de repository is (`vervang-…`,
+`dev-only-…`; `production_problems` in `core/config.py`). Lezen leidt ook nooit een
+opslagsleutel af van zo'n voorbeeldwaarde.
+
 Maak vóór een update een databaseback-up. Bewaar ook een beveiligde kopie van
 `.env.nas`, met daarin de sleutel die je nodig hebt om opgeslagen gegevens
 te ontsleutelen. Bewaar de back-up buiten de repository.

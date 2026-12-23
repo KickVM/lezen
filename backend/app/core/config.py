@@ -7,6 +7,10 @@ from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+# Placeholders from the code, docker-compose.yml and the .env examples ("vervang-door-...").
+EXAMPLE_MARKERS = ("vervang-", "change-me", "dev-only")
 
 
 def normalize_database_url(url: str) -> str:
@@ -83,6 +87,43 @@ class Settings(BaseSettings):
         return aliases
 
 
+def is_example(value: str) -> bool:
+    """True for a placeholder secret from the examples (never a real key)."""
+    folded = (value or "").strip().lower()
+    return any(marker in folded for marker in EXAMPLE_MARKERS)
+
+
+def production_problems(settings: Settings) -> list[str]:
+    """Why a production setup is unsafe: example secrets or a malformed storage key."""
+    if settings.environment != "production":
+        return []
+    problems = []
+    secret = settings.secret_key.get_secret_value()
+    if len(secret) < 32 or is_example(secret):
+        problems.append("SECRET_KEY is te kort of een voorbeeldwaarde.")
+    try:
+        password = make_url(settings.database_url).password or ""
+    except Exception:  # noqa: BLE001  (an unreadable URL fails later with its own error)
+        password = ""
+    if is_example(password):
+        problems.append("Het databasewachtwoord is een voorbeeldwaarde.")
+    dedicated = settings.reading_encryption_key.get_secret_value()
+    if dedicated and is_example(dedicated):
+        problems.append("READING_ENCRYPTION_KEY is een voorbeeldwaarde.")
+    return problems
+
+
+def checked(settings: Settings) -> Settings:
+    """Refuse to start in production with placeholder secrets.
+
+    They would protect sessions and stored logins with a value that is public in the repository.
+    """
+    problems = production_problems(settings)
+    if problems:
+        raise RuntimeError("Onveilige productieconfiguratie: " + " ".join(problems))
+    return settings
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return checked(Settings())

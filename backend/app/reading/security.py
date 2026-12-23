@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy.engine import make_url
 
-from app.core.config import get_settings
+from app.core.config import get_settings, is_example
 
 
 class SealError(Exception):
@@ -40,7 +40,9 @@ def key(source=None):
         "database": make_url(settings.database_url).password or "",
     }
     for label, material in materials.items():
-        if (source is None or source == label) and len(material) >= 32:
+        # A placeholder from the examples is public: never derive a storage key from it.
+        usable = len(material) >= 32 and not is_example(material)
+        if (source is None or source == label) and usable:
             derived = HKDF(
                 algorithm=SHA256(), length=32, salt=None, info=b"lezen:reading:storage:v1"
             ).derive(material.encode())
