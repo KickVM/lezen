@@ -84,7 +84,9 @@ test("Teletekst is in elk thema een zwart scherm met de klassieke teletekstkleur
   assert.doesNotMatch(themes, /--tt-/);
   assert.match(css, /@font-face\s*\{[^}]*"Bedstead"[^}]*\/fonts\/bedstead\.woff2/);
   // De Teletekst-stijlen gebruiken alleen tokens, geen vaste kleuren, en schalen 40 kolommen naar de breedte.
-  const teletext = reading.slice(reading.indexOf("/*\n * Teletekst-weergave"));
+  const start = reading.search(/\/\*\r?\n \* Teletekst-weergave/);
+  assert.ok(start >= 0, "reading.css bevat het blok Teletekst-weergave");
+  const teletext = reading.slice(start);
   assert.doesNotMatch(teletext, /#[0-9a-fA-F]{3,6}\b/);
   assert.match(teletext, /min-height:\s*var\(--tap\)/);
   assert.match(teletext, /100cqi \/ 40/);
