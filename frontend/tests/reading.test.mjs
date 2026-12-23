@@ -14,6 +14,7 @@ import {
   parseTerms,
   topicPreferences,
   preferredTarget,
+  nextStory,
   appLabel,
   articleCover,
   choiceSections,
@@ -476,6 +477,29 @@ test("preferredTarget: zonder leesbare krant opent de directe link in de eigen a
     sources: [vkSource, { ...vkSource, article_id: "f1", name: "FT", url: "https://www.ft.com/a" }],
   });
   assert.deepEqual(target, { mode: "external", url: vkSource.url, sourceName: "de Volkskrant" });
+});
+
+test("nextStory: het eerstvolgende verhaal dat in Lezen opent", () => {
+  const a = { ...story, id: "a", story_key: "k-a", opens_externally: false, sources: [] };
+  const sameCluster = { ...story, id: "a2", story_key: "k-a", opens_externally: false, sources: [] };
+  const external = {
+    ...story, id: "v1", story_key: "k-v", source_name: "de Volkskrant", url: vkSource.url,
+    opens_externally: true, sources: [vkSource],
+  };
+  const viaOther = {
+    ...story, id: "v2", story_key: "k-w", source_name: "de Volkskrant", url: vkSource.url,
+    opens_externally: true, sources: [vkSource, nosSource],
+  };
+  const b = { ...story, id: "b", story_key: "k-b", source_name: "NOS", opens_externally: false, sources: [] };
+  const items = [a, sameCluster, external, viaOther, b];
+  // Zelfde cluster en alleen-extern slaan we over; een andere leesbare krant telt wel.
+  assert.deepEqual(nextStory(items, "a"), { story: viaOther, articleId: "n1", sourceName: "NOS" });
+  assert.deepEqual(nextStory(items, "v2"), { story: b, articleId: "b", sourceName: "NOS" });
+  // Aan het eind van de lijst, onbekend of zonder huidig verhaal: geen volgende.
+  assert.equal(nextStory(items, "b"), null);
+  assert.equal(nextStory(items, "onbekend"), null);
+  assert.equal(nextStory(items, null), null);
+  assert.equal(nextStory([a, external], "a"), null);
 });
 
 test("appLabel: korte naam van de krant voor de knop", () => {

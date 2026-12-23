@@ -794,6 +794,47 @@
   margin: 0;
   pointer-events: none;
 }
+/* "Volgende" onderaan de lezer: het eerstvolgende verhaal uit de lijst. */
+.reading-next {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.reading-next-link {
+  display: grid;
+  gap: 0.2rem;
+  width: 100%;
+  min-height: var(--tap);
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.reading-next-link:hover {
+  background: var(--surface-hover);
+}
+.reading-next-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.reading-next-title {
+  font-family: var(--font-serif);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.reading-next-source {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
 .reading-article-content .reading-meta {
   gap: 0.35rem 0.8rem;
 }

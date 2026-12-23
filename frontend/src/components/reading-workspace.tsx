@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
+  ArrowRight,
   BookmarkCheck,
   BookmarkPlus,
   Check,
@@ -42,6 +43,7 @@ import {
   liveblogLayout,
   mergeFetchedBody,
   liveTime,
+  nextStory,
   otherSourceCount,
   preferredTarget,
   reachedArticleEnd,
@@ -62,6 +64,7 @@ import {
   type FeedbackDirection,
   type FeedbackUndo,
   type LiveUpdate,
+  type NextStory,
   type ReadingArticle,
   type ReadingSource,
   type ReadingView,
@@ -170,7 +173,13 @@ export function ReadingWorkspace() {
     const link = ids
       .map((id) => document.getElementById(`story-${id}`)?.querySelector<HTMLElement>(".story-link"))
       .find(Boolean);
-    (link ?? pageRef.current)?.focus({ preventScroll: true });
+    const target = link ?? pageRef.current;
+    target?.focus({ preventScroll: true });
+    // Na "Volgende" kan het laatst gelezen verhaal buiten beeld staan: schuif het dan in beeld.
+    const rect = link?.getBoundingClientRect();
+    if (link && rect && (rect.bottom < 0 || rect.top > window.innerHeight)) {
+      link.scrollIntoView({ block: "center" });
+    }
   }, [readerId, sportDismissals]);
   useScrollMemory("lezen", !loading);
   useEffect(() => {
@@ -783,6 +792,8 @@ export function ReadingWorkspace() {
           key={readerId}
           id={readerId}
           close={closeReader}
+          next={view === "teletext" ? null : nextStory(items, readerStoryId.current)}
+          openNext={(target) => openReader(target.story, target.articleId)}
           error={error}
           onAction={act}
           sport={sportAction(view)}
@@ -1123,6 +1134,8 @@ function StoryCard({
 function ArticleReader({
   id,
   close,
+  next,
+  openNext,
   error,
   onAction,
   onFeedback,
@@ -1131,6 +1144,9 @@ function ArticleReader({
 }: {
   id: string;
   close: (action?: "read" | "save") => void;
+  /** Het volgende verhaal uit de lijst dat in Lezen opent; null aan het eind van de lijst. */
+  next: NextStory | null;
+  openNext: (target: NextStory) => void;
   error: string;
   onAction: (story: Story, action: StoryAction, undo?: StoryAction) => Promise<Story | undefined>;
   onFeedback: (story: Story, direction: FeedbackDirection, choice: FeedbackChoice) => Promise<void>;
@@ -1231,10 +1247,9 @@ function ArticleReader({
     };
   }, [ready]);
 
-  function handleClose() {
-    if (closingRef.current) return;
-    closingRef.current = true;
-    if (
+  /** Uitgelezen (onderaan, tekst getoond) en nog niet gelezen: dan telt verlaten als gelezen. */
+  function finishedReading() {
+    return Boolean(
       article && !changing &&
       shouldAutoMarkRead({
         loaded: true,
@@ -1243,13 +1258,26 @@ function ArticleReader({
         reachedEnd: reachedBottomRef.current,
         manualUnread: manualUnreadRef.current,
         liveblog: article.liveblog,
-      })
-    ) {
+      }),
+    );
+  }
+
+  function handleClose() {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    if (article && finishedReading()) {
       void onAction(article, "read", "unread");
       close("read");
       return;
     }
     close();
+  }
+
+  function goNext(target: NextStory) {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    if (article && finishedReading()) void onAction(article, "read", "unread");
+    openNext(target);
   }
 
   async function fetchText() {
@@ -1390,6 +1418,17 @@ function ArticleReader({
               )}
               {ready && !openApp && <div ref={endRef} className="reading-article-end" aria-hidden="true" />}
             </div>
+            {next && (
+              <nav className="reading-next" aria-label="Volgend artikel">
+                <button type="button" className="reading-next-link" onClick={() => goNext(next)}>
+                  <span className="reading-next-label">
+                    Volgende <ArrowRight size={15} aria-hidden="true" />
+                  </span>
+                  <span className="reading-next-title">{next.story.title}</span>
+                  <span className="reading-next-source">{next.sourceName}</span>
+                </button>
+              </nav>
+            )}
           </>
         )}
       </div>

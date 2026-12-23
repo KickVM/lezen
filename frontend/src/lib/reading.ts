@@ -485,6 +485,30 @@ export function shouldAutoMarkRead(state: {
   );
 }
 
+/** Het volgende verhaal uit de lijst dat in Lezen zelf opent ("Volgende" onderaan de lezer). */
+export type NextStory<T = Story> = { story: T; articleId: string; sourceName: string };
+
+/**
+ * Het eerstvolgende verhaal na `currentId` in de getoonde lijst dat in de lezer opent. Verhalen die
+ * alleen in de app of browser van de krant openen, en verhalen uit hetzelfde cluster, slaan we over.
+ * Staat het huidige verhaal niet (meer) in de lijst, dan is er geen volgende.
+ */
+export function nextStory<
+  T extends Pick<Story, "id" | "story_key" | "url" | "source_name" | "opens_externally" | "sources">,
+>(items: T[], currentId: string | null): NextStory<T> | null {
+  if (!currentId) return null;
+  const index = items.findIndex((story) => story.id === currentId);
+  if (index < 0) return null;
+  const currentKey = items[index].story_key;
+  for (const story of items.slice(index + 1)) {
+    if (story.story_key === currentKey) continue;
+    const target = preferredTarget(story);
+    if (target.mode === "reader")
+      return { story, articleId: target.articleId, sourceName: target.sourceName };
+  }
+  return null;
+}
+
 /** Zoveel liveblogupdates zijn direct zichtbaar; "Oudere updates tonen" toont er telkens meer. */
 export const LIVE_VISIBLE = 5;
 export const LIVE_STEP = 10;

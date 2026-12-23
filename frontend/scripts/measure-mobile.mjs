@@ -532,6 +532,76 @@ for (const theme of ["light", "dark"]) {
 }
 assert.ok(await page.locator("#widget .mailbox-list li").count() === 1);
 assert.ok(await page.getByRole("button", { name: "Script kopiëren" }).isEnabled());
+
+// "Volgende" onderaan de lezer: uitgelezen artikel wordt gelezen, het volgende opent en bij
+// sluiten staat de focus op dat volgende verhaal. Eigen context, los van de stappen hierboven.
+result.next = {};
+for (const theme of ["light", "dark"]) {
+  const nextContext = await browser.newContext({
+    ...devices["iPhone 13"], locale: "nl-NL", timezoneId: "Europe/Amsterdam", serviceWorkers: "block",
+    colorScheme: theme,
+  });
+  await nextContext.addCookies([{ name: "lezen_session", value: "meting", url: BASE }]);
+  const tab = await nextContext.newPage();
+  tab.setDefaultTimeout(10_000);
+  const states = [];
+  tab.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/state")) {
+      states.push(`${req.url().split("/").at(-2)}:${JSON.parse(req.postData() ?? "{}").action}`);
+    }
+  });
+  await tab.goto(`${BASE}/?tab=latest`, { waitUntil: "networkidle" });
+  const links = tab.locator(".reading-list .story-link");
+  await links.first().waitFor();
+  const titles = (await links.allTextContents()).map((title) => title.trim());
+  // Een gewoon artikel (een liveblog wordt bewust niet automatisch gelezen).
+  const start = tab.locator(".reading-list > li").filter({ hasNotText: "Liveblog" }).locator(".story-link").first();
+  const firstId = await start.evaluate((link) => link.closest("[id^='story-']").id.slice(6));
+  const startTitle = (await start.textContent()).trim();
+  await start.click();
+  const dialog = tab.locator(".reading-article-dialog");
+  const nextLink = dialog.locator(".reading-next-link");
+  await nextLink.waitFor();
+  const nextTitle = (await nextLink.locator(".reading-next-title").textContent()).trim();
+  await dialog.evaluate(async (element) => {
+    const scrolled = new Promise((resolve) => element.addEventListener("scroll", resolve, { once: true }));
+    element.scrollTop = element.scrollHeight;
+    await scrolled;
+  });
+  await tab.waitForTimeout(300);
+  const metrics = await nextLink.evaluate((button) => {
+    const dialog = button.closest("dialog");
+    dialog.scrollTop = dialog.scrollHeight;
+    const rect = button.getBoundingClientRect();
+    const footer = dialog.querySelector("footer").getBoundingClientRect();
+    return {
+      height: rect.height, right: rect.right, width: innerWidth, coveredByFooter: rect.bottom - footer.top,
+      overflowX: document.documentElement.scrollWidth - innerWidth,
+      background: getComputedStyle(button).backgroundColor, color: getComputedStyle(button).color,
+    };
+  });
+  await tab.screenshot({ path: `${OUT}/volgende-${theme}.png` });
+  await nextLink.click();
+  await tab.waitForFunction(
+    (title) => document.querySelector(".reading-article-dialog > header h2")?.textContent?.trim() === title,
+    nextTitle,
+  );
+  await tab.waitForTimeout(300);
+  await dialog.locator("footer").getByRole("button", { name: "Terug" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await tab.waitForTimeout(400);
+  const focus = await tab.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 80) ?? null);
+  result.next[theme] = { ...metrics, nextTitle, focus, states };
+  await nextContext.close();
+  if (titles.indexOf(nextTitle) <= titles.indexOf(startTitle)) {
+    failures.push(`volgende ${theme}: ${nextTitle} staat niet verderop in de lijst`);
+  }
+  if (metrics.height < 44) failures.push(`volgende ${theme}: knop ${metrics.height}px hoog`);
+  if (metrics.coveredByFooter > 0) failures.push(`volgende ${theme}: knop valt onder de voetbalk`);
+  if (metrics.overflowX > 0 || metrics.right > metrics.width) failures.push(`volgende ${theme}: overloop`);
+  if (!states.includes(`${firstId}:read`)) failures.push(`volgende ${theme}: uitgelezen artikel niet gelezen (${states})`);
+  if (focus !== nextTitle) failures.push(`volgende ${theme}: focus op ${focus}, niet op ${nextTitle}`);
+}
 await page.emulateMedia({ colorScheme: "light" });
 // Headless WebKit crasht bij het wijzigen van de viewport op een ver gescrolde pagina.
 await page.evaluate(() => window.scrollTo(0, 0));

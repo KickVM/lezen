@@ -300,6 +300,14 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   de intro of een externe link), dan wordt er niets automatisch gemarkeerd; per ongeluk openen en weer wegklikken markeert niets. Alle sluitroutes (Terug, ×, Escape,
   buiten klikken) doen hetzelfde. Zet je het artikel zelf terug op ongelezen, dan blijft het ongelezen.
   Artikelen die alleen in de eigen app of browser van de krant openen, worden niet automatisch gemarkeerd.
+- **Volgende**: onderaan de lezer staat het eerstvolgende verhaal uit de lijst waaruit je het
+  artikel opende (titel en krant). Zo lees je door zonder terug naar de lijst. Verhalen uit hetzelfde
+  cluster en verhalen die alleen in de app of browser van de krant openen, slaat Lezen over (`nextStory`
+  in `lib/reading.ts`). Was het artikel uitgelezen, dan telt *Volgende* als sluiten en wordt het
+  gelezen, met dezelfde regels als hierboven (een liveblog niet). Sluit je daarna de lezer, dan staat
+  de focus op het laatst geopende verhaal, dat zo nodig in beeld schuift. Aan het eind van de
+  geladen lijst, in Teletekst en bij een artikel dat niet in de lijst staat (bijvoorbeeld via de
+  widget) is er geen *Volgende*.
 - **Per krant** toont korte knoppen (*FD*, *FT*, *FTM*, *Volkskrant*, *NOS*, *AD*, …); alle
   ingeschakelde secties van één krant staan onder één knop. Onder de balk staat de volledige
   naam (*Het Financieele Dagblad*, *de Volkskrant*) en, bij kranten met meer secties, een
@@ -449,6 +457,10 @@ updates met de nieuwste bovenaan, *Lees verder* en *Oudere updates tonen* (44 px
 dat sluiten onderaan het liveblog niet als gelezen markeert.
 De proef voor *Altijd tonen* controleert het menu-item (44 px), Ongedaan maken en de schakelaar in
 Instellingen (44 px hoog, geen overloop).
+De proef voor *Volgende* (eigen context, licht en donker) opent een gewoon artikel in Nieuwste,
+scrolt naar onderen, controleert de knop (44 px, niet onder de voetbalk, geen overloop), gaat door
+naar het volgende artikel, controleert dat het eerste als gelezen is gemarkeerd en dat na sluiten
+de focus op het volgende verhaal staat.
 De widgetproef opent `/?artikel=<id>` (de lezer gaat open en het adres wordt opgeschoond) en
 controleert de sectie *Widget op beginscherm* in licht en donker: geen overloop, aanraakdoelen van
 44 px en invoer van 16 px.
