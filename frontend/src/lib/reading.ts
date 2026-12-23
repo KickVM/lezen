@@ -424,6 +424,18 @@ export const SCROLL_SLACK = 24;
 /** Leestijd (ms) voordat een kort artikel zonder scrollen als uitgelezen telt. */
 export const SHORT_READ_MS = 1500;
 
+/** Zo lang (ms) op de achtergrond voordat Lezen de lijst bij terugkeer stil bijwerkt. */
+export const RETURN_RELOAD_MS = 10 * 60_000;
+
+/**
+ * Lijst bijwerken bij terugkeer naar de app? Alleen als Lezen lang genoeg op de achtergrond
+ * stond (een iPhone houdt een beginschermapp uren in het geheugen met een oude lijst), niet bij
+ * kort wisselen van app.
+ */
+export function reloadOnReturn(hiddenAt: number | null, now: number): boolean {
+  return hiddenAt !== null && now - hiddenAt >= RETURN_RELOAD_MS;
+}
+
 export interface ScrollMetrics {
   scrollTop: number;
   clientHeight: number;

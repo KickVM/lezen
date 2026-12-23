@@ -26,6 +26,8 @@ import {
   isScrollable,
   reachedArticleEnd,
   shouldAutoMarkRead,
+  RETURN_RELOAD_MS,
+  reloadOnReturn,
   LIVE_VISIBLE,
   liveblogLayout,
   liveTime,
@@ -645,4 +647,13 @@ test("een liveblog wordt bij sluiten nooit automatisch als gelezen gemarkeerd", 
   const base = { loaded: true, textAvailable: true, read: false, reachedEnd: true, manualUnread: false };
   assert.equal(shouldAutoMarkRead({ ...base, liveblog: true }), false);
   assert.equal(shouldAutoMarkRead({ ...base, liveblog: false }), true);
+});
+
+test("reloadOnReturn werkt de lijst alleen bij na lang genoeg op de achtergrond", () => {
+  const now = 1_000_000_000;
+  assert.equal(reloadOnReturn(null, now), false);
+  assert.equal(reloadOnReturn(now - 60_000, now), false);
+  assert.equal(reloadOnReturn(now - RETURN_RELOAD_MS + 1, now), false);
+  assert.equal(reloadOnReturn(now - RETURN_RELOAD_MS, now), true);
+  assert.equal(reloadOnReturn(now - 3 * 60 * 60_000, now), true);
 });

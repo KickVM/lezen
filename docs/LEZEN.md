@@ -112,6 +112,10 @@ in de eigen krantenapp of browser:
   minuten niet is opgehaald. Laat de taak elk half uur draaien voor verse koppen.
 - **Nu verversen** op de pagina haalt alle bronnen direct op (niet vaker dan eens per 20
   seconden).
+- **Terug in de app**: stond Lezen minstens tien minuten op de achtergrond (bijvoorbeeld de
+  beginschermapp op de iPhone), dan werkt Lezen bij terugkeer de lijst stil bij met wat de
+  geplande taak inmiddels heeft opgehaald (`reloadOnReturn` in `lib/reading.ts`). De
+  scrollpositie en een open artikel blijven staan; de bronnen worden niet opnieuw opgehaald.
 - De geplande taak vult de top 30 van **Voor jou** en bewaarde artikelen aan met volledige
   tekst (maximaal 60 artikelen per run en maximaal 6 per domein). Open een artikel, kies
   **Later lezen** of gebruik **Volledige tekst ophalen** om tussendoor tekst op te halen.

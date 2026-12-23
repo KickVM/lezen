@@ -43,6 +43,7 @@ import {
   otherSourceCount,
   preferredTarget,
   reachedArticleEnd,
+  reloadOnReturn,
   resolveChoice,
   shouldAutoMarkRead,
   hasArticleText,
@@ -217,6 +218,21 @@ export function ReadingWorkspace() {
       controller.abort();
     };
   }, [view, sourceKey, listAddress, reload]);
+
+  // Terug in de app na een tijd op de achtergrond: werk de lijst stil bij.
+  useEffect(() => {
+    let hiddenAt: number | null = null;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      if (reloadOnReturn(hiddenAt, Date.now())) setReload((r) => r + 1);
+      hiddenAt = null;
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   // Typing searches after a short pause; the address keeps the search.
   useEffect(() => {
