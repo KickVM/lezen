@@ -312,6 +312,13 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   (`lezen-tekstgrootte`, `lezen-letter`) en een klein script in `<head>` zet hem vóór de eerste
   render als `data-reader-size`/`data-reader-font` op `<html>` (`lib/reader-prefs.ts`,
   `components/reader-settings.tsx`), zodat de tekst niet verspringt.
+- **Sneltoetsen** op een computer of tablet met toetsenbord (`lib/shortcuts.ts`; overzicht via
+  *Sneltoetsen* naast *Bijgewerkt* of met `?`): `j`/`k` volgend/vorig artikel, `o` of Enter openen,
+  `s` Later lezen aan/uit, `m` Gelezen aan/uit (met de gewone melding en *Ongedaan maken*; verdwijnt
+  het artikel uit de lijst, dan gaat de focus naar het volgende), `/` zoeken, `r` Nu verversen en
+  `1`-`7` de weergaven Voor jou t/m Teletekst. Letters tellen niet tijdens typen in een veld, met
+  Ctrl/Cmd/Alt erbij (browsersneltoetsen blijven werken), in een open venster of lezer, en niet in
+  Teletekst, dat eigen cijfer- en pijltoetsen heeft. Op de telefoon is de knop verborgen.
 - Licht, donker en systeemthema; bruikbaar op desktop en telefoon, volledig met het
   toetsenbord te bedienen en installeerbaar als PWA (de service worker cached geen `/api/`-antwoorden).
 

@@ -77,6 +77,7 @@ import { Dialog } from "./ui/dialog";
 import { TeletextView } from "./teletext-view";
 import { HEADER_SLOT_ID } from "@/lib/navigation";
 import { ARTICLE_PARAM, articleParam, withoutArticleParam } from "@/lib/widget";
+import { SHORTCUT_HELP, moveIndex, shortcutCommand, type ShortcutCommand } from "@/lib/shortcuts";
 
 const PAGE = 30;
 const TOAST_MS = 3000;
@@ -152,6 +153,7 @@ export function ReadingWorkspace() {
     [refreshing, setRefreshing] = useState(false),
     [readerId, setReaderId] = useState<string | null>(deepLink),
     [searchOpen, setSearchOpen] = useState(false),
+    [helpOpen, setHelpOpen] = useState(false),
     [reload, setReload] = useState(0);
   const [sportDismissals, setSportDismissals] = useState({ scope: "", keys: new Set<string>() });
   const searchRef = useRef<HTMLInputElement>(null);
@@ -472,6 +474,79 @@ export function ReadingWorkspace() {
 
   const showSearch = searchOpen || Boolean(search);
   const noSources = data ? !data.has_sources : !sources.length && !loading;
+
+  /** Sneltoetsen (lib/shortcuts.ts): j/k, o, s, m, /, r, 1-7 en ?. Niet in Teletekst of een venster. */
+  function runShortcut(command: ShortcutCommand) {
+    const links = [...document.querySelectorAll<HTMLElement>(".reading-list > li .story-link")];
+    const current = links.findIndex((link) => link.closest("li")?.contains(document.activeElement));
+    const focusAt = (index: number) => {
+      const link = links[index];
+      if (!link) return;
+      link.focus({ preventScroll: true });
+      link.closest("li")?.scrollIntoView({ block: "nearest" });
+    };
+    switch (command.type) {
+      case "next":
+      case "previous":
+        focusAt(moveIndex(current, links.length, command.type === "next" ? 1 : -1));
+        return;
+      case "open":
+        links[current]?.click();
+        return;
+      case "save":
+      case "read": {
+        const story = current >= 0 ? items[current] : undefined;
+        if (!story) return;
+        const on = command.type === "save" ? story.saved : story.read;
+        const action: StoryAction = command.type === "save" ? (on ? "unsave" : "save") : (on ? "unread" : "read");
+        const undo: StoryAction = command.type === "save" ? (on ? "save" : "unsave") : (on ? "read" : "unread");
+        // Verdwijnt het artikel uit de lijst, dan gaat de focus naar het volgende (of vorige).
+        const nearby = [story.id, items[current + 1]?.id, items[current - 1]?.id].filter(Boolean);
+        void act(story, action, undo);
+        setTimeout(() => {
+          const link = nearby
+            .map((id) => document.getElementById(`story-${id}`)?.querySelector<HTMLElement>(".story-link"))
+            .find(Boolean);
+          link?.focus({ preventScroll: true });
+          link?.closest("li")?.scrollIntoView({ block: "nearest" });
+        }, 0);
+        return;
+      }
+      case "search":
+        setSearchOpen(true);
+        setTimeout(() => searchRef.current?.focus(), 0);
+        return;
+      case "refresh":
+        if (!refreshing && !noSources) void refresh();
+        return;
+      case "help":
+        setHelpOpen(true);
+        return;
+      case "view":
+        set("tab", command.view);
+        setNotice(null);
+        return;
+    }
+  }
+  const shortcutRef = useRef(runShortcut);
+  useEffect(() => {
+    shortcutRef.current = runShortcut;
+  });
+  const shortcutsActive = view !== "teletext" && readerId === null && !helpOpen;
+  useEffect(() => {
+    if (!shortcutsActive) return;
+    const onKey = (event: KeyboardEvent) => {
+      // Een ander venster (zoals het bronkeuzemenu) houdt zijn eigen toetsen.
+      if (document.querySelector("dialog[open]")) return;
+      const command = shortcutCommand(event, event.target);
+      if (!command) return;
+      event.preventDefault();
+      shortcutRef.current(command);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shortcutsActive]);
+
   return (
     <>
       <PageHeader
@@ -567,6 +642,10 @@ export function ReadingWorkspace() {
             {data?.updated_at && (
               <span className="muted reading-updated">Bijgewerkt {ago(data.updated_at)}</span>
             )}
+            <button type="button" className="reading-link-button reading-shortcuts-button"
+              aria-keyshortcuts="?" onClick={() => setHelpOpen(true)}>
+              Sneltoetsen
+            </button>
           </div>
         )}
         {view === "sources" && choices.length > 0 && selection && (
@@ -678,6 +757,23 @@ export function ReadingWorkspace() {
           </p>
         )}
       </div>
+      {helpOpen && (
+        <Dialog title="Sneltoetsen" close={() => setHelpOpen(false)} className="reading-shortcuts-dialog">
+          <p className="muted">Op een computer of tablet met toetsenbord, niet tijdens het typen in een veld.</p>
+          <table className="reading-shortcuts">
+            <tbody>
+              {SHORTCUT_HELP.map(({ keys, label }) => (
+                <tr key={label}>
+                  <th scope="row">
+                    {keys.map((key) => (key === "–" ? <span key={key}> – </span> : <kbd key={key}>{key}</kbd>))}
+                  </th>
+                  <td>{label}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Dialog>
+      )}
       {readerId && (
         <ArticleReader
           key={readerId}
