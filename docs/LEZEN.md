@@ -121,6 +121,12 @@ in de eigen krantenapp of browser:
 
 - De geplande taak (`python -m app.cli run-jobs`) haalt elke bron op die langer dan 25
   minuten niet is opgehaald. Laat de taak elk half uur draaien voor verse koppen.
+- Per bron houdt een lease van vijf minuten de geplande taak en **Nu verversen** uit elkaars
+  vaarwater. Het einde van de lease is ook de identiteit van de ronde (`job.py`): een ronde slaat
+  alleen op zolang de bron nog haar eigen lease draagt en aan staat. Een trage ronde overschrijft
+  zo nooit de cursor of ETag van een nieuwere; een bron die tijdens het ophalen is gepauzeerd
+  bewaart niets van die ronde. Een gecorrigeerd nieuwsbriefdomein zet site, cursor en lease
+  terug, zodat de bron meteen opnieuw wordt opgehaald.
 - **Nu verversen** op de pagina haalt alle bronnen direct op (niet vaker dan eens per 20
   seconden).
 - **Terug in de app**: stond Lezen minstens tien minuten op de achtergrond (bijvoorbeeld de

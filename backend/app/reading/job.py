@@ -2,7 +2,9 @@
 
 Per source a short lease keeps the scheduled job and the button from fetching at the same
 time. Network requests run without a database lock (feeds in parallel); results are saved
-afterwards, one source at a time.
+afterwards, one source at a time. The lease end of a claim also identifies it: a round only
+saves while the source still carries its own lease and is still switched on, so a round that
+took longer than the lease can never overwrite the cursor, ETag or lease of a newer round.
 """
 
 import json
@@ -38,10 +40,13 @@ def claim(db, source_id, now):
     if row is None or not row.enabled or (row.lease_until and aware(row.lease_until) > now):
         db.rollback()
         return None
-    row.lease_until = now + LEASE
+    # Unique per round (microseconds): two claims of the same source never share a lease end.
+    lease = utcnow() + LEASE
+    row.lease_until = lease
     row.last_fetch_at = now
     job = SimpleNamespace(
         id=row.id,
+        lease=lease,
         user_id=row.user_id,
         kind=row.kind,
         url=row.feed_url,
@@ -105,12 +110,22 @@ def gather(job, download):
         return [], "invalid", job.etag, job.modified, job.cursor
 
 
+def owns_lease(row, job) -> bool:
+    return row.lease_until is not None and aware(row.lease_until) == aware(job.lease)
+
+
 def save(db, job, result, now, recents):
     items, error, etag, modified, cursor = result
     row = db.scalar(select(ReadingSource).where(ReadingSource.id == job.id).with_for_update())
-    if row is None:
+    if row is None or not owns_lease(row, job):
+        # Deleted, or a newer round took over after our lease ran out: leave its state alone.
         db.rollback()
-        return 0, error
+        return 0, None
+    if not row.enabled:
+        # Paused while fetching: keep nothing from this round, only release the lease.
+        row.lease_until = None
+        db.commit()
+        return 0, None
     created = 0
     if not error:
         recent = recents.get(row.user_id) or Recent(db, row.user_id, now)

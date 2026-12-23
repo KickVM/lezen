@@ -347,9 +347,18 @@ def update_source(
         row.always_show = body.always_show
     if body.link_domain is not None and row.kind == "newsletter":
         try:
-            row.link_domain = newsletters.normalize_domain(body.link_domain)
+            domain = newsletters.normalize_domain(body.link_domain)
         except ValueError:
             raise HTTPException(422, "Vul een domein in, zoals nrc.nl.") from None
+        if domain != row.link_domain:
+            # A corrected domain starts over: the site follows it, newsletters that were skipped
+            # under the old domain are read again (articles are de-duplicated), the source is due
+            # right away, and a running round loses its claim so it cannot restore the old cursor.
+            row.link_domain = domain
+            row.site_url = f"https://{domain}"
+            row.cursor = {}
+            row.lease_until = None
+            row.last_fetch_at = None
     row.version += 1
     audit(db, user.id, "reading.source_updated", row.id)
     commit(db)
