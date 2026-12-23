@@ -362,6 +362,8 @@ def remove_source(
     row = owned(db, ReadingSource, source_id, user.id, lock=True)
     if row.version != version:
         raise HTTPException(409, CHANGED)
+    detach_source(db, user.id, row.id)
+    db.flush()  # the promoted articles must have their new source before the delete
     db.execute(
         delete(ReadingArticle).where(
             ReadingArticle.user_id == user.id,
@@ -381,6 +383,39 @@ def remove_source(
                 audit(db, user.id, "reading.login_removed", login.id)
                 db.delete(login)
     commit(db)
+
+
+def detach_source(db, user_id, source_id):
+    """Before a source goes: keep articles that another source also brought.
+
+    An address that two feeds deliver is one row with a main source and the others in ``also``.
+    The first remaining source in ``also`` becomes the main source, so the article (with its
+    read state) stays; the removed source disappears from every ``also`` list.
+    """
+    remaining = {
+        row.id: row.name
+        for row in db.scalars(
+            select(ReadingSource).where(
+                ReadingSource.user_id == user_id, ReadingSource.id != source_id
+            )
+        )
+    }
+    rows = db.scalars(
+        select(ReadingArticle).where(
+            ReadingArticle.user_id == user_id, source_matches(db, source_id)
+        )
+    ).all()
+    for article in rows:
+        others = [
+            other for other in article.also or []
+            if other.get("source_id") != source_id and other.get("source_id") in remaining
+        ]
+        if article.source_id == source_id and others:
+            heir = others.pop(0)
+            article.source_id = heir["source_id"]
+            article.source_name = remaining[heir["source_id"]][:120]
+        if others != (article.also or []):
+            article.also = others
 
 
 def source_publisher(row):

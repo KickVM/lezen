@@ -3,7 +3,7 @@
 import hashlib
 from datetime import UTC, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.reading.models import ReadingArticle
@@ -97,6 +97,10 @@ def store_items(db, source, items, now, recent=None):
         section = source.section or (categories[0] if categories else "") or section_from_url(url)
         tokens = title_tokens(item["title"])
         story = recent.story(tokens, published) or digest
+        # Joining a story you already read (or hid) keeps it read (or hidden).
+        read_at, hidden_at = (
+            story_state(db, source.user_id, story) if story != digest else (None, None)
+        )
         article = ReadingArticle(
             user_id=source.user_id,
             source_id=source.id,
@@ -115,6 +119,8 @@ def store_items(db, source, items, now, recent=None):
             story_key=story,
             published_at=published,
             fetched_at=now,
+            read_at=read_at,
+            hidden_at=hidden_at,
             version=1,
         )
         try:
@@ -126,6 +132,24 @@ def store_items(db, source, items, now, recent=None):
         recent.add(story, tokens, published)
         created += 1
     return created
+
+
+def story_state(db, user_id, story_key):
+    """Read and hidden state that a new article inherits from its story.
+
+    A story is read once any of its articles is read, and hidden when all are hidden (as in the
+    lists). Without this a story you already read came back as unread in Voor jou as soon as
+    another newspaper brought it.
+    """
+    read_at, hidden_count, total, hidden_at = db.execute(
+        select(
+            func.max(ReadingArticle.read_at),
+            func.count(ReadingArticle.hidden_at),
+            func.count(),
+            func.max(ReadingArticle.hidden_at),
+        ).where(ReadingArticle.user_id == user_id, ReadingArticle.story_key == story_key)
+    ).one()
+    return read_at, (hidden_at if total and hidden_count == total else None)
 
 
 def cleanup(db, now):

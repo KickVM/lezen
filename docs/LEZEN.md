@@ -128,8 +128,14 @@ in de eigen krantenapp of browser:
 - **Dubbel**: hetzelfde adres (zonder `utm_`- en andere trackingparameters, met of zonder
   `www.`) wordt één artikel. Verhalen over hetzelfde nieuws bij verschillende kranten worden
   op titel herkend en als één verhaal met meerdere bronnen getoond.
+- Brengt een andere krant later een verhaal dat je al gelezen (of verborgen) hebt, dan krijgt
+  het nieuwe artikel die status meteen mee (`story_state` in `reading/store.py`). Zo komt een
+  gelezen verhaal niet terug in Voor jou.
 - Artikelen en hun tekst worden na **30 dagen** opgeruimd. Artikelen bij **Later lezen**
   blijven staan, ook als je de bron verwijdert.
+- Verwijder je een bron, dan blijven artikelen staan die ook een andere bron bracht (hetzelfde
+  adres in twee feeds): die andere bron wordt de hoofdbron, met behoud van gelezen en bewaard
+  (`detach_source` in `reading/router.py`).
 
 ## Voor jou: waarom staat iets bovenaan?
 

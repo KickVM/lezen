@@ -2676,3 +2676,85 @@ def test_ordinary_article_never_asks_for_a_refresh(client, login):
         article_id = row.id
     detail = client.get(f"/api/reading/articles/{article_id}").json()
     assert detail["liveblog"] is False and detail["body"]["refresh"] is False
+
+
+def test_new_article_in_a_read_story_stays_read():
+    """A story you read does not come back in Voor jou when another newspaper brings it later."""
+    now = utcnow()
+    with SessionLocal() as db:
+        nos = ReadingSource(
+            user_id=OWNER, kind="feed", name="NOS Nieuws", feed_url="https://nos.example/rss",
+            site_url="https://nos.example", identity_hash="state-nos", cursor={},
+        )
+        krant = ReadingSource(
+            user_id=OWNER, kind="feed", name="Krant", feed_url="https://krant.example/rss",
+            site_url="https://krant.example", identity_hash="state-krant", cursor={},
+        )
+        db.add_all([nos, krant])
+        db.flush()
+        title = "Kabinet presenteert plan voor goedkopere kinderopvang in 2027"
+        store_items(db, nos, [{
+            "url": "https://nos.example/artikel/1", "title": title,
+            "published_at": now - timedelta(hours=2),
+        }], now)
+        db.flush()
+        first = db.scalar(select(ReadingArticle).where(ReadingArticle.source_id == nos.id))
+        read_at = now - timedelta(hours=1)
+        first.read_at = read_at
+        db.flush()
+        store_items(db, krant, [
+            {"url": "https://krant.example/a/2", "title": title, "published_at": now},
+            {"url": "https://krant.example/a/3",
+             "title": "Storm legt treinverkeer in het noorden stil", "published_at": now},
+        ], now)
+        db.flush()
+        same = db.scalar(select(ReadingArticle).where(ReadingArticle.url.endswith("/a/2")))
+        other = db.scalar(select(ReadingArticle).where(ReadingArticle.url.endswith("/a/3")))
+        assert same.story_key == first.story_key
+        assert aware(same.read_at) == aware(read_at)
+        assert same.hidden_at is None
+        assert other.read_at is None and other.hidden_at is None
+
+
+def test_removing_a_source_keeps_articles_another_source_brought(client, login, monkeypatch):
+    login()
+    nos = add(client, "nos")
+    binnenland = add(client, "nos-binnenland")
+    shared = "https://nos.nl/artikel/999101-gedeeld"
+    own = "https://nos.nl/artikel/999102-alleen-nos"
+    pages = {
+        catalog.BY_KEY["nos"]["feed_url"]: rss("NOS Nieuws", [
+            {"title": "Gedeeld bericht over de nieuwe dijkversterking", "url": shared,
+             "date": now_rfc(0.5)},
+            {"title": "Alleen in het algemene nieuws van vandaag", "url": own, "date": now_rfc(1)},
+        ]),
+        catalog.BY_KEY["nos-binnenland"]["feed_url"]: rss("NOS Binnenland", [
+            {"title": "Gedeeld bericht over de nieuwe dijkversterking", "url": shared,
+             "date": now_rfc(0.5)},
+        ]),
+    }
+    monkeypatch.setattr(
+        net, "download",
+        lambda url, **kwargs: net.Page(url, pages[url], "application/rss+xml", None, None),
+    )
+    assert client.post("/api/reading/refresh", headers=ORIGIN).status_code == 200
+    with SessionLocal() as db:
+        row = db.scalar(select(ReadingArticle).where(ReadingArticle.url == shared))
+        main, second = (nos, binnenland) if row.source_id == nos["id"] else (binnenland, nos)
+        assert row.also == [{"source_id": second["id"], "name": second["name"]}]
+        row.read_at = utcnow()
+        db.commit()
+    removed = client.delete(
+        f"/api/reading/sources/{main['id']}?version={main['version']}", headers=ORIGIN
+    )
+    assert removed.status_code == 204, removed.text
+    with SessionLocal() as db:
+        kept = db.scalar(select(ReadingArticle).where(ReadingArticle.url == shared))
+        assert kept is not None and kept.read_at is not None
+        assert kept.source_id == second["id"] and kept.source_name == second["name"]
+        assert kept.also == []
+        if main is nos:
+            assert db.scalar(select(ReadingArticle).where(ReadingArticle.url == own)) is None
+    # The remaining source no longer refers to the removed one, and the article stays listed.
+    items = client.get(f"/api/reading/articles?view=read&source_id={second['id']}").json()["items"]
+    assert [item["url"] for item in items] == [shared]
