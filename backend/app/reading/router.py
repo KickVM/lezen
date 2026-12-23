@@ -1316,11 +1316,10 @@ def change_states(
     """
     user_id = user.id
     ids = list(dict.fromkeys(str(item) for item in body.ids))
+    # Story keys first without a lock, then every member in one fixed order (as in story()):
+    # locking the given rows first could wait crosswise with a single action on the same story.
     rows = db.scalars(
-        select(ReadingArticle)
-        .where(ReadingArticle.user_id == user_id, ReadingArticle.id.in_(ids))
-        .order_by(ReadingArticle.id)
-        .with_for_update()
+        select(ReadingArticle).where(ReadingArticle.user_id == user_id, ReadingArticle.id.in_(ids))
     ).all()
     keys = sorted({row.story_key for row in rows})
     members = {}
@@ -1329,6 +1328,7 @@ def change_states(
         .where(ReadingArticle.user_id == user_id, ReadingArticle.story_key.in_(keys))
         .order_by(ReadingArticle.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     ):
         members.setdefault(member.story_key, []).append(member)
     now = utcnow()
@@ -1336,7 +1336,8 @@ def change_states(
     changed = [
         article_id
         for article_id in ids
-        if article_id in by_id and apply(members[by_id[article_id].story_key], body.action, now)
+        if article_id in by_id
+        and apply(members.get(by_id[article_id].story_key, []), body.action, now)
     ]
     if changed:
         audit(db, user_id, f"reading.articles_{body.action}_all")
