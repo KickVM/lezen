@@ -2164,21 +2164,20 @@ def insert_links(db, key, title, entries, hours=1):
     """One story with one article per (name, url, values); returns the rows."""
     rows = []
     for name, url, values in entries:
-        row = ReadingArticle(
-            user_id=OWNER,
-            source_name=name,
-            url=url,
-            url_hash=url,
-            title=title,
-            summary=f"Korte intro bij {title}.",
-            story_key=key,
-            position=10,
-            published_at=utcnow() - timedelta(hours=hours),
-            topics=[],
-            also=[],
-            version=1,
-            **values,
-        )
+        row = ReadingArticle(**{
+            "user_id": OWNER,
+            "source_name": name,
+            "url": url,
+            "url_hash": url,
+            "title": title,
+            "summary": f"Korte intro bij {title}.",
+            "story_key": key,
+            "position": 10,
+            "published_at": utcnow() - timedelta(hours=hours),
+            "topics": [],
+            "also": [],
+            "version": 1,
+        } | values)
         db.add(row)
         rows.append(row)
     db.commit()
@@ -2586,8 +2585,12 @@ def test_liveblog_flag_and_separate_source_in_the_article_list(client, login):
     login()
     with SessionLocal() as db:
         nos_source = insert_source(db, "NOS")
+        # Het liveblog is ouder: Nieuwste toont het nieuwste artikel van een verhaal. Zonder
+        # expliciete tijd waren beide tijden op Windows soms gelijk en besliste de id.
         insert_links(db, "storm", "Storm trekt over het land", [
-            ("NOS", LIVE_NOS, {"source_id": nos_source}),
+            ("NOS", LIVE_NOS, {
+                "source_id": nos_source, "published_at": utcnow() - timedelta(hours=1, minutes=5),
+            }),
             ("NOS", NOS, {"source_id": nos_source}),
         ])
         insert_links(db, "alleen-live", "LIVE | Verkiezingsavond in het land", [
