@@ -15,6 +15,7 @@ import {
   Pin,
   RefreshCw,
   Search,
+  Share2,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
@@ -46,6 +47,7 @@ import {
   reloadOnReturn,
   resolveChoice,
   shouldAutoMarkRead,
+  shareMethod,
   hasArticleText,
   SHORT_READ_MS,
   shortTime,
@@ -63,6 +65,7 @@ import {
   type ReadingSource,
   type ReadingView,
   type ScrollMetrics,
+  type ShareMethod,
   type SourcesOverview,
   type Story,
   type StoryAction,
@@ -1246,6 +1249,7 @@ function ArticleReader({
                   <ExternalLink size={15} aria-hidden /> Openen op de site
                 </a>
               )}
+              <ShareButton title={article.title} url={article.url} />
               {article.body.can_fetch && (
                 <button type="button" className="desk-secondary" disabled={fetching}
                   onClick={() => void fetchText()}>
@@ -1289,6 +1293,51 @@ function ArticleReader({
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** Delen via het deelmenu van het toestel (iPhone), of de link van de krant kopiëren. */
+function ShareButton({ title, url }: { title: string; url: string }) {
+  const [method, setMethod] = useState<ShareMethod | null>(null);
+  const [status, setStatus] = useState<"" | "copied" | "failed">("");
+  useEffect(() => setMethod(shareMethod(navigator)), []);
+  useEffect(() => {
+    if (!status) return;
+    const timer = setTimeout(() => setStatus(""), TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [status]);
+  if (!method) return null;
+
+  async function share() {
+    try {
+      if (method === "share") {
+        await navigator.share({ title, url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        setStatus("copied");
+      }
+    } catch (e) {
+      // Sluiten van het deelmenu is geen fout.
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      setStatus("failed");
+    }
+  }
+
+  const label = status === "copied"
+    ? "Link gekopieerd"
+    : status === "failed"
+      ? "Delen lukte niet"
+      : method === "share" ? "Delen" : "Link kopiëren";
+  return (
+    <>
+      <button type="button" className="desk-secondary" onClick={() => void share()}>
+        {status === "copied" ? <Check size={15} aria-hidden="true" /> : <Share2 size={15} aria-hidden="true" />}
+        <span className="reading-action-label">{label}</span>
+      </button>
+      <span className="sr-only" role="status">
+        {status === "copied" ? "Link gekopieerd" : status === "failed" ? "Delen lukte niet" : ""}
+      </span>
+    </>
   );
 }
 

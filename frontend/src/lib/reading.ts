@@ -945,3 +945,15 @@ export function briefParagraphs(brief: string | null | undefined, perParagraph =
     paragraphs.push(sentences.slice(i, i + perParagraph).join(" "));
   return paragraphs;
 }
+
+/** Hoe de lezer een artikel deelt: het deelmenu van het toestel, anders de link kopiëren. */
+export type ShareMethod = "share" | "copy";
+
+export function shareMethod(
+  nav: { share?: unknown; clipboard?: { writeText?: unknown } } | undefined,
+): ShareMethod | null {
+  if (!nav) return null;
+  if (typeof nav.share === "function") return "share";
+  if (typeof nav.clipboard?.writeText === "function") return "copy";
+  return null;
+}

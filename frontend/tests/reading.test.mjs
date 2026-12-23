@@ -28,6 +28,7 @@ import {
   shouldAutoMarkRead,
   RETURN_RELOAD_MS,
   reloadOnReturn,
+  shareMethod,
   LIVE_VISIBLE,
   liveblogLayout,
   liveTime,
@@ -656,4 +657,14 @@ test("reloadOnReturn werkt de lijst alleen bij na lang genoeg op de achtergrond"
   assert.equal(reloadOnReturn(now - RETURN_RELOAD_MS + 1, now), false);
   assert.equal(reloadOnReturn(now - RETURN_RELOAD_MS, now), true);
   assert.equal(reloadOnReturn(now - 3 * 60 * 60_000, now), true);
+});
+
+test("shareMethod kiest het deelmenu, anders kopiëren, anders niets", () => {
+  const share = () => undefined;
+  const writeText = () => undefined;
+  assert.equal(shareMethod({ share, clipboard: { writeText } }), "share");
+  assert.equal(shareMethod({ clipboard: { writeText } }), "copy");
+  assert.equal(shareMethod({ share: "nee" }), null);
+  assert.equal(shareMethod({}), null);
+  assert.equal(shareMethod(undefined), null);
 });
