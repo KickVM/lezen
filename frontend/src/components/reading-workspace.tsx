@@ -47,6 +47,7 @@ import {
   otherSourceCount,
   preferredTarget,
   reachedArticleEnd,
+  readingProgress,
   reloadOnReturn,
   resolveChoice,
   shouldAutoMarkRead,
@@ -1158,6 +1159,7 @@ function ArticleReader({
   const [changing, setChanging] = useState(false);
   const [problem, setProblem] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
+  const progressRef = useRef<HTMLDivElement>(null);
   const reachedBottomRef = useRef(false);
   const manualUnreadRef = useRef(false);
   const closingRef = useRef(false);
@@ -1168,6 +1170,39 @@ function ArticleReader({
   useEffect(() => {
     onActionRef.current = onAction;
   });
+
+  // Leesvoortgang: de balk onder de kop volgt het scrollen, zonder opnieuw te renderen.
+  useEffect(() => {
+    const bar = progressRef.current;
+    const scroller = bar?.closest("dialog");
+    if (!bar || !scroller) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const progress = readingProgress({
+        scrollTop: scroller.scrollTop,
+        clientHeight: scroller.clientHeight,
+        scrollHeight: scroller.scrollHeight,
+      });
+      bar.style.transform = `scaleX(${progress})`;
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    scroller.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    // Meer tekst (volledige tekst opgehaald, oudere liveblogupdates) verandert de verhouding.
+    const body = scroller.querySelector(".invoice-dialog-body");
+    const observer = typeof ResizeObserver === "undefined" || !body ? undefined : new ResizeObserver(schedule);
+    if (body) observer?.observe(body);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      observer?.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1318,6 +1353,7 @@ function ArticleReader({
       title={article?.title ?? "Artikel lezen"}
       close={handleClose}
       className="reading-article-dialog"
+      headerExtra={<div ref={progressRef} className="reading-progress" aria-hidden="true" />}
       footer={
         <div className="reading-article-bar">
           <button type="button" className="desk-secondary reading-back" onClick={handleClose}>

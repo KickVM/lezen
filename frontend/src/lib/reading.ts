@@ -447,6 +447,13 @@ export function isScrollable(metrics: ScrollMetrics): boolean {
   return metrics.scrollHeight > metrics.clientHeight + SCROLL_SLACK;
 }
 
+/** Leesvoortgang (0-1) voor de balk onder de kop van de lezer; 0 als het artikel in beeld past. */
+export function readingProgress(metrics: ScrollMetrics): number {
+  if (!isScrollable(metrics)) return 0;
+  const range = metrics.scrollHeight - metrics.clientHeight;
+  return Math.min(1, Math.max(0, metrics.scrollTop / range));
+}
+
 /** De lezer is onderaan een scrollbaar artikel gekomen. */
 export function reachedArticleEnd(metrics: ScrollMetrics): boolean {
   return (

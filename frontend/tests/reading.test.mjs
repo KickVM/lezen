@@ -26,6 +26,7 @@ import {
   staysInView,
   isScrollable,
   reachedArticleEnd,
+  readingProgress,
   shouldAutoMarkRead,
   RETURN_RELOAD_MS,
   reloadOnReturn,
@@ -691,4 +692,14 @@ test("shareMethod kiest het deelmenu, anders kopiëren, anders niets", () => {
   assert.equal(shareMethod({ share: "nee" }), null);
   assert.equal(shareMethod({}), null);
   assert.equal(shareMethod(undefined), null);
+});
+
+test("readingProgress: verhouding van het scrollen, 0 als alles in beeld past", () => {
+  assert.equal(readingProgress({ scrollTop: 0, clientHeight: 800, scrollHeight: 2800 }), 0);
+  assert.equal(readingProgress({ scrollTop: 1000, clientHeight: 800, scrollHeight: 2800 }), 0.5);
+  assert.equal(readingProgress({ scrollTop: 2000, clientHeight: 800, scrollHeight: 2800 }), 1);
+  // iOS laat even voorbij het eind veren; de balk blijft binnen 0-1.
+  assert.equal(readingProgress({ scrollTop: 2100, clientHeight: 800, scrollHeight: 2800 }), 1);
+  assert.equal(readingProgress({ scrollTop: -40, clientHeight: 800, scrollHeight: 2800 }), 0);
+  assert.equal(readingProgress({ scrollTop: 0, clientHeight: 800, scrollHeight: 805 }), 0);
 });

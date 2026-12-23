@@ -13,6 +13,7 @@ export function Dialog({
   busy = false,
   className = "",
   footer,
+  headerExtra,
   children,
 }: {
   title: string;
@@ -22,6 +23,8 @@ export function Dialog({
   className?: string;
   /** Vaste balk onderaan (op de telefoon bereikbaar met de duim), bijvoorbeeld een terugknop. */
   footer?: ReactNode;
+  /** Extra inhoud onderaan de vaste kop, bijvoorbeeld een voortgangsbalk. */
+  headerExtra?: ReactNode;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -57,6 +60,7 @@ export function Dialog({
         <button type="button" className="icon-button" aria-label="Sluiten" disabled={busy} onClick={close}>
           <X size={18} aria-hidden="true" />
         </button>
+        {headerExtra}
       </header>
       <div className="invoice-dialog-body">{children}</div>
       {footer && <footer className="invoice-dialog-footer">{footer}</footer>}

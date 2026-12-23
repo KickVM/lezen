@@ -326,6 +326,11 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   Sport en Per krant naar **Gelezen**. Later lezen houdt bewaarde artikelen tot je ze
   eruit haalt; Teletekst houdt gelezen koppen (gedimd), zodat de paginanummers 102–116 stabiel blijven.
   De teller daalt direct mee en *Ongedaan maken* zet het artikel terug.
+- **Leesvoortgang**: een dunne balk in de themakleur op de onderrand van de kop van de lezer
+  laat zien hoe ver je in het artikel bent (`readingProgress` in `lib/reading.ts`). Past het
+  artikel in het scherm, dan blijft de balk leeg. Hij volgt ook meer tekst (volledige tekst
+  opgehaald, oudere liveblogupdates) en beweegt zonder animatie bij *Beweging beperken*. Alleen
+  visueel (`aria-hidden`); schermlezers lezen de tekst zelf.
 - **Automatisch gelezen**: sluit je een artikel nadat je onderaan bent gekomen (scrollen tot het
   onzichtbare eindpunt in beeld is, op iOS Safari met een scrollcontrole als vangnet), dan markeert Lezen
   het als gelezen en verschijnt *Gelezen* met *Ongedaan maken*. Past een kort artikel al in
@@ -485,6 +490,8 @@ kaarten in de eerste viewport, de positie van de ondernavigatie bij 0, 25, 50, 7
 de zes navigatielabels en hun aanraakdoelen, en de Teletekst-weergave (40 kolommen, zwart,
 aanraakdoelen, springen naar 104 en pijl rechts). De lezerproef controleert direct sluiten,
 terugkerende focus, de acties en de compacte melding met Ongedaan maken in licht en donker.
+De voortgangsproef (eigen context, licht en donker) controleert dat de balk leeg begint, halverwege
+de helft en onderaan vol is, en op de onderrand van de kop staat.
 De sportproef controleert de aanraakdoelen, het direct verdwijnen van de kaart en Ongedaan maken.
 De liveblogproef controleert het label *Liveblog* in de metaregel (zelfde kleur als de tijd), vijf
 updates met de nieuwste bovenaan, *Lees verder* en *Oudere updates tonen* (44 px), geen overloop en

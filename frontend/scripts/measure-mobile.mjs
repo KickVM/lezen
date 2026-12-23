@@ -494,6 +494,49 @@ assert.ok(!liveStates.includes("read"), "een liveblog wordt niet automatisch gel
 await liveCard.waitFor();
 await page.unroute("**/api/reading/articles/*/state");
 
+// Leesvoortgang: de balk onder de kop van de lezer volgt het scrollen (eigen context).
+result.progress = {};
+for (const theme of ["light", "dark"]) {
+  const progressContext = await browser.newContext({
+    ...devices["iPhone 13"], locale: "nl-NL", timezoneId: "Europe/Amsterdam", serviceWorkers: "block",
+    colorScheme: theme,
+  });
+  await progressContext.addCookies([{ name: "lezen_session", value: "meting", url: BASE }]);
+  const tab = await progressContext.newPage();
+  tab.setDefaultTimeout(10_000);
+  await tab.goto(`${BASE}/?tab=latest`, { waitUntil: "networkidle" });
+  await tab.locator(".reading-list > li").filter({ hasNotText: "Liveblog" }).locator(".story-link").first().click();
+  const dialog = tab.locator(".reading-article-dialog");
+  await dialog.locator(".reading-article-text p").first().waitFor();
+  const measure = () => dialog.evaluate((element) => {
+    const bar = element.querySelector(".reading-progress");
+    const header = element.querySelector(":scope > header").getBoundingClientRect();
+    const rect = bar.getBoundingClientRect();
+    return {
+      fraction: Math.round((rect.width / header.width) * 100) / 100,
+      atHeaderBottom: Math.abs(rect.bottom - header.bottom) <= 1,
+      visibleTop: rect.top >= 0,
+      color: getComputedStyle(bar).backgroundColor,
+    };
+  });
+  const scrollTo = (share) => dialog.evaluate(async (element, part) => {
+    element.scrollTop = (element.scrollHeight - element.clientHeight) * part;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }, share);
+  const start = await measure();
+  await scrollTo(0.5);
+  const middle = await measure();
+  await scrollTo(1);
+  const end = await measure();
+  await tab.screenshot({ path: `${OUT}/voortgang-${theme}.png` });
+  result.progress[theme] = { start, middle, end };
+  await progressContext.close();
+  if (start.fraction !== 0) failures.push(`voortgang ${theme}: begint op ${start.fraction}`);
+  if (Math.abs(middle.fraction - 0.5) > 0.05) failures.push(`voortgang ${theme}: halverwege ${middle.fraction}`);
+  if (end.fraction < 0.99) failures.push(`voortgang ${theme}: onderaan ${end.fraction}`);
+  if (!end.atHeaderBottom || !end.visibleTop) failures.push(`voortgang ${theme}: balk niet onder de kop`);
+}
+
 // Widget op beginscherm: deep link uit de widget en de sectie in Instellingen.
 result.widget = {};
 const deepId = "00000000-0000-4000-8000-000000000003";
