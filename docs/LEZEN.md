@@ -106,6 +106,11 @@ in de eigen krantenapp of browser:
   subdomein alleen met een artikelslug in het pad (`article_host` in `reading/newsletters.py`).
   Een kapotte link slaat alleen die link over. Persoonlijke parameters in nieuwsbrieflinks
   worden weggelaten.
+- Lezen verbindt met de mailserver via het IP-adres dat bij de controle openbaar bleek (en
+  controleert het adres na het verbinden opnieuw); het certificaat wordt gecontroleerd op de
+  servernaam. Een server op poort 143 zonder STARTTLS wordt geweigerd, nooit platte tekst.
+  Per nieuwsbrief haalt Lezen hooguit de eerste 3 MB op, ook als er grote bijlagen in zitten.
+  Een afzender met letters met accenten kan de mailserver niet zoeken; gebruik dan het domein.
 - Afbeeldingen in de leesweergave lopen via de Lezen-backend zonder krantenlogins of
   sessiecookies mee te sturen.
 - De lezer toont een kopfoto één keer als dezelfde foto aan het begin van de tekst staat.

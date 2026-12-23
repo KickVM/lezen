@@ -79,6 +79,10 @@ ERRORS = {
     "permission": "De mailserver geeft geen toegang tot deze mailbox.",
     "configuration": "De versleutelingssleutel ontbreekt op de server.",
     "unreadable": "Het opgeslagen mailwachtwoord kan niet worden ontsleuteld.",
+    "sender": (
+        "De mailserver kan niet zoeken op een afzender met letters met accenten. "
+        "Gebruik het domein, zoals @krant.nl."
+    ),
     "cursor": "De ophaalpositie was ongeldig en is hersteld.",
 }
 MAX_SOURCES = 100

@@ -1,13 +1,16 @@
 """Read-only IMAP client for fetching newspaper newsletters safely.
 
 Every IMAP host is verified to resolve exclusively to public IP addresses (same SSRF
-protection as feed downloads). Connections use EXAMINE (strictly read-only): messages are
-never marked as read, moved or deleted.
+protection as feed downloads). The connection then goes to that checked IP address, never to
+a fresh DNS lookup (no DNS rebinding), while TLS still verifies the certificate against the host
+name. Connections use EXAMINE (strictly read-only): messages are never marked as read, moved
+or deleted, and each message is fetched only up to MAX_MESSAGE_BYTES (BODY.PEEK[]<0.n>).
 """
 
 import imaplib
 import ipaddress
 import re
+import socket
 import ssl
 from datetime import UTC, datetime, timedelta
 from email import message_from_bytes
@@ -35,6 +38,7 @@ IMAP_ERRORS = {
         "Het opgeslagen mailwachtwoord kan niet worden ontsleuteld. Koppel de mailbox opnieuw."
     ),
     "missing": "De gekoppelde mailbox bestaat niet meer.",
+    "sender": "De mailserver kan niet zoeken op een afzender met letters met accenten.",
 }
 
 
@@ -48,7 +52,8 @@ def explain(code: str | None) -> str | None:
     return IMAP_ERRORS.get(code, "Verbinden met de mailbox is mislukt.") if code else None
 
 
-def check_imap_host(host: str, port: int = 993) -> str:
+def resolve_imap_host(host: str, port: int = 993) -> tuple[str, str]:
+    """The cleaned host name and one checked public IP address to connect to."""
     cleaned = (host or "").strip().rstrip(".").lower()
     if not cleaned or len(cleaned) > 253:
         raise MailError("address")
@@ -73,23 +78,70 @@ def check_imap_host(host: str, port: int = 993) -> str:
         raise MailError(exc.code) from None
     if not addresses or not all(net.public_ip(addr) for addr in addresses):
         raise MailError("private")
-    return cleaned
+    address = min(addresses, key=lambda value: (ipaddress.ip_address(value).version, value))
+    return cleaned, address
+
+
+def check_imap_host(host: str, port: int = 993) -> str:
+    return resolve_imap_host(host, port)[0]
+
+
+def pinned_socket(address: str, port: int, timeout) -> socket.socket:
+    """A TCP connection to an already checked IP; the peer is checked again after connecting."""
+    sock = socket.create_connection((address, port), timeout)
+    try:
+        peer = sock.getpeername()[0]
+    except OSError:
+        peer = None
+    if not peer or not net.public_ip(peer):
+        sock.close()
+        raise MailError("private")
+    return sock
+
+
+class PinnedIMAP4(imaplib.IMAP4):
+    """IMAP (STARTTLS) to a checked IP; ``host`` stays the name for TLS verification."""
+
+    def __init__(self, host: str, port: int, address: str, timeout=None):
+        self.lezen_address = address
+        super().__init__(host, port, timeout=timeout)
+
+    def _create_socket(self, timeout):
+        return pinned_socket(self.lezen_address, self.port, timeout)
+
+
+class PinnedIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801  (mirrors imaplib.IMAP4_SSL)
+    """IMAP over TLS to a checked IP, with SNI and certificate check on the host name."""
+
+    def __init__(self, host: str, port: int, address: str, ssl_context=None, timeout=None):
+        self.lezen_address = address
+        super().__init__(host, port, ssl_context=ssl_context, timeout=timeout)
+
+    def _create_socket(self, timeout):
+        sock = pinned_socket(self.lezen_address, self.port, timeout)
+        return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
 
 
 def _connect(host: str, port: int, username: str, password: str, folder: str, use_ssl: bool):
-    checked_host = check_imap_host(host, port)
+    checked_host, address = resolve_imap_host(host, port)
     context = ssl.create_default_context()
+    conn = None
     try:
         if use_ssl:
-            conn = imaplib.IMAP4_SSL(
-                checked_host, port, ssl_context=context, timeout=IMAP_TIMEOUT
+            conn = PinnedIMAP4_SSL(
+                checked_host, port, address, ssl_context=context, timeout=IMAP_TIMEOUT
             )
         else:
-            conn = imaplib.IMAP4(checked_host, port, timeout=IMAP_TIMEOUT)
+            conn = PinnedIMAP4(checked_host, port, address, timeout=IMAP_TIMEOUT)
             conn.starttls(ssl_context=context)
     except TimeoutError:
+        if conn is not None:
+            _safe_logout(conn)
         raise MailError("timeout") from None
-    except OSError:
+    except (OSError, imaplib.IMAP4.error):
+        # Includes TLS errors and a server without STARTTLS: never fall back to plain text.
+        if conn is not None:
+            _safe_logout(conn)
         raise MailError("unavailable") from None
 
     try:
@@ -212,7 +264,8 @@ def fetch_messages(
             uid_str = uid.decode("ascii", errors="ignore")
             if not uid_str:
                 continue
-            f_status, fetched = conn.uid("fetch", uid, "(BODY.PEEK[])")
+            # Partial fetch: a newsletter with large attachments never exceeds the limit.
+            f_status, fetched = conn.uid("fetch", uid, f"(BODY.PEEK[]<0.{MAX_MESSAGE_BYTES}>)")
             if f_status != "OK" or not fetched:
                 continue
             raw_bytes = None
@@ -229,5 +282,8 @@ def fetch_messages(
         raise MailError("timeout") from None
     except (imaplib.IMAP4.error, OSError):
         raise MailError("unavailable") from None
+    except UnicodeError:
+        # IMAP search terms are ASCII; a sender with other characters cannot be searched.
+        raise MailError("sender") from None
     finally:
         _safe_logout(conn)
