@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   READING_VIEWS,
   alwaysShowAction,
+  allReadTargets,
+  ALL_READ_LIMIT,
   TELETEXT_INDEX,
   ago,
   applyAction,
@@ -702,4 +704,22 @@ test("readingProgress: verhouding van het scrollen, 0 als alles in beeld past", 
   assert.equal(readingProgress({ scrollTop: 2100, clientHeight: 800, scrollHeight: 2800 }), 1);
   assert.equal(readingProgress({ scrollTop: -40, clientHeight: 800, scrollHeight: 2800 }), 0);
   assert.equal(readingProgress({ scrollTop: 0, clientHeight: 800, scrollHeight: 805 }), 0);
+
+test("allReadTargets: ongelezen verhalen uit Nieuwste, Sport en Per krant, één artikel per verhaal", () => {
+  const items = [
+    { id: "a", story_key: "k1", read: false, hidden: false },
+    { id: "b", story_key: "k1", read: false, hidden: false },
+    { id: "c", story_key: "k2", read: true, hidden: false },
+    { id: "d", story_key: "k3", read: false, hidden: true },
+    { id: "e", story_key: "k4", read: false, hidden: false },
+  ];
+  for (const view of ["latest", "sport", "sources"]) assert.deepEqual(allReadTargets(items, view, ""), ["a", "e"]);
+  // Niet in Voor jou, Later lezen, Gelezen of Teletekst, en niet tijdens zoeken.
+  for (const view of ["foryou", "saved", "read", "teletext"]) assert.deepEqual(allReadTargets(items, view, ""), []);
+  assert.deepEqual(allReadTargets(items, "latest", "storm"), []);
+  assert.deepEqual(allReadTargets(items, "latest", "  "), ["a", "e"]);
+  // Hooguit evenveel als de server in één keer aanneemt.
+  const many = Array.from({ length: 150 }, (_, i) => ({ id: `x${i}`, story_key: `s${i}`, read: false, hidden: false }));
+  assert.equal(allReadTargets(many, "latest", "").length, ALL_READ_LIMIT);
+  assert.equal(ALL_READ_LIMIT, 100);
 });

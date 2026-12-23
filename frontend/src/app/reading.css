@@ -518,6 +518,9 @@
   align-items: center;
   min-height: 44px;
 }
+.reading-all-read {
+  gap: 0.4rem;
+}
 
 /* Instellingen › Lezen */
 .reading-settings h2 {

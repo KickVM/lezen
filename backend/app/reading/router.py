@@ -651,6 +651,11 @@ class StateChange(InputModel):
     opened_article_id: UUID | None = None
 
 
+class BulkStateChange(InputModel):
+    action: Literal["read", "unread"]
+    ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
 class SportChange(InputModel):
     sport: StrictBool | None
     expected: StrictBool | None = None
@@ -1295,6 +1300,48 @@ def change_state(
     if body.action == "save" and configured() and article.body_status != "full":
         background.add_task(fulltext.fetch_background, user_id, article.id)
     return group_output(members, article, source_names=account_source_names(db, user_id))
+
+
+@router.post("/articles/bulk-state", dependencies=mutations)
+def change_states(
+    body: BulkStateChange,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Alles hierboven gelezen in een lijst, en Ongedaan maken daarvan.
+
+    Markeert de verhalen van de gegeven artikelen als (on)gelezen. Leert bewust niets: een hele
+    lijst wegwerken zegt niets over je interesses. Onbekende of andermans artikelen tellen niet
+    mee. `changed` noemt per veranderd verhaal één gegeven artikel, voor Ongedaan maken.
+    """
+    user_id = user.id
+    ids = list(dict.fromkeys(str(item) for item in body.ids))
+    rows = db.scalars(
+        select(ReadingArticle)
+        .where(ReadingArticle.user_id == user_id, ReadingArticle.id.in_(ids))
+        .order_by(ReadingArticle.id)
+        .with_for_update()
+    ).all()
+    keys = sorted({row.story_key for row in rows})
+    members = {}
+    for member in db.scalars(
+        select(ReadingArticle)
+        .where(ReadingArticle.user_id == user_id, ReadingArticle.story_key.in_(keys))
+        .order_by(ReadingArticle.id)
+        .with_for_update()
+    ):
+        members.setdefault(member.story_key, []).append(member)
+    now = utcnow()
+    by_id = {row.id: row for row in rows}
+    changed = [
+        article_id
+        for article_id in ids
+        if article_id in by_id and apply(members[by_id[article_id].story_key], body.action, now)
+    ]
+    if changed:
+        audit(db, user_id, f"reading.articles_{body.action}_all")
+    commit(db)
+    return {"changed": changed}
 
 
 @router.put("/articles/{article_id}/sport", dependencies=mutations)

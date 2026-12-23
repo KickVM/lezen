@@ -417,6 +417,31 @@ export function staysInView(story: Story, view: ReadingView): boolean {
   return !story.read;
 }
 
+/** Zoveel artikelen markeert "Alles hierboven gelezen" hooguit in één keer (gelijk aan de server). */
+export const ALL_READ_LIMIT = 100;
+
+/**
+ * De artikelen die "Alles hierboven gelezen" markeert: de ongelezen verhalen in de getoonde lijst,
+ * één artikel per verhaal. Alleen in Nieuwste, Sport en Per krant en niet tijdens zoeken; Voor jou,
+ * Later lezen, Gelezen en Teletekst hebben de knop niet.
+ */
+export function allReadTargets(
+  items: Pick<Story, "id" | "story_key" | "read" | "hidden">[],
+  view: ReadingView,
+  query: string,
+): string[] {
+  if (query.trim() || !(view === "latest" || view === "sport" || view === "sources")) return [];
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const story of items) {
+    if (story.read || story.hidden || seen.has(story.story_key)) continue;
+    seen.add(story.story_key);
+    ids.push(story.id);
+    if (ids.length === ALL_READ_LIMIT) break;
+  }
+  return ids;
+}
+
 /** Afstand tot de onderkant (px) waarbinnen een artikel als helemaal uitgelezen telt. */
 export const END_MARGIN = 64;
 /** Speling (px): zo weinig scrollruimte heeft een artikel dat al in het scherm past. */

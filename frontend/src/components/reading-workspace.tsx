@@ -30,6 +30,7 @@ import { useListState, useScrollMemory } from "@/lib/use-list-state";
 import {
   READING_VIEWS,
   alwaysShowAction,
+  allReadTargets,
   ago,
   appLabel,
   articleCover,
@@ -203,6 +204,7 @@ export function ReadingWorkspace() {
     setSportDismissals({ scope: listAddress, keys: new Set() });
   }
   const items = (data?.items ?? []).filter((item) => !sportDismissals.keys.has(item.story_key));
+  const allRead = allReadTargets(items, view, query);
 
   useEffect(() => {
     api<SourcesOverview>("/reading/sources")
@@ -330,6 +332,51 @@ export function ReadingWorkspace() {
     } catch (e) {
       if (action === "open") return; // the article opened anyway
       setData(previous);
+      setError(errorText(e));
+    }
+  }
+
+  /** "Alles hierboven gelezen": de hele getoonde lijst in één keer, met Ongedaan maken. */
+  async function markAllRead(ids: string[]) {
+    if (!data || ids.length === 0) return;
+    setError("");
+    setNotice(null);
+    const previous = data;
+    const keys = new Set(data.items.filter((item) => ids.includes(item.id)).map((item) => item.story_key));
+    setData({
+      ...data,
+      items: data.items.filter((item) => !keys.has(item.story_key)),
+      total: Math.max(0, data.total - data.items.filter((item) => keys.has(item.story_key)).length),
+    });
+    // De knop verdwijnt met de lijst: begin bovenaan de bijgewerkte lijst, met de focus op de pagina.
+    window.scrollTo({ top: 0 });
+    pageRef.current?.focus({ preventScroll: true });
+    try {
+      const { changed } = await api<{ changed: string[] }>(
+        "/reading/articles/bulk-state", send("POST", { action: "read", ids }),
+      );
+      setReload((r) => r + 1);
+      if (changed.length > 0) {
+        setNotice({
+          compact: true,
+          text: `${changed.length} gelezen`,
+          undo: () => void undoAllRead(changed),
+        });
+      }
+    } catch (e) {
+      setData(previous);
+      setError(errorText(e));
+    }
+  }
+
+  async function undoAllRead(ids: string[]) {
+    setError("");
+    setNotice(null);
+    try {
+      await api("/reading/articles/bulk-state", send("POST", { action: "unread", ids }));
+      setNotice({ text: "Weer ongelezen." });
+      setReload((r) => r + 1);
+    } catch (e) {
       setError(errorText(e));
     }
   }
@@ -761,6 +808,14 @@ export function ReadingWorkspace() {
           >
             {more ? "Laden…" : "Meer artikelen"}
           </button>
+        )}
+        {allRead.length > 0 && !loading && (
+          <p className="reading-selection-end">
+            <button type="button" className="desk-secondary reading-all-read"
+              onClick={() => void markAllRead(allRead)}>
+              <Check size={16} aria-hidden="true" /> Alles hierboven gelezen ({allRead.length})
+            </button>
+          </p>
         )}
         {view === "saved" && (
           <p className="reading-selection-end"><Link href="/?tab=read">Naar Gelezen</Link></p>

@@ -2815,3 +2815,85 @@ def test_state_change_through_another_source_makes_old_version_stale(client, log
             select(ReadingArticle).where(ReadingArticle.story_key == jansen["story_key"])
         ).all()
         assert members and all(member.saved_at for member in members)
+
+
+# ---------- Alles hierboven gelezen ----------
+
+
+def bulk(client, action, ids, **extra):
+    return client.post(
+        "/api/reading/articles/bulk-state",
+        json={"action": action, "ids": ids},
+        headers=ORIGIN,
+        **extra,
+    )
+
+
+def latest_titles(client):
+    response = client.get("/api/reading/articles?view=latest")
+    assert response.status_code == 200, response.text
+    return {item["title"] for item in response.json()["items"]}
+
+
+def test_bulk_read_marks_whole_stories_without_learning_and_undoes(client, login):
+    assert bulk(client, "read", ["00000000-0000-4000-8000-000000000001"]).status_code == 401
+    login()
+    with SessionLocal() as db:
+        db.add(
+            User(
+                id="ander",
+                email="ander@voorbeeld.nl",
+                name="Ander",
+                password_hash=hasher.hash("een-ander-wachtwoord"),
+                is_active=True,
+            )
+        )
+        db.commit()
+        storm = insert_story(db, "storm", "Storm in het noorden", sources=("NOS Nieuws", "AD"))
+        brug = insert_story(db, "brug", "Nieuwe brug later klaar", topics=["brug"])
+        oud = insert_story(db, "oud", "Al gelezen nieuws", read_at=utcnow() - timedelta(hours=2))
+        blijft = insert_story(db, "blijft", "Dit blijft ongelezen")
+        vreemd = insert_story(db, "vreemd", "Nieuws van een ander", user_id="ander")
+        ids = [storm[0].id, storm[1].id, brug[0].id, oud[0].id, vreemd[0].id]
+        blijft_id, vreemd_id = blijft[0].id, vreemd[0].id
+    assert latest_titles(client) == {
+        "Storm in het noorden", "Nieuwe brug later klaar", "Dit blijft ongelezen",
+    }
+
+    # Zonder Origin of met een ongeldige actie of lijst: geweigerd.
+    no_origin = client.post(
+        "/api/reading/articles/bulk-state", json={"action": "read", "ids": ids[:1]}
+    )
+    assert no_origin.status_code == 403
+    assert bulk(client, "hide", ids[:1]).status_code == 422
+    assert bulk(client, "read", []).status_code == 422
+    too_many = [f"00000000-0000-4000-8000-{n:012d}" for n in range(101)]
+    assert bulk(client, "read", too_many).status_code == 422
+
+    response = bulk(client, "read", ids)
+    assert response.status_code == 200, response.text
+    changed = response.json()["changed"]
+    # Eén artikel per veranderd verhaal; al gelezen en andermans artikelen tellen niet.
+    assert changed == [storm[0].id, brug[0].id]
+    assert latest_titles(client) == {"Dit blijft ongelezen"}
+    with SessionLocal() as db:
+        rows = {row.id: row for row in db.scalars(select(ReadingArticle))}
+        assert rows[storm[1].id].read_at is not None and rows[brug[0].id].read_at is not None
+        assert rows[blijft_id].read_at is None and rows[vreemd_id].read_at is None
+        # Leert niets: geen voorkeuren uit een hele lijst wegwerken.
+        profile = db.scalar(select(ReadingProfile).where(ReadingProfile.user_id == OWNER))
+        assert profile is None or not profile.weights
+        logged = db.scalars(select(AuditLog).where(AuditLog.user_id == OWNER))
+        actions = [row.action for row in logged]
+        assert actions.count("reading.articles_read_all") == 1
+
+    # Ongedaan maken zet precies die verhalen terug; het al gelezen verhaal blijft gelezen.
+    undo = bulk(client, "unread", changed)
+    assert undo.status_code == 200 and undo.json()["changed"] == changed
+    assert latest_titles(client) == {
+        "Storm in het noorden", "Nieuwe brug later klaar", "Dit blijft ongelezen",
+    }
+    with SessionLocal() as db:
+        assert db.get(ReadingArticle, oud[0].id).read_at is not None
+    # Nogmaals: niets meer te veranderen.
+    assert bulk(client, "unread", changed).json()["changed"] == []

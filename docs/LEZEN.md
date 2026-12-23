@@ -302,6 +302,15 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   verdwijnt meteen uit de huidige lijst. **Ongedaan maken** herstelt de vorige keuze of de
   automatische herkenning. De correctie geldt voor alle bronnen van het verhaal en staat in
   je privacy-export.
+- **Alles hierboven gelezen** staat onderaan Nieuwste, Sport en Per krant (niet tijdens zoeken):
+  één knop markeert alle getoonde ongelezen verhalen als gelezen (hooguit 100 tegelijk, alle
+  bronnen van elk verhaal; `allReadTargets` in `lib/reading.ts`). De lijst vult zich daarna met de
+  volgende ongelezen verhalen en een melding *N gelezen* biedt *Ongedaan maken*, dat precies die
+  verhalen terugzet. Dit leert bewust niets voor Voor jou: een hele lijst wegwerken zegt niets over
+  je interesses. Endpoint `POST /api/reading/articles/bulk-state` met `{action: "read" | "unread",
+  ids}` (1-100 id's, `Origin`-controle en limiet voor wijzigingen; onbekende of andermans artikelen
+  tellen niet mee; antwoord `changed` met per veranderd verhaal één id; auditlog
+  `reading.articles_read_all`/`reading.articles_unread_all`).
 - **Liveblogs** blijven gewoon nieuws: ze tellen mee in Voor jou, Nieuwste en Per krant met de
   normale rangschikking. Lezen herkent een liveblog aan het adres (`/liveblog/`, `/live/`,
   `liveblog-…`, `live-…` of `-live-` in de slug), aan een titel die begint met *LIVE*, *Live |*,
@@ -505,6 +514,10 @@ de focus op het volgende verhaal staat.
 De widgetproef opent `/?artikel=<id>` (de lezer gaat open en het adres wordt opgeschoond) en
 controleert de sectie *Widget op beginscherm* in licht en donker: geen overloop, aanraakdoelen van
 44 px en invoer van 16 px.
+De proef voor *Alles hierboven gelezen* (eigen context, licht en donker) controleert de knop
+(44 px, label met aantal, niet onder de ondernavigatie), de melding, dat de gelezen verhalen uit
+Nieuwste verdwijnen en dat *Ongedaan maken* de lijst herstelt. Elke weergave moet na het laden
+`aria-busy="false"` hebben.
 `frontend/scripts/mock-backend.mjs` is een nagemaakte backend met verzonnen artikelen.
 
 ```bash

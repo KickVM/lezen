@@ -652,6 +652,55 @@ await page.emulateMedia({ colorScheme: "light" });
 // Headless WebKit crasht bij het wijzigen van de viewport op een ver gescrolde pagina.
 await page.evaluate(() => window.scrollTo(0, 0));
 
+// "Alles hierboven gelezen" onderaan Nieuwste, met Ongedaan maken (eigen context).
+result.allRead = {};
+for (const theme of ["light", "dark"]) {
+  const allContext = await browser.newContext({
+    ...devices["iPhone 13"], locale: "nl-NL", timezoneId: "Europe/Amsterdam", serviceWorkers: "block",
+    colorScheme: theme,
+  });
+  await allContext.addCookies([{ name: "lezen_session", value: "meting", url: BASE }]);
+  const tab = await allContext.newPage();
+  tab.setDefaultTimeout(10_000);
+  await tab.goto(`${BASE}/?tab=latest`, { waitUntil: "networkidle" });
+  const links = tab.locator(".reading-list .story-link");
+  await links.first().waitFor();
+  const storyIds = () => tab.locator(".reading-list .story-title").evaluateAll((titles) => titles.map((t) => t.id));
+  const before = await storyIds();
+  const button = tab.locator(".reading-all-read");
+  await button.scrollIntoViewIfNeeded();
+  const metrics = await button.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const nav = document.querySelector(".mobile-nav").getBoundingClientRect();
+    return {
+      label: element.textContent.trim(), height: rect.height, width: rect.width,
+      overflowX: document.documentElement.scrollWidth - innerWidth,
+      clearOfNav: rect.bottom <= nav.top || rect.top >= nav.bottom,
+    };
+  });
+  await tab.screenshot({ path: `${OUT}/alles-gelezen-${theme}.png` });
+  await button.click();
+  const toast = tab.locator('.reading-notice-slot[data-compact="true"] .reading-notice');
+  await toast.waitFor();
+  const toastText = (await toast.textContent()).trim();
+  await tab.waitForLoadState("networkidle");
+  await links.first().waitFor();
+  const after = await storyIds();
+  await toast.getByRole("button", { name: "Ongedaan maken" }).click();
+  await tab.waitForFunction(
+    (first) => document.querySelector(".reading-list .story-title")?.id === first, before[0],
+  );
+  const restored = await storyIds();
+  result.allRead[theme] = { ...metrics, toastText, before: before.length, after: after.length };
+  await allContext.close();
+  if (metrics.label !== `Alles hierboven gelezen (${before.length})`) failures.push(`alles gelezen ${theme}: label ${metrics.label}`);
+  if (metrics.height < 44) failures.push(`alles gelezen ${theme}: knop ${metrics.height}px hoog`);
+  if (metrics.overflowX > 0) failures.push(`alles gelezen ${theme}: overloop`);
+  if (!toastText.startsWith(`${before.length} gelezen`)) failures.push(`alles gelezen ${theme}: melding ${toastText}`);
+  if (after.some((id) => before.includes(id))) failures.push(`alles gelezen ${theme}: gelezen artikelen staan er nog`);
+  if (restored.slice(0, before.length).join("|") !== before.join("|")) failures.push(`alles gelezen ${theme}: Ongedaan maken herstelt de lijst niet`);
+}
+
 result.additionalWidths = [];
 for (const viewport of [{ width: 375, height: 667 }, { width: 360, height: 800 }]) {
   await page.setViewportSize(viewport);

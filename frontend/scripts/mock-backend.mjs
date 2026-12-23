@@ -265,6 +265,19 @@ const server = createServer(async (req, res) => {
     else sportOverrides.set(index, sport);
     return json({ previous });
   }
+  if (url.pathname === "/api/reading/articles/bulk-state" && req.method === "POST") {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { action, ids } = JSON.parse(Buffer.concat(chunks).toString());
+    const changed = ids.filter((id) => {
+      const index = articleIndex(id);
+      const current = story(index, "latest");
+      if (current.read === (action === "read")) return false;
+      itemStates.set(index, { ...itemStates.get(index), read: action === "read", version: current.version + 1 });
+      return true;
+    });
+    return json({ changed });
+  }
   const state = url.pathname.match(/^\/api\/reading\/articles\/([^/]+)\/state$/);
   if (state) {
     const index = articleIndex(state[1]);
