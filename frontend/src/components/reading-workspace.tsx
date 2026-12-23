@@ -559,7 +559,8 @@ export function ReadingWorkspace() {
                 ref={searchRef}
                 type="search"
                 value={search}
-                placeholder="Zoek op titel, krant of sectie"
+                placeholder="Zoek op woord, krant of datum"
+                title='Bijvoorbeeld: "code oranje", storm -voetbal, gisteren, 23 december, vorige week'
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>

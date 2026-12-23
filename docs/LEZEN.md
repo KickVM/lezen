@@ -293,8 +293,18 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   `sectie=<bron-id>`; een oud `bron=<bron-id>` blijft werken. `GET /api/reading/articles`
   accepteert `source_id` één of meerdere keren (alleen eigen bronnen, anders 404). De helper
   `sourceChoices` in `lib/reading.ts` bepaalt de korte en volledige namen.
-- **Zoeken** ondersteunt woorden in titel, intro, krant, sectie of auteur, en een datum of
-  periode (`23-11-2026`, `nov 2026`) op de publicatiedatum.
+- **Zoeken** (`core/search_query.py`) vindt artikelen waarin elk woord voorkomt in titel, intro,
+  krant, sectie of auteur. Daarnaast:
+  - een **zin** tussen aanhalingstekens: `"code oranje"` (de woorden aaneen, in deze volgorde);
+  - **uitsluiten** met een minteken: `storm -voetbal` of `-"code rood"` (artikelen zonder auteur
+    of sectie vallen daardoor niet weg);
+  - één **datum of periode** op de publicatiedatum: `23-12-2026`, `23/12/2026`, `2026-12-23`,
+    `23 december`, `23 dec 2026`, `dec 2026`, `vandaag`, `gisteren`, `eergisteren`, `deze week`,
+    `vorige week` (maandag t/m zondag), `deze maand` en `vorige maand`. Een dag zonder jaar is de
+    meest recente (nooit in de toekomst). Dagen lopen van middernacht tot middernacht in
+    Nederlandse tijd, ook rond de wisseling van zomer- en wintertijd. Zet een datumwoord tussen
+    aanhalingstekens (`"vandaag"`) om op het woord zelf te zoeken.
+  Hoofdletters maken niet uit; hooguit acht woorden en acht uitsluitingen tellen mee.
 - Licht, donker en systeemthema; bruikbaar op desktop en telefoon, volledig met het
   toetsenbord te bedienen en installeerbaar als PWA (de service worker cached geen `/api/`-antwoorden).
 

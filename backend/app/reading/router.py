@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from PIL import Image, UnidentifiedImageError
 from pydantic import EmailStr, Field, SecretStr, StrictBool
-from sqlalchemy import Date, and_, cast, delete, exists, func, or_, select, update
+from sqlalchemy import and_, cast, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
@@ -1064,7 +1064,7 @@ def search_filters(query):
             ReadingArticle.section,
             ReadingArticle.author,
         ],
-        date_column=cast(ReadingArticle.published_at, Date),
+        datetime_column=ReadingArticle.published_at,
     )
 
 
