@@ -7,7 +7,11 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
+    return [
+      { source: "/api/:path*", destination: `${backend}/api/:path*` },
+      // Centrale login via Bonkbox Start: het vaste terugkeeradres is /auth/sso/callback.
+      { source: "/auth/sso/:path*", destination: `${backend}/api/auth/sso/:path*` },
+    ];
   },
   async headers() {
     return [

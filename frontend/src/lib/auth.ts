@@ -48,3 +48,19 @@ export async function requireUser(loginPath = "/inloggen"): Promise<CurrentUser 
   if (session.kind === "anonymous") redirect(loginPath);
   return session.kind === "user" ? session.user : null;
 }
+
+/** Of de inlogpagina de knop voor Bonkbox Start toont (backend ingesteld en Start bereikbaar). */
+export async function ssoAvailable(): Promise<boolean> {
+  try {
+    const response = await fetch(`${backend()}/api/auth/sso/status`, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok) return false;
+    const body = (await response.json()) as { available?: unknown };
+    return body.available === true;
+  } catch {
+    return false;
+  }
+}

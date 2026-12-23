@@ -942,8 +942,14 @@ input[type="radio"] {
 .login-card .form {
   max-width: none;
 }
-.login-card .desk-primary {
+.login-card .desk-primary,
+.login-card .desk-secondary {
   min-height: 44px;
+}
+.login-divider {
+  margin: 0;
+  text-align: center;
+  font-size: var(--fs-sm);
 }
 .password-field {
   position: relative;

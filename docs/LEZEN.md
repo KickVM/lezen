@@ -36,6 +36,40 @@ bezoekersadres in een eigen kop zet, stel je `CLIENT_IP_HEADER` in (achter een C
 meegestuurde `X-Forwarded-For`. Zonder deze variabele geldt het eerste adres uit
 `X-Forwarded-For`. Verlopen tellers worden elke minuut opgeruimd.
 
+## Centrale login (Bonkbox Start)
+
+Naast het eigen formulier kan de inlogpagina een knop **Inloggen met Bonkbox Start** tonen. Eén
+keer inloggen op Start geldt dan ook voor Lezen. Lezen maakt daarna een eigen sessie, net als bij
+het eigen formulier; er is geen gedeelde cookie. Het eigen formulier blijft altijd werken.
+
+- **Verloop**: `/auth/sso/start?next=/pad` (frontend-rewrite naar `/api/auth/sso/start`) zet een
+  ondertekende state-cookie (`__Host-lezen-sso`, 5 minuten, `HttpOnly`, `SameSite=Lax`) en stuurt
+  door naar `<Start>/sso/authorize?app=lezen&state=…`. Start stuurt terug naar het vaste adres
+  `/auth/sso/callback?ticket=…&state=…`.
+- **Controle** (`app/auth/sso.py`, `verify_ticket`): formaat `v1.<payload>.<sig>` en hooguit 2048
+  tekens, HMAC-SHA256 met de eigen sleutel (tijdconstant), `aud` = `lezen`, `state` gelijk aan
+  het adres én de state-cookie, `iat`/`exp` gehele getallen met `exp ≥ nu`, `iat ≤ nu + 5` en
+  `exp − iat ≤ 60`, `jti` niet eerder gebruikt (in het geheugen tot `exp`), en `sub` staat
+  uitdrukkelijk in `SSO_USER_MAP` bij een actief account. Er wordt nooit een account aangemaakt.
+  Daarna een gewone sessie en een `303` naar het interne pad uit de state-cookie (alles wat niet
+  met één `/` begint, wordt `/`). Inlog- en callbackantwoorden hebben `Cache-Control: private,
+  no-store`; mislukte callbacks tellen mee in de inlogbegrenzing per adres.
+- **Knop**: alleen als Start is ingesteld en `/sso/health` binnen 2 seconden `200` geeft (eens per
+  minuut gecontroleerd, `GET /api/auth/sso/status`), en niet in de beginscherm-app van de iPhone
+  (die heeft eigen cookies; daar alleen het eigen formulier). Na een mislukte poging toont de
+  inlogpagina een melding (`?sso=mislukt`, `geen-account`, `te-vaak`, `uit`).
+- **Uitloggen** in Lezen wist alleen de eigen sessie. De inlogpagina meldt dat je met de knop direct
+  weer binnenkomt zolang je op Start bent ingelogd.
+- **Widget en codes**: de widgetcodes (`lzw_…`) en de widget veranderen niet en hebben niets met
+  Start te maken.
+- **Instellingen** (backend, buiten Git): `SSO_START_URL=https://start.bonkbox.nl`,
+  `SSO_TICKET_KEY` (64 hex-tekens, de eigen sleutel voor `lezen`) of `SSO_TICKET_KEY_FILE` (pad
+  naar een bestand met rechten 600) en `SSO_USER_MAP=<naam op Start>:<e-mailadres of id van het
+  Lezen-account>`. Ontbreekt een van de drie, dan staat de centrale login uit.
+- **Testen**: `backend/tests/test_sso.py` bevat de testvector van het ontwerp en de testgevallen
+  (geldig ticket, hergebruik, login-CSRF, verkeerde sleutel/`aud`/tijd/`sub`, onveilige `next`,
+  Start onbereikbaar, uitgeschakeld) met zelf ondertekende tickets en een testsleutel.
+
 ## Kranten kiezen
 
 Ga naar **Instellingen** (of *Meer › Instellingen* op de hoofdpagina).

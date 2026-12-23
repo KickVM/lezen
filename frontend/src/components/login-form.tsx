@@ -1,15 +1,40 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Eye, EyeOff, LogIn } from "lucide-react";
 import { api, send } from "@/lib/api";
+import { isStandaloneApp, ssoNotice, ssoStartHref } from "@/lib/sso";
 
 type LoginResult = { id: string; email: string; name: string };
 
-/** Inlogpagina. Er is geen openbare registratie: accounts worden door de eigenaar beheerd. */
-export function LoginForm({ next = "/" }: { next?: string }) {
+/**
+ * Inlogpagina. Er is geen openbare registratie: accounts worden door de eigenaar beheerd.
+ * Met `sso` (Bonkbox Start is ingesteld en bereikbaar) staat er een knop voor de centrale login
+ * naast het eigen formulier, behalve in de beginscherm-app (eigen cookies).
+ */
+export function LoginForm({
+  next = "/",
+  sso = false,
+  ssoReason = null,
+  loggedOut = false,
+}: {
+  next?: string;
+  sso?: boolean;
+  ssoReason?: string | null;
+  loggedOut?: boolean;
+}) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [visible, setVisible] = useState(false);
+  // Pas na het laden bekend; tot dan geen knop, zodat de beginscherm-app hem nooit even toont.
+  const [standalone, setStandalone] = useState(true);
+  useEffect(() => {
+    setStandalone(isStandaloneApp({
+      standalone: (navigator as Navigator & { standalone?: boolean }).standalone,
+      matchMedia: (query) => window.matchMedia(query),
+    }));
+  }, []);
+  const showSso = sso && !standalone;
+  const notice = ssoNotice(ssoReason);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -42,6 +67,25 @@ export function LoginForm({ next = "/" }: { next?: string }) {
           <h1 id="inloggen-titel">Inloggen</h1>
           <p className="muted">Je kranten en nieuwsbrieven op één rustige plek.</p>
         </div>
+        {notice && (
+          <p className="fin-error" role="alert">
+            {notice}
+          </p>
+        )}
+        {loggedOut && sso && (
+          <p className="muted" role="status">
+            Je bent uitgelogd in Lezen. Ben je nog ingelogd op Bonkbox Start, dan kom je met de knop
+            direct weer binnen.
+          </p>
+        )}
+        {showSso && (
+          <>
+            <a className="desk-primary login-sso" href={ssoStartHref(next)}>
+              <LogIn size={16} aria-hidden="true" /> Inloggen met Bonkbox Start
+            </a>
+            <p className="login-divider muted">of met je wachtwoord voor Lezen</p>
+          </>
+        )}
         <form className="form" onSubmit={submit}>
           <label>
             E-mailadres of gebruikersnaam
@@ -83,7 +127,7 @@ export function LoginForm({ next = "/" }: { next?: string }) {
               {error}
             </p>
           )}
-          <button className="desk-primary" disabled={busy}>
+          <button className={showSso ? "desk-secondary" : "desk-primary"} disabled={busy}>
             <LogIn size={16} aria-hidden="true" /> {busy ? "Bezig met inloggen…" : "Inloggen"}
           </button>
         </form>

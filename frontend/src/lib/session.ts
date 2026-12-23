@@ -7,5 +7,5 @@ export async function logout(): Promise<void> {
   } catch {
     /* de sessie is dan al verlopen of de server is niet bereikbaar */
   }
-  window.location.assign("/inloggen");
+  window.location.assign("/inloggen?uitgelogd=1");
 }

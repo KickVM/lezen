@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.auth.router import router as auth_router
+from app.auth.sso import router as sso_router
 from app.core.config import get_settings
 from app.mail.router import router as mail_router
 from app.reading.router import router as reading_router
@@ -54,6 +55,7 @@ def health():
 
 
 app.include_router(auth_router, prefix="/api")
+app.include_router(sso_router, prefix="/api")
 app.include_router(mail_router, prefix="/api")
 app.include_router(reading_router, prefix="/api")
 app.include_router(widget_router, prefix="/api")

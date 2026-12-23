@@ -46,6 +46,14 @@ class Settings(BaseSettings):
     # Header that a trusted proxy in front of Lezen fills with the visitor's address, such as
     # ``cf-connecting-ip`` behind a Cloudflare tunnel. Empty: the first X-Forwarded-For entry.
     client_ip_header: str = ""
+    # Central login via Bonkbox Start (docs/LEZEN.md, *Centrale login*). Off unless the base
+    # address, a ticket key (64 hex characters, outside Git) and an explicit user mapping are set.
+    sso_start_url: str = ""
+    sso_app_id: str = "lezen"
+    sso_ticket_key: SecretStr = Field(default=SecretStr(""))
+    sso_ticket_key_file: str = ""
+    # <name at Start>:<e-mail address or id of the Lezen account>, comma-separated.
+    sso_user_map: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict)
 
     @field_validator("database_url", mode="before")
     @classmethod
@@ -60,6 +68,26 @@ class Settings(BaseSettings):
         if isinstance(value, list):
             return [str(part).strip().rstrip("/") for part in value if str(part).strip()]
         return value
+
+    @field_validator("sso_user_map", mode="before")
+    @classmethod
+    def _parse_sso_user_map(cls, value: object) -> dict[str, str]:
+        if value is None or value == "":
+            return {}
+        if isinstance(value, dict):
+            pairs = list(value.items())
+        elif isinstance(value, str):
+            pairs = [pair.split(":", 1) for pair in value.split(",") if pair.strip()]
+        else:
+            raise ValueError("Gebruik naam:account voor SSO_USER_MAP")
+        mapping = {}
+        for pair in pairs:
+            if len(pair) != 2 or not all(isinstance(part, str) for part in pair):
+                raise ValueError("Gebruik naam:account voor SSO_USER_MAP")
+            name, account = pair[0].strip().lower(), pair[1].strip()
+            if name and account:
+                mapping[name] = account
+        return mapping
 
     @field_validator("login_aliases", mode="before")
     @classmethod
