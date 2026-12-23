@@ -1,5 +1,6 @@
 /**
- * Nagemaakte Lezen-backend voor de telefoonmeting (scripts/measure-mobile.mjs).
+ * Nagemaakte Lezen-backend voor de telefoon- en desktopmeting (scripts/measure-mobile.mjs en
+ * scripts/measure-desktop.mjs).
  * Alleen verzonnen voorbeelddata; geen echte gegevens. Start met:
  *   node scripts/mock-backend.mjs            (luistert op 127.0.0.1:8000)
  * en draai daarna `BACKEND_INTERNAL_URL=http://127.0.0.1:8000 npm start`.
@@ -222,6 +223,8 @@ const server = createServer(async (req, res) => {
     res.writeHead(204);
     return res.end();
   }
+  // Instellingen › Mailboxen: geen gekoppelde mailbox (geen echte adressen in de meting).
+  if (url.pathname === "/api/mail/accounts" && req.method === "GET") return json({ accounts: [] });
   if (url.pathname === "/api/reading/profile") return json({
     version: 1, interests: ["Gaza"], muted: ["Voetbal"],
     learned: [{ kind: "topic", key: "less:topic:inflatie", label: "inflatie", weight: -1.5 }],

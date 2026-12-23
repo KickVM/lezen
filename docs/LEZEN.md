@@ -459,6 +459,22 @@ Controleer bij wijzigingen aan de opmaak op 390 × 844 (WebKit, iPhone 13), 375 
 (alle weergaven), `/instellingen` en in de leesweergave, in licht en donker. Gebruik daarvoor
 nagemaakte gegevens, nooit echte accounts of nieuwsbrieven.
 
+#### Desktopmeting
+
+`frontend/scripts/measure-desktop.mjs` meet in Playwright (standaard Chromium,
+`BROWSERS=chromium,webkit` voor beide) op 1440 × 900, 1024 × 768 en 820 × 1180, in licht en donker,
+alle weergaven plus `/instellingen` en `/inloggen`: geen horizontale overloop, geen scriptfouten of
+mislukte API-verzoeken, elke zichtbare knop, link en invoer heeft een naam, de kopnavigatie staat er
+en de ondernavigatie van de telefoon is verborgen. Daarna de focus: na sluiten van de lezer met
+Escape of × staat de focus weer op het artikel dat je opende (Chromium gaf de focus anders aan
+`body`). Zelfde opzet als de telefoonmeting, ook zonder Docker:
+
+```bash
+mkdir -p /tmp/pw && cd /tmp/pw && npm i -s playwright@1.49.1 && npx playwright install chromium webkit
+BASE_URL=http://127.0.0.1:3100 OUT=/tmp/lezen-meting BROWSERS=chromium,webkit \
+  node <repo>/frontend/scripts/measure-desktop.mjs
+```
+
 ## Widget op het beginscherm (iPhone)
 
 Een PWA kan op iOS geen widgets leveren en een eigen iOS-app vereist Xcode en een

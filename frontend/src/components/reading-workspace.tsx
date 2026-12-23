@@ -440,9 +440,12 @@ export function ReadingWorkspace() {
       } else {
         restoreFocus.current = [];
       }
-      // Teletekst bewaart de eigen focus bij het sluiten van de lezer.
-      if (view === "teletext") restoreFocus.current = null;
+    } else if (readerStoryId.current && data?.items.some((story) => story.id === readerStoryId.current)) {
+      // Gewoon sluiten (Escape of ×): de focus keert terug naar het artikel dat je opende.
+      restoreFocus.current = [readerStoryId.current];
     }
+    // Teletekst bewaart de eigen focus bij het sluiten van de lezer.
+    if (view === "teletext") restoreFocus.current = null;
     setReaderId(null);
   }
 
