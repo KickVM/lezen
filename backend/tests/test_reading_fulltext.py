@@ -1175,9 +1175,16 @@ def test_claim_never_logs_in_again_for_browser_only_papers(client, login, sealed
                 fulltext.credentials_context(row),
             )
         db.commit()
+        dpg = db.scalar(select(ReadingLogin).where(ReadingLogin.publisher == "dpg"))
+        dpg.session_ciphertext = fulltext.seal(
+            {"oud": "cookie"}, OWNER, fulltext.session_context(dpg)
+        )
+        db.commit()
         now = utcnow()
         browser_only = fulltext.claim(db, vk, OWNER, now, force=True)
         assert browser_only.adapter.key == "dpg" and browser_only.relogin is False
+        # An older login of a browser-only paper stays unused: no cookies, no credentials.
+        assert browser_only.cookies is None and browser_only.password is None
         normal = fulltext.claim(db, fd, OWNER, now, force=True)
         assert normal.adapter.key == "fd" and normal.relogin is True
 
@@ -1303,3 +1310,21 @@ def test_extract_uses_json_ld_liveblog_updates():
         {"type": "h", "text": "Bomen omgewaaid"},
         {"type": "p", "text": "In het oosten zijn bomen omgewaaid."},
     ]
+
+
+def test_browser_only_papers_refuse_saving_and_testing_a_login(client, login, sealed, web):
+    _, calls = web
+    login()
+    for key in ("dpg", "ft"):
+        saved = client.put(
+            f"/api/reading/logins/{key}",
+            json={"email": EMAIL, "password": SECRET, "version": None},
+            headers=ORIGIN,
+        )
+        assert saved.status_code == 409
+        assert "blokkeert automatisch inloggen" in saved.json()["detail"]
+        tested = client.post(f"/api/reading/logins/{key}/test", headers=ORIGIN)
+        assert tested.status_code == 409
+    with SessionLocal() as db:
+        assert db.scalar(select(ReadingLogin)) is None
+    assert not calls

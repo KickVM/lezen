@@ -218,7 +218,9 @@ def claim(db, article_id, user_id, now, force=False):
         password=None,
         relogin=False,
     )
-    if login is not None:
+    # A browser-only newspaper opens in its own app: an older saved login and its cookies stay
+    # unused (they can still be removed in Instellingen).
+    if login is not None and not adapter.browser_only:
         try:
             secret = unseal(login.credentials_ciphertext, user_id, credentials_context(login))
             job.email, job.password = secret.get("email"), secret.get("password")

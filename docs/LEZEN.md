@@ -83,7 +83,9 @@ in de eigen krantenapp of browser:
 - **De Volkskrant, AD (DPG Media) en Financial Times** blokkeren automatisch inloggen. Bij
   deze kranten staat **Opent in eigen app** en zijn *Login instellen*, *Login wijzigen* en
   *Inloggen testen* verborgen; alleen *Login verwijderen* blijft als er nog een eerder
-  opgeslagen login staat. Gratis DPG-artikelen leest Lezen wel zelf.
+  opgeslagen login staat. Ook de backend weigert voor deze kranten opslaan en testen van een
+  login (409) en gebruikt een eerder opgeslagen login of sessiecookie niet meer bij het ophalen.
+  Gratis DPG-artikelen leest Lezen wel zelf.
 - Met **Inloggen testen** zie je of de krant de login accepteert. Bij een captcha,
   tweestapsverificatie of botcontrole zie je **Extra controle nodig** en open je het
   artikel op de krantensite. Lezen omzeilt geen captcha's of botcontroles; de intro en link

@@ -1659,10 +1659,17 @@ def logins_output(db, user_id):
     return {"configured": configured(), "publishers": items}
 
 
-def login_adapter(key):
+def login_adapter(key, *, usable=False):
+    """The paid newspaper for a login; ``usable`` refuses one that blocks automatic logins."""
     adapter = publishers.PUBLISHERS.get(key)
     if adapter is None or not adapter.paid:
         raise HTTPException(404, "Voor deze krant is geen login nodig of mogelijk.")
+    if usable and adapter.browser_only:
+        raise HTTPException(
+            409,
+            f"{adapter.name} blokkeert automatisch inloggen. Lezen opent artikelen van deze "
+            "krant in de eigen app of browser.",
+        )
     return adapter
 
 
@@ -1679,7 +1686,7 @@ def save_login(
     db: Session = Depends(get_db),
 ):
     """Store the owner's own newspaper login, sealed. The password never comes back."""
-    adapter = login_adapter(publisher)
+    adapter = login_adapter(publisher, usable=True)
     if not configured():
         raise HTTPException(503, fulltext.login_error("configuration"))
     user_id = user.id
@@ -1717,7 +1724,7 @@ def save_login(
 @router.post("/logins/{publisher}/test", dependencies=[Depends(ensure_origin)])
 def check_login(publisher: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """'Inloggen testen': log in at the newspaper now and keep the session (sealed)."""
-    adapter = login_adapter(publisher)
+    adapter = login_adapter(publisher, usable=True)
     user_id = user.id
     row = fulltext.login_for(db, user_id, adapter.key)
     if row is None:
