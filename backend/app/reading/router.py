@@ -1214,11 +1214,17 @@ def recommendation_history(db, user_id, now):
 
 
 def story(db, user_id, article):
+    """Lock every article of the story in one fixed order (by id) and reload them.
+
+    Callers must not lock a single member first: two devices acting on different articles of the
+    same story would then each hold one row and wait for the other's (a deadlock on PostgreSQL).
+    """
     return db.scalars(
         select(ReadingArticle)
         .where(ReadingArticle.user_id == user_id, ReadingArticle.story_key == article.story_key)
         .order_by(ReadingArticle.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     ).all()
 
 
@@ -1259,10 +1265,14 @@ def change_state(
     db: Session = Depends(get_db),
 ):
     user_id = user.id
-    article = owned(db, ReadingArticle, article_id, user_id, lock=True)
+    # Read the story key without a lock, then lock all members in a fixed order (see story()).
+    article = owned(db, ReadingArticle, article_id, user_id)
+    members = story(db, user_id, article)
+    article = next((a for a in members if a.id == article.id), None)
+    if article is None:  # moved to another story in between
+        raise HTTPException(409, CHANGED)
     if body.version is not None and body.version != article.version:
         raise HTTPException(409, CHANGED)
-    members = story(db, user_id, article)
     opened = article
     if body.opened_article_id is not None:
         if body.action != "open":

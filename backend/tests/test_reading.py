@@ -2785,3 +2785,33 @@ def test_newsletter_links_skip_click_tracking_on_the_newspaper_domain():
         "https://sport.krant.example.nl/voetbal/bondscoach-kiest-nieuwe-aanvoerder-a3",
     ]
     assert not newsletters.on_domain("http://[kapot-adres/", "example.nl")
+
+
+def test_state_change_through_another_source_makes_old_version_stale(client, login, fake_web):
+    """R01: members are locked together; the version check runs on the freshly locked row."""
+    login()
+    for key in ("fd", "volkskrant", "ad"):
+        add(client, key)
+    client.post("/api/reading/refresh", headers=ORIGIN)
+    items = client.get("/api/reading/articles?view=latest").json()["items"]
+    jansen = next(i for i in items if "Jansen" in i["title"])
+    other_id = next(s["article_id"] for s in jansen["sources"] if s["article_id"] != jansen["id"])
+    with SessionLocal() as db:
+        version = db.get(ReadingArticle, jansen["id"]).version
+
+    # A second device saves the story through another newspaper's article.
+    saved = client.post(
+        f"/api/reading/articles/{other_id}/state", json={"action": "save"}, headers=ORIGIN
+    )
+    assert saved.status_code == 200, saved.text
+    stale = client.post(
+        f"/api/reading/articles/{jansen['id']}/state",
+        json={"action": "unsave", "version": version},
+        headers=ORIGIN,
+    )
+    assert stale.status_code == 409
+    with SessionLocal() as db:
+        members = db.scalars(
+            select(ReadingArticle).where(ReadingArticle.story_key == jansen["story_key"])
+        ).all()
+        assert members and all(member.saved_at for member in members)
