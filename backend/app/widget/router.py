@@ -17,7 +17,7 @@ from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.auth.security import current_user
+from app.auth.security import current_user, lock_session_user
 from app.core.database import aware, get_db, utcnow
 from app.core.http import audit, mutations, owned
 from app.core.rate_limit import limit_widget
@@ -103,12 +103,14 @@ def tokens(user: User = Depends(current_user), db: Session = Depends(get_db)):
 @router.post("/tokens", status_code=201, dependencies=mutations)
 def create_token(
     body: TokenCreate,
+    request: Request,
     response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    # Lock the owner row so two simultaneous requests cannot pass the limit together.
-    db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    # Lock the owner row so two simultaneous requests cannot pass the limit together, and so a
+    # password change or reset that just ended this session cannot be followed by a new code.
+    user = lock_session_user(request, db, user)
     count = db.scalar(select(func.count(WidgetToken.id)).where(WidgetToken.user_id == user.id))
     if count >= MAX_TOKENS:
         raise HTTPException(

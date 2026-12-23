@@ -4,13 +4,15 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 
 from app import cli
+from app.auth.security import hasher
 from app.core.config import Settings, get_settings
 from app.core.database import SessionLocal
 from app.main import app
-from app.users.models import User
+from app.users.models import User, UserSession
+from app.widget.models import WidgetToken
 
 ORIGIN = {"Origin": "http://localhost:3000"}
 
@@ -262,3 +264,71 @@ def test_cli_user_management_and_run_jobs(capsys):
     assert cli.main(["delete-user", "--email", "nieuw@voorbeeld.nl"]) == 0
     with SessionLocal() as db:
         assert db.scalar(select(User).where(User.email == "nieuw@voorbeeld.nl")) is None
+
+
+def _reset_elsewhere(password: str = "elders-gewijzigd-wachtwoord") -> None:
+    """Commit a password reset from another connection, as the CLI or a second device would."""
+    with SessionLocal() as other:
+        user = other.get(User, "test-owner")
+        user.password_hash = hasher.hash(password)
+        other.execute(delete(UserSession).where(UserSession.user_id == user.id))
+        other.commit()
+
+
+def test_login_refused_when_password_changes_during_check(client, monkeypatch):
+    """A02: a reset that commits while the old password is verified must win."""
+    from app.auth import router as auth_router
+
+    real_verify = auth_router.verify_password
+
+    def slow_verify(password_hash, password):
+        ok = real_verify(password_hash, password)
+        _reset_elsewhere()
+        return ok
+
+    monkeypatch.setattr(auth_router, "verify_password", slow_verify)
+    response = client.post(
+        "/api/auth/login",
+        json={"email": "eigenaar@voorbeeld.nl", "password": "test-wachtwoord-eigenaar"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 401
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count(UserSession.id))) == 0
+
+
+def test_session_ended_by_reset_cannot_change_password_or_make_widget_code(
+    client, login, monkeypatch
+):
+    """A02: a request that authenticated just before a reset may not write afterwards."""
+    from app.auth import security
+
+    login()
+    real_lock = security.lock_user
+
+    def lock_after_reset(db, user_id):
+        _reset_elsewhere()
+        return real_lock(db, user_id)
+
+    monkeypatch.setattr(security, "lock_user", lock_after_reset)
+    made = client.post("/api/widget/tokens", json={"name": "iPhone"}, headers=ORIGIN)
+    assert made.status_code == 401
+    changed = client.post(
+        "/api/auth/password",
+        json={
+            "current_password": "test-wachtwoord-eigenaar",
+            "new_password": "nieuw-lang-wachtwoord-123",
+        },
+        headers=ORIGIN,
+    )
+    assert changed.status_code == 401
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count(WidgetToken.id))) == 0
+        user = db.get(User, "test-owner")
+        assert hasher.verify(user.password_hash, "elders-gewijzigd-wachtwoord")
+
+
+def test_login_still_works_without_concurrent_change(login):
+    login()
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count(UserSession.id))) == 1

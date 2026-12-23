@@ -11,6 +11,8 @@ from app.auth.security import (
     current_user,
     ensure_origin,
     hasher,
+    lock_session_user,
+    lock_user,
     set_session_cookie,
     token_digest,
     verify_password,
@@ -55,9 +57,15 @@ def login(
     email = get_settings().login_aliases.get(identifier, identifier)
     limit_login(request, email)
     user = db.scalar(select(User).where(func.lower(User.email) == email))
-    if user is None or not user.is_active or not verify_password(
-        user.password_hash, body.password.get_secret_value()
-    ):
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail=LOGIN_ERROR)
+    checked_hash = user.password_hash
+    if not verify_password(checked_hash, body.password.get_secret_value()):
+        raise HTTPException(status_code=401, detail=LOGIN_ERROR)
+    # A password change or reset may have committed while the (slow) check ran: only store a
+    # session if the account still has the password that was just verified.
+    user = lock_user(db, user.id)
+    if user is None or not user.is_active or user.password_hash != checked_hash:
         raise HTTPException(status_code=401, detail=LOGIN_ERROR)
     if hasher.check_needs_rehash(user.password_hash):
         user.password_hash = hasher.hash(body.password.get_secret_value())
@@ -92,10 +100,12 @@ def me(user: User = Depends(current_user)):
 @router.post("/password", status_code=204, dependencies=mutations)
 def change_password(
     body: PasswordChangeRequest,
+    request: Request,
     response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    user = lock_session_user(request, db, user)
     if not verify_password(user.password_hash, body.current_password.get_secret_value()):
         raise HTTPException(status_code=400, detail="Je huidige wachtwoord klopt niet.")
     user.password_hash = hasher.hash(body.new_password.get_secret_value())

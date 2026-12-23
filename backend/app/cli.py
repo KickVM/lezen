@@ -6,7 +6,7 @@ import sys
 
 from sqlalchemy import delete, select
 
-from app.auth.security import hasher
+from app.auth.security import hasher, lock_user
 from app.core.database import SessionLocal, utcnow
 from app.core.jobs import recorded
 from app.reading import job as reading_job
@@ -42,7 +42,9 @@ def cmd_reset_password(args: argparse.Namespace) -> int:
         print("Wachtwoord moet minimaal 10 tekens bevatten.", file=sys.stderr)
         return 1
     with SessionLocal() as db:
-        user = db.scalar(select(User).where(User.email == email))
+        found = db.scalar(select(User.id).where(User.email == email))
+        # Same lock as login and widget codes: nothing created just before the reset survives it.
+        user = lock_user(db, found) if found else None
         if user is None:
             print(f"Account niet gevonden: {email}", file=sys.stderr)
             return 1

@@ -44,6 +44,39 @@ def create_session(db: Session, user: User) -> str:
     return token
 
 
+def lock_user(db: Session, user_id: str) -> User | None:
+    """Lock the account row for the rest of the transaction and reload it from the database.
+
+    Login, password change, password reset and widget-code creation all take this lock before
+    they check and write credentials. Whoever comes second then sees the committed result of the
+    first: a login that verified an old password cannot store a session after a reset, and a reset
+    always ends sessions or codes that were created just before it.
+    """
+    return db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def lock_session_user(request: Request, db: Session, user: User) -> User:
+    """Lock the account of a request that already passed ``current_user`` and check again.
+
+    Between authentication and the write a password change or reset may have ended this session.
+    """
+    locked = lock_user(db, user.id)
+    token = request.cookies.get(get_settings().cookie_name) or ""
+    session = db.scalar(
+        select(UserSession.id).where(
+            UserSession.token_hash == token_digest(token), UserSession.user_id == user.id
+        )
+    )
+    if locked is None or not locked.is_active or session is None:
+        raise HTTPException(status_code=401, detail="Je sessie is verlopen. Log opnieuw in.")
+    return locked
+
+
 def set_session_cookie(response: Response, token: str) -> None:
     settings = get_settings()
     response.set_cookie(
