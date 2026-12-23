@@ -69,6 +69,8 @@ function countCards() {
       firstCardTop: Math.round(cards[0]?.top ?? 0),
       cardHeights: cards.slice(0, 6).map((r) => Math.round(r.height)),
       reasonLabels: document.querySelectorAll(".reading-list .reading-reasons, .reading-list [class*='reason']").length,
+      // Na het laden is de lijst niet meer "bezig" (aria-busy bleef soms hangen bij een snel antwoord).
+      busy: document.querySelector(".reading-list")?.getAttribute("aria-busy") === "true",
       moreTarget,
     };
   });
@@ -80,6 +82,7 @@ for (const view of VIEWS) {
   result.views[view] = metrics;
   await page.screenshot({ path: `${OUT}/${view}.png` });
   if (metrics.overflowX > 0) failures.push(`${view}: horizontale overloop van ${metrics.overflowX}px`);
+  if (metrics.busy) failures.push(`${view}: lijst blijft aria-busy na het laden`);
 }
 
 // Volledig scherm (beginschermapp zonder Safari-balken): 390 × 844.

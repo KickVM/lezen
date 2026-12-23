@@ -218,14 +218,17 @@ export function ReadingWorkspace() {
     listRequestAddress.current = listAddress;
     const controller = new AbortController();
     const timer = setTimeout(() => setLoading(true), 0);
+    // Komt het antwoord sneller dan de timer, dan mag die "laden" niet alsnog aanzetten.
     api<StoryPage>(listAddress, { signal: controller.signal })
       .then((value) => {
+        clearTimeout(timer);
         setData(value);
         setError("");
         setLoading(false);
       })
       .catch((e) => {
         if (controller.signal.aborted) return;
+        clearTimeout(timer);
         setError(errorText(e));
         setLoading(false);
       });
