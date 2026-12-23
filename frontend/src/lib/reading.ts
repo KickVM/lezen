@@ -957,3 +957,23 @@ export function shareMethod(
   if (typeof nav.clipboard?.writeText === "function") return "copy";
   return null;
 }
+
+/**
+ * Zet net opgehaalde tekst in het geopende artikel. Leesstatus en bewaard blijven van het open
+ * artikel (die kunnen intussen zijn gewijzigd). Pas de opgehaalde tekst kan verraden dat het
+ * een liveblog is (tijdblokken): die herkenning wordt overgenomen, zodat de eerste opening al
+ * als liveblog toont en sluiten het niet automatisch als gelezen markeert.
+ */
+export function mergeFetchedBody<T extends { body: unknown; image_url?: string | null; author?: string | null; liveblog?: boolean }>(
+  current: T | null,
+  result: T,
+): T {
+  if (!current) return result;
+  return {
+    ...current,
+    body: result.body,
+    image_url: result.image_url,
+    author: result.author,
+    liveblog: Boolean(current.liveblog || result.liveblog),
+  };
+}

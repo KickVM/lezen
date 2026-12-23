@@ -40,6 +40,7 @@ import {
   LIVE_STEP,
   LIVE_VISIBLE,
   liveblogLayout,
+  mergeFetchedBody,
   liveTime,
   otherSourceCount,
   preferredTarget,
@@ -1178,7 +1179,7 @@ function ArticleReader({
             ...send("POST", { force: false, refresh: Boolean(detail.body.refresh) }),
             signal: controller.signal,
           });
-          if (!controller.signal.aborted) setArticle((current) => mergeBody(current, result));
+          if (!controller.signal.aborted) setArticle((current) => mergeFetchedBody(current, result));
         }
       } catch (e) {
         if (!controller.signal.aborted) setProblem(errorText(e));
@@ -1256,7 +1257,7 @@ function ArticleReader({
     setProblem("");
     try {
       const result = await api<ReadingArticle>(`${address}/fulltext`, send("POST", { force: true }));
-      setArticle((current) => mergeBody(current, result));
+      setArticle((current) => mergeFetchedBody(current, result));
     } catch (e) {
       setProblem(errorText(e));
     } finally {
@@ -1439,11 +1440,6 @@ function ShareButton({ title, url }: { title: string; url: string }) {
       </span>
     </>
   );
-}
-
-function mergeBody(current: ReadingArticle | null, result: ReadingArticle): ReadingArticle {
-  if (!current) return result;
-  return { ...current, body: result.body, image_url: result.image_url, author: result.author };
 }
 
 function CardThumb({ src, lead = false }: { src: string; lead?: boolean }) {
