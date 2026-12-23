@@ -305,6 +305,13 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
     Nederlandse tijd, ook rond de wisseling van zomer- en wintertijd. Zet een datumwoord tussen
     aanhalingstekens (`"vandaag"`) om op het woord zelf te zoeken.
   Hoofdletters maken niet uit; hooguit acht woorden en acht uitsluitingen tellen mee.
+- **Leesweergave** (Instellingen › Weergave › *Artikelen lezen*): tekstgrootte *Klein*, *Normaal*,
+  *Groot* of *Extra groot* (×0,9 tot ×1,3 van de gewone 16-18 px) en de letter *Schreefloos* of
+  *Met schreef*, met een voorbeeld dat direct meeverandert. Alleen de artikeltekst in de lezer
+  verandert, niet de lijsten of Teletekst. De keuze staat per apparaat in `localStorage`
+  (`lezen-tekstgrootte`, `lezen-letter`) en een klein script in `<head>` zet hem vóór de eerste
+  render als `data-reader-size`/`data-reader-font` op `<html>` (`lib/reader-prefs.ts`,
+  `components/reader-settings.tsx`), zodat de tekst niet verspringt.
 - Licht, donker en systeemthema; bruikbaar op desktop en telefoon, volledig met het
   toetsenbord te bedienen en installeerbaar als PWA (de service worker cached geen `/api/`-antwoorden).
 

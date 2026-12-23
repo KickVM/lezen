@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Palette } from "lucide-react";
 import { AccountSettings } from "./account-settings";
 import { MailboxSettings } from "./mailbox-settings";
+import { ReaderSettings } from "./reader-settings";
 import { ReadingSettings } from "./reading-settings";
 import { ThemeToggle } from "./theme-toggle";
 import { WidgetSettings } from "./widget-settings";
@@ -27,6 +28,9 @@ export function SettingsPageClient({ name, email }: { name: string; email: strin
           <div>
             <ThemeToggle />
           </div>
+          <h3 className="appearance-heading">Artikelen lezen</h3>
+          <p className="muted">Tekstgrootte en letter van de artikeltekst, bewaard op dit apparaat.</p>
+          <ReaderSettings />
         </section>
         <AccountSettings name={name} email={email} />
       </div>

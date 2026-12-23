@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { PwaRegister } from "@/components/pwa-register";
+import { READER_SCRIPT } from "@/lib/reader-prefs";
 import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 import "./reading.css";
@@ -32,7 +33,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="nl" data-theme="system" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT + READER_SCRIPT }} />
       </head>
       <body>
         {children}
