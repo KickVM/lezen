@@ -15,6 +15,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import EmailStr, Field, SecretStr, StrictBool
 from sqlalchemy import and_, cast, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.security import current_user, ensure_origin
@@ -84,6 +85,7 @@ ERRORS = {
         "Gebruik het domein, zoals @krant.nl."
     ),
     "cursor": "De ophaalpositie was ongeldig en is hersteld.",
+    "store": "Opslaan van de nieuwe artikelen is mislukt. Lezen probeert het later opnieuw.",
     "search": "De mailserver weigerde de zoekopdracht. Lezen probeert het later opnieuw.",
     "fetch": "De mailserver gaf de nieuwsbrieven niet vrij. Lezen probeert het later opnieuw.",
 }
@@ -307,10 +309,18 @@ def create_source(
             "site_url": body.feed_url.strip()[:2048],
             "identity_hash": identity("feed", url_key(found["url"])),
         }
+    # Every way of adding takes the owner lock and checks again: two requests at the same time
+    # can no longer pass the limit of 100 or both add the same source.
+    lock_owner(db, user_id)
+    check_room(db, user_id)
     check_unique(db, user_id, values["identity_hash"])
     row = ReadingSource(user_id=user_id, cursor={}, last_count=0, version=1, **values)
     db.add(row)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Deze bron staat al in je lijst.") from None
     audit(db, user_id, "reading.source_added", row.id)
     commit(db, "Deze bron staat al in je lijst.")
     return source_output(row, mail_accounts(db, user_id))
@@ -1844,7 +1854,11 @@ def save_login(
             user_id=user_id, publisher=adapter.key, credentials_ciphertext="", version=1
         )
         db.add(row)
-        db.flush()
+        try:
+            db.flush()  # a first login saved at the same moment elsewhere: a clear 409
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, CHANGED) from None
     else:
         row.version += 1
     try:

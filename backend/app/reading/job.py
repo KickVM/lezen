@@ -152,11 +152,33 @@ def refresh(db, source_ids, download=None, workers=WORKERS):
     summary = {"sources": len(jobs), "articles": 0, "errors": []}
     recents = {}
     for job, result in zip(jobs, results, strict=True):
-        created, error = save(db, job, result, now, recents)
+        try:
+            created, error = save(db, job, result, now, recents)
+        except Exception as exc:  # one source that cannot be saved must not stop the others
+            db.rollback()
+            # The recent titles may hold articles of the rolled-back batch: rebuild them.
+            recents.pop(job.user_id, None)
+            logger.warning(
+                json.dumps({"event": "reading_save_failed", "type": type(exc).__name__})
+            )
+            created, error = 0, mark_failed(db, job)
         summary["articles"] += created
         if error:
             summary["errors"].append(error)
     return summary
+
+
+def mark_failed(db, job):
+    """After a failed save: record a safe error code and release our own lease (only ours)."""
+    try:
+        row = db.scalar(select(ReadingSource).where(ReadingSource.id == job.id).with_for_update())
+        if row is not None and owns_lease(row, job):
+            row.last_error = "store"
+            row.lease_until = None
+        db.commit()
+    except Exception:  # noqa: BLE001  (the lease then simply runs out)
+        db.rollback()
+    return "store"
 
 
 def due(db, now, user_id=None):

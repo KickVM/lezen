@@ -149,3 +149,59 @@ def test_corrected_newsletter_domain_starts_over_and_running_round_loses_claim(c
         assert row.link_domain == "krant.example.nl"
         assert row.cursor == {} and row.lease_until is None and row.last_fetch_at is None
         assert source_id in job.due(db, utcnow())
+
+
+def test_a_source_that_cannot_be_saved_does_not_stop_the_others(monkeypatch):
+    """B04: a storage error at source two of three: one and three are saved, two reports
+    'store' and gives its lease back."""
+    ids = []
+    for n in range(3):
+        with SessionLocal() as db:
+            row = ReadingSource(
+                user_id=OWNER, kind="feed", name=f"Krant {n}", feed_url=f"{FEED}/{n}",
+                identity_hash=f"hash-{n}",
+            )
+            db.add(row)
+            db.commit()
+            ids.append(row.id)
+    original = job.store_items
+
+    def flaky(db, source, items, now, recent=None):
+        if source.id == ids[1]:
+            raise RuntimeError("schijf vol")
+        return original(db, source, items, now, recent)
+
+    monkeypatch.setattr(job, "store_items", flaky)
+
+    def download(url, **_):
+        n = url.rsplit("/", 1)[-1]
+        return page(f"v{n}", f"Nieuws uit regio {n} over de nieuwe brug")(url)
+
+    with SessionLocal() as db:
+        summary = job.refresh(db, ids, download=download)
+    assert summary["sources"] == 3 and summary["errors"] == ["store"]
+    assert summary["articles"] == 2
+    with SessionLocal() as db:
+        rows = {row.id: row for row in db.scalars(select(ReadingSource))}
+        assert rows[ids[1]].last_error == "store" and rows[ids[1]].lease_until is None
+        assert rows[ids[0]].last_error is None and rows[ids[2]].last_error is None
+
+
+def test_only_the_duplicate_address_conflict_is_ignored():
+    from sqlalchemy.exc import IntegrityError
+
+    from app.reading.store import duplicate_url
+
+    sqlite = IntegrityError(
+        "INSERT", {}, Exception(
+            "UNIQUE constraint failed: reading_articles.user_id, reading_articles.url_hash"
+        ),
+    )
+    postgres = IntegrityError("INSERT", {}, Exception(
+        'duplicate key value violates unique constraint "uq_reading_article_url"'
+    ))
+    other = IntegrityError("INSERT", {}, Exception(
+        'null value in column "title" of relation "reading_articles" violates not-null constraint'
+    ))
+    assert duplicate_url(sqlite) and duplicate_url(postgres)
+    assert not duplicate_url(other)

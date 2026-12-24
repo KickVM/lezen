@@ -66,6 +66,14 @@ def _bound_published(value, now):
     return now_utc if published > now_utc + FUTURE else published
 
 
+def duplicate_url(exc):
+    """Whether an IntegrityError is the expected one: this address is already saved."""
+    text = str(getattr(exc, "orig", exc)).lower()
+    return "uq_reading_article_url" in text or (
+        "unique" in text and "reading_articles.url_hash" in text
+    )
+
+
 def store_items(db, source, items, now, recent=None):
     """Add new articles of one source; returns how many were new. Commits per batch."""
     recent = recent or Recent(db, source.user_id, now)
@@ -137,7 +145,9 @@ def store_items(db, source, items, now, recent=None):
             with db.begin_nested():
                 db.add(article)
                 db.flush()
-        except IntegrityError:
+        except IntegrityError as exc:
+            if not duplicate_url(exc):
+                raise  # another problem: the round for this source fails visibly
             continue  # saved at the same moment by another fetch
         recent.add(story, tokens, published, places)
         created += 1

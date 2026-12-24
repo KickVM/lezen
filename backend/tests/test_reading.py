@@ -3139,3 +3139,21 @@ def test_reading_history_orders_by_reading_moment_one_article_per_story():
     assert keys[:2] == ["oud", "groot"]
     assert len(keys) == len(set(keys)) == score.HISTORY_LIMIT
     assert history[1].url_hash == "groot0"  # the most recently opened article of the cluster
+
+
+def test_adding_a_source_at_the_same_moment_gives_409_not_500(client, login, monkeypatch):
+    """B05: the duplicate check can be passed by two requests at once; the database then
+    refuses the second, and that must be a clear 409 (and every path takes the owner lock)."""
+    login()
+    add(client, "fd")
+    locks = []
+    original = reading_router.lock_owner
+    monkeypatch.setattr(
+        reading_router, "lock_owner",
+        lambda db, user_id: locks.append(user_id) or original(db, user_id),
+    )
+    monkeypatch.setattr(reading_router, "check_unique", lambda db, user_id, digest: None)
+    response = client.post("/api/reading/sources", json={"catalog_key": "fd"}, headers=ORIGIN)
+    assert response.status_code == 409 and "staat al" in response.json()["detail"]
+    assert locks == [OWNER]
+    assert len(client.get("/api/reading/sources").json()["sources"]) == 1
