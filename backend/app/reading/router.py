@@ -107,6 +107,7 @@ TELETEXT_QUIET_LIMIT = 8
 REFRESH_PAUSE = timedelta(seconds=20)
 LOGIN_PAUSE = timedelta(seconds=30)
 CHANGED = "Dit is intussen aangepast. Vernieuw de pagina."
+NAME_LIMIT = 120  # ReadingSource.name
 
 
 def explain(code):
@@ -263,7 +264,7 @@ def create_source(
                 422, "Vul het afzenderadres of @domein van de nieuwsbrief in, zoals @nrc.nl."
             ) from None
         values |= {
-            "name": body.name.strip() or f"Nieuwsbrief {domain}",
+            "name": (body.name.strip() or f"Nieuwsbrief {domain}")[:NAME_LIMIT],
             "mail_account_id": account.id,
             "sender": sender,
             "link_domain": domain,
@@ -297,7 +298,9 @@ def create_source(
         lock_owner(db, user_id)
         check_room(db, user_id)
         values |= {
-            "name": body.name.strip() or found["title"] or "Eigen feed",
+            "name": (body.name.strip() or (found["title"] or "").strip() or "Eigen feed")[
+                :NAME_LIMIT
+            ],
             "feed_url": found["url"],
             "site_url": body.feed_url.strip()[:2048],
             "identity_hash": identity("feed", url_key(found["url"])),
@@ -330,6 +333,8 @@ def update_source(
     row = owned(db, ReadingSource, source_id, user.id, lock=True)
     if row.version != body.version:
         raise HTTPException(409, CHANGED)
+    if body.name is not None and not body.name.strip():
+        raise HTTPException(422, "Geef de bron een naam.")
     if body.name is not None and body.name.strip() != row.name:
         row.name = body.name.strip()
         db.execute(

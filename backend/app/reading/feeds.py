@@ -89,13 +89,13 @@ def root_of(data: bytes):
         return ElementTree.fromstring(data)
     except DefusedXmlException:
         raise FeedError("invalid") from None
-    except ElementTree.ParseError:
-        pass
+    except (ElementTree.ParseError, LookupError, ValueError):
+        pass  # also an unknown encoding in the XML declaration: retry as UTF-8 below
     try:
         decoded = data.decode("utf-8", errors="replace")
         decoded = re.sub(r"^\s*<\?xml[^>]*\?>", "", decoded)
         return ElementTree.fromstring(_numeric_entities(decoded).encode("utf-8"))
-    except (DefusedXmlException, ElementTree.ParseError, ValueError):
+    except (DefusedXmlException, ElementTree.ParseError, LookupError, ValueError):
         raise FeedError("invalid") from None
 
 
@@ -104,25 +104,49 @@ def looks_like_feed(data: bytes) -> bool:
     return head.startswith(b"<?xml") or b"<rss" in head or b"<feed" in head or b"<rdf" in head
 
 
-def item_link(node, atom):
+# Atom links that never point to the article page itself.
+NOT_ARTICLE_RELS = {"self", "enclosure", "edit", "edit-media", "replies", "license", "hub"}
+
+
+def _absolute(value, base_url):
+    """A link made absolute against the feed address; "" when it is broken or not http(s)."""
+    value = (value or "").strip()
+    if not value:
+        return ""
+    try:
+        joined = urljoin(base_url, value) if base_url else value
+    except ValueError:
+        return ""
+    return joined if text.safe_link(joined) else ""
+
+
+def item_link(node, atom, base_url=""):
+    """The article address of a feed item: the RSS link (also a relative one), the HTML
+    alternate of an Atom entry, another Atom link that is not self or an enclosure, or a
+    permalink guid."""
     if not atom:
-        value = first_text(node, "link")
-        if text.safe_link(value):
-            return value
+        found = _absolute(first_text(node, "link"), base_url)
+        if found:
+            return found
     links = [c for c in children(node, "link") if c.get("href")]
     for link in links:
         if link.get("rel", "alternate") == "alternate" and link.get("type", "text/html") in {
             "text/html",
             "",
         }:
-            return link.get("href")
-    if links:
-        return links[0].get("href")
+            found = _absolute(link.get("href"), base_url)
+            if found:
+                return found
+    for link in links:
+        if link.get("rel", "alternate") not in NOT_ARTICLE_RELS:
+            found = _absolute(link.get("href"), base_url)
+            if found:
+                return found
     for guid in children(node, "guid"):
         if guid.get("isPermaLink", "true").lower() != "false":
-            value = "".join(guid.itertext()).strip()
-            if text.safe_link(value):
-                return value
+            found = _absolute("".join(guid.itertext()), base_url)
+            if found:
+                return found
     return ""
 
 
@@ -183,15 +207,15 @@ def parse(data: bytes, base_url: str = "") -> dict:
     feed_title = text.clean(first_text(head, "title"), 120)
     feed_link = ""
     if atom:
-        feed_link = item_link(head, True)
+        feed_link = item_link(head, True, base_url)
     else:
         feed_link = first_text(head, "link")
     items = []
     for position, node in enumerate(nodes[:MAX_ITEMS]):
-        link = item_link(node, atom)
-        if base_url and link:
-            link = urljoin(base_url, link)
-        url = text.article_url(link)
+        try:
+            url = text.article_url(item_link(node, atom, base_url))
+        except ValueError:  # one broken item must not cost the whole feed
+            continue
         title = text.clean(first_text(node, "title"), 500)
         if not url or not title:
             continue
@@ -257,14 +281,18 @@ def alternates(body: bytes, base_url: str):
     except Exception:  # noqa: BLE001  (broken HTML: use what was found)
         pass
     result = []
+    seen = set()
     for href, title in parser.found:
         try:
             url = net.check_url(urljoin(base_url, href))
-        except net.FetchError:
-            continue
-        if url not in [r["url"] for r in result]:
+        except (net.FetchError, ValueError):
+            continue  # a broken or unsafe candidate: skip it, keep looking
+        if url not in seen:
+            seen.add(url)
             result.append({"url": url, "title": title or text.clean(parser.title, 120)})
-    return result[:8]
+            if len(result) == 8:
+                break
+    return result
 
 
 def discover(url, download=None):

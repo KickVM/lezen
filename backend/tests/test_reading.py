@@ -120,6 +120,41 @@ def test_parse_atom_and_rejects_entities_and_garbage():
         feeds.parse(b"<html><body>Geen feed</body></html>")
 
 
+def test_feed_links_relative_atom_self_and_broken_items():
+    """B07/B08: relative RSS links, Atom entries with only self or an enclosure, one broken
+    item between good ones and an unknown encoding."""
+    rss = b"""<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>Voorbeeldblog</title>
+  <item><title>Relatief artikel</title><link>/2026/12/relatief</link></item>
+  <item><title>Kapot adres</title><link>http://[kapot/artikel</link></item>
+  <item><title>Gewoon artikel</title><link>https://blog.example.org/gewoon</link></item>
+</channel></rss>"""
+    items = feeds.parse(rss, "https://blog.example.org/feed.xml")["items"]
+    assert [item["url"] for item in items] == [
+        "https://blog.example.org/2026/12/relatief", "https://blog.example.org/gewoon",
+    ]
+    atom = b"""<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Weekblad</title>
+  <entry><title>Alleen self</title><id>urn:1</id>
+    <link rel="self" href="https://weekblad.example.com/feed/1.xml"/>
+    <link rel="enclosure" type="audio/mpeg" href="https://weekblad.example.com/1.mp3"/></entry>
+  <entry><title>Relatieve pagina</title><id>urn:2</id>
+    <link rel="self" href="https://weekblad.example.com/feed/2.xml"/>
+    <link rel="alternate" type="text/html" href="/a/twee"/></entry>
+</feed>"""
+    items = feeds.parse(atom, "https://weekblad.example.com/feed.xml")["items"]
+    assert [item["url"] for item in items] == ["https://weekblad.example.com/a/twee"]
+    odd = (b'<?xml version="1.0" encoding="x-onbekend"?><rss version="2.0"><channel>'
+           b"<title>Vreemd</title><item><title>Toch leesbaar</title>"
+           b"<link>https://vreemd.example/a</link></item></channel></rss>")
+    assert feeds.parse(odd)["items"][0]["url"] == "https://vreemd.example/a"
+    page = (b'<html><head><link rel="alternate" type="application/rss+xml" href="http://[kapot">'
+            b'<link rel="alternate" type="application/rss+xml" href="/feed.xml"></head></html>')
+    assert [c["url"] for c in feeds.alternates(page, "https://site.example.org/")] == [
+        "https://site.example.org/feed.xml",
+    ]
+
+
 def test_parse_beehiiv_rss_and_ai_report_catalog():
     entry = catalog.BY_KEY["ai-report"]
     assert entry == {
@@ -875,6 +910,13 @@ def test_tech_policy_press_catalog_can_be_enabled(client, login):
         headers=ORIGIN,
     )
     assert response.status_code == 200 and response.json()["enabled"] is True
+    # B06: a name of only spaces is refused instead of saved empty.
+    blank = client.patch(
+        f"/api/reading/sources/{source['id']}",
+        json={"name": "   ", "version": response.json()["version"]},
+        headers=ORIGIN,
+    )
+    assert blank.status_code == 422 and "naam" in blank.json()["detail"]
 
 
 def test_tech_policy_press_import_limits_large_feed_and_uses_sparse_window(
@@ -1400,6 +1442,15 @@ def test_teletext_brief_breaks_on_sentences_and_words():
     assert teletext.sentences(names.summary) == [
         "Minister J. de Vries sprak met dr. Jansen over het plan.",
         "Daarna volgde een debat.",
+    ]
+    # B14: a closing quote or bracket stays with its sentence.
+    assert teletext.sentences(
+        'De minister zei: "Dit is onaanvaardbaar." Het debat gaat door (tot vanavond.) Morgen '
+        "volgt een stemming."
+    ) == [
+        'De minister zei: "Dit is onaanvaardbaar."',
+        "Het debat gaat door (tot vanavond.)",
+        "Morgen volgt een stemming.",
     ]
 
 

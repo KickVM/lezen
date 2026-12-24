@@ -118,11 +118,13 @@ def sentences(text):
     """Split on a sentence end followed by a capital; initials and abbreviations stay together."""
     result, start = [], 0
     for match in SENTENCE_END.finditer(text):
-        before = text[start : match.start() + 1]
+        # The sentence ends after its closing quote or bracket, not right after the full stop.
+        end = match.start() + len(match.group(0).rstrip())
+        before = text[start:end]
         last = before.rsplit(" ", 1)[-1].rstrip(".!?…\"'”’)").lower()
         if match.group(0)[0] == "." and (len(last) == 1 or last in ABBREVIATIONS):
             continue
-        result.append(text[start : match.start() + 1].strip())
+        result.append(before.strip())
         start = match.end()
     if text[start:].strip():
         result.append(text[start:].strip())
