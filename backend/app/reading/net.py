@@ -78,25 +78,31 @@ def read_limited(response, limit, deadline=None):
             keep(chunk)
         return b"".join(chunks)
     inflater = _inflater(encoding)
+    gzip = encoding in {"gzip", "x-gzip"}
+    prefix = b""
     for chunk in raw_chunks:
+        past(deadline)
         if inflater is None:  # deflate: zlib header (78 xx) or a raw stream
-            wrapped = (
-                len(chunk) >= 2 and chunk[0] & 0x0F == 8 and (chunk[0] << 8 | chunk[1]) % 31 == 0
-            )
+            chunk = prefix + chunk
+            if len(chunk) < 2:
+                prefix = chunk
+                continue
+            wrapped = chunk[0] & 0x0F == 8 and (chunk[0] << 8 | chunk[1]) % 31 == 0
             inflater = zlib.decompressobj(zlib.MAX_WBITS if wrapped else -zlib.MAX_WBITS)
         data = chunk
         while data:
+            if inflater.eof:
+                if not gzip:
+                    raise FetchError("unavailable")
+                inflater = _inflater(encoding)
             try:
                 out = inflater.decompress(data, limit - size + 1)
             except zlib.error:
                 raise FetchError("unavailable") from None
             keep(out)
-            data = inflater.unconsumed_tail
-            if inflater.eof and inflater.unused_data and encoding in {"gzip", "x-gzip"}:
-                data = inflater.unused_data  # another gzip member follows
-                inflater = _inflater(encoding)
-    if inflater is not None:
-        keep(inflater.flush())
+            data = inflater.unused_data if inflater.eof else inflater.unconsumed_tail
+    if inflater is None or not inflater.eof:
+        raise FetchError("unavailable")
     return b"".join(chunks)
 
 

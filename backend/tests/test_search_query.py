@@ -34,6 +34,10 @@ def parsed(raw):
         # Een dag zonder jaar is nooit in de toekomst: 24 december is vorig jaar.
         ("24 december", ([], [], date(2025, 12, 24), date(2025, 12, 24))),
         ("30 februari", (["30", "februari"], [], None, None)),
+        ("29 februari", ([], [], date(2024, 2, 29), date(2024, 2, 29))),
+        ("31 februari 2026 brug", (["31", "februari", "2026", "brug"], [], None, None)),
+        ("29 februari 2026 maart 2026",
+         (["29", "februari", "2026"], [], date(2026, 3, 1), date(2026, 3, 31))),
         ("vandaag", ([], [], TODAY, TODAY)),
         ("Gisteren kabinet", (["kabinet"], [], date(2026, 12, 22), date(2026, 12, 22))),
         ("eergisteren", ([], [], date(2026, 12, 21), date(2026, 12, 21))),
@@ -62,6 +66,11 @@ def test_parse_query_limits_terms():
         today=TODAY,
     )
     assert len(result.terms) == 8 and len(result.excluded) == 8
+
+
+def test_leap_day_without_year_before_the_leap_day_in_current_year():
+    result = parse_query("29 februari", today=date(2028, 2, 28))
+    assert result.date_from == result.date_to == date(2024, 2, 29)
 
 
 def test_vorige_maand_in_januari_is_december_van_vorig_jaar():

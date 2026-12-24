@@ -550,7 +550,8 @@ export function ReadingWorkspace() {
   }
 
   const showSearch = searchOpen || Boolean(search);
-  const noSources = data ? !data.has_sources : !sources.length && !loading;
+  const noSources = view !== "saved" && view !== "read"
+    && (data ? !data.has_sources : !sources.length && !loading);
 
   /** Sneltoetsen (lib/shortcuts.ts): j/k, o, s, m, /, r, 1-7 en ?. Niet in Teletekst of een venster. */
   function runShortcut(command: ShortcutCommand) {

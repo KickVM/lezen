@@ -124,21 +124,26 @@ def _find_date(text: str, today: date) -> tuple[date | None, date | None, str]:
         if _valid_year(year):
             return picked, picked, _cut(text, match)
 
-    match = DAY_MONTH_RE.search(text)
-    if match:
-        day, month = int(match.group(1)), MONTHS[match.group(2).lower()]
-        year = int(match.group(3)) if match.group(3) else today.year
-        try:
-            picked = date(year, month, day)
-            if not match.group(3) and picked > today:
-                picked = date(year - 1, month, day)
-        except ValueError:
-            picked = None
-        if picked and _valid_year(picked.year):
-            return picked, picked, _cut(text, match)
+    invalid_month_starts = set()
+    for day_month in DAY_MONTH_RE.finditer(text):
+        day, month = int(day_month.group(1)), MONTHS[day_month.group(2).lower()]
+        explicit_year = day_month.group(3)
+        if explicit_year:
+            year = int(explicit_year)
+            if _valid_year(year) and 1 <= day <= monthrange(year, month)[1]:
+                picked = date(year, month, day)
+                return picked, picked, _cut(text, day_month)
+            invalid_month_starts.add(day_month.start(2))
+        elif 1 <= day <= monthrange(2000, month)[1]:  # maximum in a leap year
+            latest = today.year - int((month, day) > (today.month, today.day))
+            for year in range(min(latest, 2100), 1969, -1):
+                if day <= monthrange(year, month)[1]:
+                    picked = date(year, month, day)
+                    return picked, picked, _cut(text, day_month)
 
-    match = MONTH_YEAR_RE.search(text)
-    if match:
+    for match in MONTH_YEAR_RE.finditer(text):
+        if match.start() in invalid_month_starts:
+            continue  # leave an invalid full date as search terms
         month, year = MONTHS[match.group(1).lower()], int(match.group(2))
         if _valid_year(year):
             first = date(year, month, 1)

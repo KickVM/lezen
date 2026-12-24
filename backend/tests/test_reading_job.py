@@ -207,15 +207,15 @@ def test_only_the_duplicate_address_conflict_is_ignored():
     assert not duplicate_url(other)
 
 
-def _bomb_download(body, encoding, limit):
+def _encoded_download(body, encoding, chunk_size=16_384):
     import httpx
 
     class Streamed(httpx.SyncByteStream):
         """Raw bytes in pieces, as from the network (not read and unpacked by httpx first)."""
 
         def __iter__(self):
-            for start in range(0, len(body), 16_384):
-                yield body[start : start + 16_384]
+            for start in range(0, len(body), chunk_size):
+                yield body[start : start + chunk_size]
 
     def handler(request):
         assert request.headers["accept-encoding"] == "gzip, deflate"
@@ -251,16 +251,35 @@ def test_download_unpacks_in_steps_and_refuses_a_zip_bomb(monkeypatch):
         (text, "", text),
     ]
     for body, encoding, expected in cases:
-        use(httpx.MockTransport(_bomb_download(body, encoding, 0)))
-        assert net.download("https://feed.example.nl/rss").body == expected
-    use(httpx.MockTransport(_bomb_download(bomb, "gzip", 0)))
+        for chunk_size in (1, 16_384):
+            use(httpx.MockTransport(_encoded_download(body, encoding, chunk_size)))
+            assert net.download("https://feed.example.nl/rss").body == expected
+    use(httpx.MockTransport(_encoded_download(bomb, "gzip")))
     with pytest.raises(net.FetchError) as caught:
         net.download("https://feed.example.nl/rss", limit=1_000_000)
     assert caught.value.code == "large"
-    use(httpx.MockTransport(_bomb_download(b"xx", "br", 0)))
+    use(httpx.MockTransport(_encoded_download(b"xx", "br")))
     with pytest.raises(net.FetchError) as caught:
         net.download("https://feed.example.nl/rss")
     assert caught.value.code == "unavailable"
+
+
+def test_download_rejects_an_incomplete_gzip_member(monkeypatch):
+    import gzip
+
+    import httpx
+    import pytest
+
+    monkeypatch.setattr(net, "resolve", lambda host, port: {"93.184.215.14"})
+    member = gzip.compress(b"<rss>Een bericht</rss>")
+    for body in (member[:-1], member[:-10], member + member[:-1]):
+        transport = httpx.MockTransport(_encoded_download(body, "gzip", chunk_size=1))
+        monkeypatch.setattr(net, "client", lambda transport=transport: httpx.Client(
+            transport=transport
+        ))
+        with pytest.raises(net.FetchError) as caught:
+            net.download("https://feed.example.nl/rss")
+        assert caught.value.code == "unavailable"
 
 
 def test_next_checked_address_is_tried_when_connecting_fails(monkeypatch):

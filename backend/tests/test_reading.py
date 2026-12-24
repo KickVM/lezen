@@ -2889,6 +2889,34 @@ def test_new_article_in_a_read_story_stays_read():
         assert other.read_at is None and other.hidden_at is None
 
 
+def test_returning_original_article_inherits_story_state(client, login):
+    login()
+    original = add(client, "nos")
+    remaining = add(client, "ad")
+    now = utcnow()
+    title = "Kabinet presenteert plan voor goedkopere kinderopvang"
+    first = {"url": "https://nos.example/artikel/1", "title": title}
+    second = {"url": "https://krant.example/artikel/2", "title": title}
+    with SessionLocal() as db:
+        store_items(db, db.get(ReadingSource, original["id"]), [first], now)
+        store_items(db, db.get(ReadingSource, remaining["id"]), [second], now)
+        other = db.scalar(select(ReadingArticle).where(ReadingArticle.url == second["url"]))
+        other.read_at = other.hidden_at = now
+        db.commit()
+    assert client.delete(
+        f"/api/reading/sources/{original['id']}",
+        params={"version": original["version"]},
+        headers=ORIGIN,
+    ).status_code == 204
+    original = add(client, "nos")
+    with SessionLocal() as db:
+        assert store_items(db, db.get(ReadingSource, original["id"]), [first], now) == 1
+        returned = db.scalar(select(ReadingArticle).where(ReadingArticle.url == first["url"]))
+        assert returned.story_key == returned.url_hash
+        assert returned.read_at is not None and aware(returned.read_at) == now
+        assert returned.hidden_at is not None and aware(returned.hidden_at) == now
+
+
 def test_removing_a_source_keeps_articles_another_source_brought(client, login, monkeypatch):
     login()
     nos = add(client, "nos")

@@ -140,11 +140,12 @@ def store_items(db, source, items, now, recent=None):
         section = source.section or (categories[0] if categories else "") or section_from_url(url)
         tokens = title_tokens(item["title"])
         places = title_places(item["title"])
-        story = recent.story(tokens, published, places) or digest
+        matched_story = recent.story(tokens, published, places)
         # Joining a story you already read (or hid) keeps it read (or hidden).
         read_at, hidden_at = (
-            story_state(db, source.user_id, story) if story != digest else (None, None)
+            story_state(db, source.user_id, matched_story) if matched_story else (None, None)
         )
+        story = matched_story or digest
         article = ReadingArticle(
             user_id=source.user_id,
             source_id=source.id,
