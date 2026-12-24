@@ -3201,3 +3201,26 @@ def test_words_of_a_custom_source_name_stay_possible_subjects(client, login):
         headers=ORIGIN,
     ).json()
     assert saved["interests"] == ["waterstof"] and saved["muted"] == []
+
+
+def test_corrected_title_derives_subjects_again_and_position_is_current():
+    """B10: a feed correction with a sport label is recognised; the position follows the feed."""
+    now = utcnow()
+    with SessionLocal() as db:
+        source = db.get(ReadingSource, insert_source(db, "Regio Correctie"))
+        item = {"url": "https://regio.example/c1", "title": "Wedstrijd in het stadion",
+                "published_at": now, "position": 0}
+        store_items(db, source, [item], now)
+        db.commit()
+        row = db.scalar(select(ReadingArticle))
+        assert row.position == 0 and "eredivisie" not in (row.topics or [])
+        store_items(db, source, [{
+            **item, "title": "Ajax wint ruim in het stadion", "categories": ["Eredivisie"],
+            "position": 7,
+        }], now)
+        db.commit()
+        row = db.scalar(select(ReadingArticle))
+        assert row.title == "Ajax wint ruim in het stadion"
+        assert row.section == "Eredivisie" and "eredivisie" in row.topics
+        assert text.is_sport(section=row.section, url=row.url, topics=row.topics, title=row.title)
+        assert row.position == 7

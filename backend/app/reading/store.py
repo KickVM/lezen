@@ -91,11 +91,25 @@ def store_items(db, source, items, now, recent=None):
         )
         if existing is not None:
             if existing.source_id == source.id:
-                # Feeds correct titles and intros; keep the newest text and best position.
-                existing.title = item["title"][:500]
+                # Feeds correct titles and intros: keep the newest text, and derive subjects,
+                # section and long-read again from it (a corrected title can add a sport
+                # label or change the subject). The position is the current place in the feed:
+                # a story that was on top this morning is not the main item forever.
+                title = item["title"][:500]
+                categories = item.get("categories") or []
+                if title != existing.title or categories:
+                    section = (
+                        source.section or (categories[0] if categories else "")
+                        or section_from_url(url)
+                    )
+                    existing.topics = topics_for(title, categories)
+                    existing.section = section[:80]
+                    existing.long_read = is_long_read(section, categories, title)
+                existing.title = title
                 existing.summary = (item.get("summary") or "")[:1200] or existing.summary
+                existing.author = (item.get("author") or "")[:200] or existing.author
                 existing.image_url = item.get("image_url") or existing.image_url
-                existing.position = min(existing.position, item.get("position", 99))
+                existing.position = int(item.get("position", 99))
             elif source.id not in {a.get("source_id") for a in existing.also or []}:
                 existing.also = [
                     *(existing.also or []),
