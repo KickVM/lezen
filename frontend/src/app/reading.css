@@ -967,6 +967,12 @@
 .reading-article-text .liveblog > * + * {
   margin-top: 0;
 }
+.reading-resume {
+  margin: 0 0 var(--space-3, 12px);
+}
+.reading-resume .desk-secondary {
+  gap: 0.4rem;
+}
 .liveblog-stale {
   display: flex;
   flex-wrap: wrap;

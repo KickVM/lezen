@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   BookmarkCheck,
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 import { api, send } from "@/lib/api";
 import { useListState, useScrollMemory } from "@/lib/use-list-state";
+import { POSITION_MIN, loadPositions, resumeFraction, resumeLabel, savePosition } from "@/lib/reading-position";
 import {
   READING_VIEWS,
   alwaysShowAction,
@@ -1235,6 +1237,11 @@ function ArticleReader({
   useEffect(() => {
     onActionRef.current = onAction;
   });
+  // Verder lezen waar je was: de laatste scrollverhouding en of de tekst echt te lezen was.
+  const fractionRef = useRef(0);
+  const resumableRef = useRef(false);
+  const resumePendingRef = useRef(false);
+  const [resume, setResume] = useState<number | null>(null);
 
   // Leesvoortgang: de balk onder de kop volgt het scrollen, zonder opnieuw te renderen.
   useEffect(() => {
@@ -1250,6 +1257,12 @@ function ArticleReader({
         scrollHeight: scroller.scrollHeight,
       });
       bar.style.transform = `scaleX(${progress})`;
+      fractionRef.current = progress;
+      // Zelf verder gescrold: de knop om naar de vorige plek te springen is dan overbodig.
+      if (resumePendingRef.current && progress >= POSITION_MIN) {
+        resumePendingRef.current = false;
+        setResume(null);
+      }
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -1309,6 +1322,48 @@ function ArticleReader({
 
   // Onderaan het artikel gekomen? Pas na het laden en na het ophalen van de volledige tekst.
   const ready = Boolean(article) && !fetching;
+
+  // Verder lezen: na het laden van een gewoon artikel met tekst de bewaarde plek aanbieden, en bij
+  // sluiten, doorgaan of wegschakelen (pagehide op iOS) de plek bewaren of vergeten.
+  const resumable = Boolean(article && !article.liveblog && hasArticleText(article.body.blocks, problem));
+  const readRef = useRef(false);
+  useEffect(() => {
+    resumableRef.current = resumable;
+    readRef.current = Boolean(article?.read);
+  }, [resumable, article?.read]);
+  const offeredRef = useRef(false);
+  useEffect(() => {
+    if (!ready || !resumable || offeredRef.current) return;
+    offeredRef.current = true;
+    const found = resumeFraction(loadPositions(), id, Date.now());
+    if (found !== null) {
+      resumePendingRef.current = true;
+      setResume(found);
+    }
+  }, [ready, resumable, id]);
+  useEffect(() => {
+    const store = () => {
+      if (!resumableRef.current) return;
+      // Niet gescrold terwijl de knop nog stond: de oude plek blijft bewaard.
+      if (resumePendingRef.current && fractionRef.current < POSITION_MIN) return;
+      // Uitgelezen of als gelezen gemarkeerd: vergeten (1 ligt boven POSITION_MAX).
+      savePosition(id, reachedBottomRef.current || readRef.current ? 1 : fractionRef.current);
+    };
+    window.addEventListener("pagehide", store);
+    return () => {
+      window.removeEventListener("pagehide", store);
+      store();
+    };
+  }, [id]);
+
+  function jumpToResume() {
+    const scroller = progressRef.current?.closest("dialog");
+    if (scroller && resume !== null) {
+      scroller.scrollTo({ top: resume * (scroller.scrollHeight - scroller.clientHeight) });
+    }
+    resumePendingRef.current = false;
+    setResume(null);
+  }
   useEffect(() => {
     reachedBottomRef.current = false;
     const end = endRef.current;
@@ -1498,6 +1553,13 @@ function ArticleReader({
                   op een iPhone opent de krantenapp als die is geïnstalleerd.
                 </p>
               </div>
+            )}
+            {resume !== null && (
+              <p className="reading-resume">
+                <button type="button" className="desk-secondary" onClick={jumpToResume}>
+                  <ArrowDown size={16} aria-hidden="true" /> {resumeLabel(resume)}
+                </button>
+              </p>
             )}
             {cover && <ArticleImage key={cover} src={cover} cover />}
             <div className="reading-article-text">

@@ -411,6 +411,13 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   (`lezen-tekstgrootte`, `lezen-letter`) en een klein script in `<head>` zet hem vóór de eerste
   render als `data-reader-size`/`data-reader-font` op `<html>` (`lib/reader-prefs.ts`,
   `components/reader-settings.tsx`), zodat de tekst niet verspringt.
+- **Verder lezen waar je was**: sluit je een gewoon artikel met tekst ergens tussen 10% en 92%,
+  dan onthoudt dit apparaat die plek (`localStorage` `lezen-positie`: alleen artikel-id,
+  verhouding en tijd; hooguit 60 artikelen, 14 dagen; `lib/reading-position.ts`). Open je het
+  artikel opnieuw, dan staat boven de tekst *Verder lezen waar je was (45%)*; die knop springt
+  ernaartoe en verdwijnt ook zodra je zelf verder scrolt. Uitgelezen of als gelezen gemarkeerd:
+  de plek wordt vergeten. Niet bij liveblogs. Ook bij wegschakelen op de iPhone (`pagehide`)
+  wordt de plek bewaard.
 - **Sneltoetsen** op een computer of tablet met toetsenbord (`lib/shortcuts.ts`; overzicht via
   *Sneltoetsen* naast *Bijgewerkt* of met `?`): `j`/`k` volgend/vorig artikel, `o` of Enter openen,
   `s` Later lezen aan/uit, `m` Gelezen aan/uit (met de gewone melding en *Ongedaan maken*; verdwijnt
@@ -541,6 +548,9 @@ De proef voor *Volgende* (eigen context, licht en donker) opent een gewoon artik
 scrolt naar onderen, controleert de knop (44 px, niet onder de voetbalk, geen overloop), gaat door
 naar het volgende artikel, controleert dat het eerste als gelezen is gemarkeerd en dat na sluiten
 de focus op het volgende verhaal staat.
+De proef voor *Verder lezen* (eigen context, licht en donker) sluit een artikel halverwege,
+opent het opnieuw en controleert de knop (44 px, label met percentage, geen overloop) en de
+sprong naar de bewaarde plek.
 De apparatenproef controleert *Ingelogde apparaten* in Instellingen in licht en donker (geen
 overloop, knoppen van 44 px), één apparaat uitloggen en *Overal anders uitloggen*.
 De widgetproef opent `/?artikel=<id>` (de lezer gaat open en het adres wordt opgeschoond) en

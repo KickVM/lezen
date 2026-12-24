@@ -744,6 +744,54 @@ for (const theme of ["light", "dark"]) {
   if (restored.slice(0, before.length).join("|") !== before.join("|")) failures.push(`alles gelezen ${theme}: Ongedaan maken herstelt de lijst niet`);
 }
 
+// Verder lezen waar je was: halverwege sluiten, opnieuw openen, knop gebruiken. Eigen context.
+result.resume = {};
+for (const theme of ["light", "dark"]) {
+  const resumeContext = await browser.newContext({
+    ...devices["iPhone 13"], locale: "nl-NL", timezoneId: "Europe/Amsterdam", serviceWorkers: "block",
+    colorScheme: theme,
+  });
+  await resumeContext.addCookies([{ name: "lezen_session", value: "meting", url: BASE }]);
+  const tab = await resumeContext.newPage();
+  tab.setDefaultTimeout(10_000);
+  await tab.goto(`${BASE}/?tab=latest`, { waitUntil: "networkidle" });
+  const link = tab.locator(".reading-list > li").filter({ hasNotText: "Liveblog" }).locator(".story-link").first();
+  const dialog = tab.locator(".reading-article-dialog");
+  await link.click();
+  await dialog.locator(".reading-article-text p").first().waitFor();
+  await tab.waitForLoadState("networkidle");
+  const firstOpen = await tab.locator(".reading-resume").count();
+  await dialog.evaluate(async (element) => {
+    element.scrollTop = (element.scrollHeight - element.clientHeight) * 0.5;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  });
+  await dialog.locator("footer").getByRole("button", { name: "Terug" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const stored = await tab.evaluate(() => localStorage.getItem("lezen-positie"));
+  await link.click();
+  const button = tab.locator(".reading-resume button");
+  await button.waitFor();
+  const metrics = await button.evaluate((el) => ({
+    label: el.textContent?.trim(),
+    height: el.getBoundingClientRect().height,
+    overflowX: document.documentElement.scrollWidth - innerWidth,
+  }));
+  await tab.screenshot({ path: `${OUT}/verder-lezen-${theme}.png` });
+  await button.click();
+  await tab.waitForTimeout(300);
+  const after = await dialog.evaluate((element) => ({
+    fraction: Math.round((element.scrollTop / (element.scrollHeight - element.clientHeight)) * 100) / 100,
+    buttonGone: !document.querySelector(".reading-resume"),
+  }));
+  result.resume[theme] = { firstOpen, stored: Boolean(stored), ...metrics, ...after };
+  await resumeContext.close();
+  if (firstOpen !== 0) failures.push(`verder lezen ${theme}: knop al bij eerste keer openen`);
+  if (!/^Verder lezen waar je was \((4[5-9]|5[0-5])%\)$/.test(metrics.label ?? "")) failures.push(`verder lezen ${theme}: label ${metrics.label}`);
+  if (metrics.height < 44) failures.push(`verder lezen ${theme}: knop ${metrics.height}px hoog`);
+  if (metrics.overflowX > 0) failures.push(`verder lezen ${theme}: overloop`);
+  if (Math.abs(after.fraction - 0.5) > 0.06 || !after.buttonGone) failures.push(`verder lezen ${theme}: sprong naar ${after.fraction}`);
+}
+
 // Zoeken met meer dan acht woorden: de melding staat onder het veld, zonder overloop.
 result.searchNote = {};
 for (const theme of ["light", "dark"]) {
