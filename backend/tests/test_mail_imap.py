@@ -295,3 +295,50 @@ def test_imap_sender_with_accents_gives_a_clear_error(monkeypatch):
         )
     assert caught.value.code == "sender"
     assert "accenten" in imap.explain("sender")
+
+
+@pytest.mark.parametrize(
+    ("search", "fetch", "expected"),
+    [
+        (("NO", [b"zoeken geweigerd"]), None, "search"),
+        (("OK", [b""]), None, []),
+        (("OK", [b"41 42"]), ("NO", []), "fetch"),
+    ],
+)
+def test_imap_refused_search_or_fetch_is_an_error_not_an_empty_round(
+    monkeypatch, search, fetch, expected
+):
+    """N05: a refused SEARCH or only failed FETCHes must not look like a quiet success."""
+    monkeypatch.setattr(net, "resolve", lambda host, port: {"93.184.215.14"})
+
+    class FakeIMAP:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def login(self, user, pw):
+            return ("OK", [b"ok"])
+
+        def select(self, folder, readonly=False):
+            return ("OK", [b"1"])
+
+        def uid(self, command, *args):
+            return search if command == "search" else fetch
+
+        def logout(self):
+            return ("BYE", [b""])
+
+    monkeypatch.setattr(imap, "PinnedIMAP4_SSL", FakeIMAP)
+    call = dict(
+        host="imap.voorbeeld.nl", port=993, username="lezer@voorbeeld.nl", password="geheim",
+        folder="INBOX", use_ssl=True, sender="@krant.example.nl",
+    )
+    if isinstance(expected, str):
+        with pytest.raises(imap.MailError) as caught:
+            imap.fetch_messages(**call)
+        assert caught.value.code == expected
+        assert imap.explain(expected).startswith("De mailserver")
+        from app.reading.router import explain
+
+        assert explain(expected).startswith("De mailserver")
+    else:
+        assert imap.fetch_messages(**call) == expected

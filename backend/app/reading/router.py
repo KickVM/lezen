@@ -84,6 +84,8 @@ ERRORS = {
         "Gebruik het domein, zoals @krant.nl."
     ),
     "cursor": "De ophaalpositie was ongeldig en is hersteld.",
+    "search": "De mailserver weigerde de zoekopdracht. Lezen probeert het later opnieuw.",
+    "fetch": "De mailserver gaf de nieuwsbrieven niet vrij. Lezen probeert het later opnieuw.",
 }
 MAX_SOURCES = 100
 IMAGE_MAX_BYTES = 5_000_000

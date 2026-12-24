@@ -39,6 +39,8 @@ IMAP_ERRORS = {
     ),
     "missing": "De gekoppelde mailbox bestaat niet meer.",
     "sender": "De mailserver kan niet zoeken op een afzender met letters met accenten.",
+    "search": "De mailserver weigerde de zoekopdracht. Lezen probeert het later opnieuw.",
+    "fetch": "De mailserver gaf de nieuwsbrieven niet vrij. Lezen probeert het later opnieuw.",
 }
 
 
@@ -256,10 +258,15 @@ def fetch_messages(
     conn = _connect(host, port, username, password, folder, use_ssl)
     try:
         status, data = conn.uid("search", None, "SINCE", since, "FROM", f'"{term}"')
-        if status != "OK" or not data or not data[0]:
+        # A refused search is an error, not "no newsletters": otherwise the source would show a
+        # fresh success while nothing could be read.
+        if status != "OK":
+            raise MailError("search")
+        if not data or not data[0]:
             return []
         uids = data[0].split()[-limit:]
         messages = []
+        failed = 0
         for uid in reversed(uids):
             uid_str = uid.decode("ascii", errors="ignore")
             if not uid_str:
@@ -267,6 +274,7 @@ def fetch_messages(
             # Partial fetch: a newsletter with large attachments never exceeds the limit.
             f_status, fetched = conn.uid("fetch", uid, f"(BODY.PEEK[]<0.{MAX_MESSAGE_BYTES}>)")
             if f_status != "OK" or not fetched:
+                failed += 1  # not returned, so not marked as seen: the next round tries again
                 continue
             raw_bytes = None
             for part in fetched:
@@ -277,6 +285,8 @@ def fetch_messages(
                 continue
             parsed = _extract_html(raw_bytes)
             messages.append({"id": f"imap:{folder}:{uid_str}", **parsed})
+        if failed and not messages:
+            raise MailError("fetch")
         return messages
     except TimeoutError:
         raise MailError("timeout") from None
