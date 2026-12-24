@@ -15,6 +15,12 @@ from app.reading.models import (
 from app.users.models import User, UserSession
 from app.widget.models import WidgetToken
 
+ARTICLE_FIELDS = (
+    "id", "story_key", "source_id", "source_name", "url", "title", "summary", "author",
+    "section", "topics", "published_at", "opened_at", "saved_at", "read_at", "hidden_at",
+    "body_status",
+)
+
 
 def privacy_export(db: Session, user_id: str) -> dict:
     user = db.get(User, user_id)
@@ -22,11 +28,6 @@ def privacy_export(db: Session, user_id: str) -> dict:
         select(ReadingSource)
         .where(ReadingSource.user_id == user_id)
         .order_by(ReadingSource.created_at, ReadingSource.id)
-    ).all()
-    articles = db.scalars(
-        select(ReadingArticle)
-        .where(ReadingArticle.user_id == user_id)
-        .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
     ).all()
     profiles = db.scalars(
         select(ReadingProfile).where(ReadingProfile.user_id == user_id)
@@ -58,6 +59,15 @@ def privacy_export(db: Session, user_id: str) -> dict:
         .where(UserSession.user_id == user_id)
         .order_by(UserSession.created_at, UserSession.id)
     ).all()
+
+    # Only the exported columns, read in batches: never the sealed article text, which can be
+    # many megabytes per archive and is not part of the export anyway.
+    articles = db.execute(
+        select(*(getattr(ReadingArticle, name) for name in ARTICLE_FIELDS))
+        .where(ReadingArticle.user_id == user_id)
+        .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
+        .execution_options(yield_per=2000)
+    )
 
     return {
         "exported_at": utcnow().isoformat(),

@@ -3157,3 +3157,28 @@ def test_adding_a_source_at_the_same_moment_gives_409_not_500(client, login, mon
     assert response.status_code == 409 and "staat al" in response.json()["detail"]
     assert locks == [OWNER]
     assert len(client.get("/api/reading/sources").json()["sources"]) == 1
+
+
+def test_privacy_export_never_loads_the_sealed_article_text():
+    """A08: an archive with long texts: the export reads only the exported columns."""
+    import tracemalloc
+
+    now = utcnow()
+    with SessionLocal() as db:
+        for n in range(150):
+            db.add(ReadingArticle(
+                user_id=OWNER, source_name="Krant", url=f"https://voorbeeld.nl/lang{n}",
+                url_hash=f"lang{n}", title=f"Lang stuk {n}", story_key=f"lang{n}",
+                published_at=now, fetched_at=now, body_status="full",
+                body_ciphertext="x" * 200_000,
+            ))
+        db.commit()
+    with SessionLocal() as db:
+        tracemalloc.start()
+        export = privacy_export(db, OWNER)
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+    assert len(export["reading_articles"]) == 150
+    assert "body_ciphertext" not in export["reading_articles"][0]
+    assert export["reading_articles"][0]["body_status"] == "full"
+    assert peak < 10_000_000  # the texts alone would be 30 MB
