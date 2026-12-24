@@ -33,7 +33,32 @@ def verify_password(password_hash: str, password: str) -> bool:
 DUMMY_HASH = hasher.hash(secrets.token_urlsafe(24))
 
 
-def create_session(db: Session, user: User) -> str:
+_SYSTEMS = (
+    ("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"),
+    ("CrOS", "ChromeOS"), ("Macintosh", "Mac"), ("Mac OS X", "Mac"), ("Linux", "Linux"),
+)
+_BROWSERS = (
+    ("Edg/", "Edge"), ("EdgiOS", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"),
+    ("FxiOS", "Firefox"), ("CriOS", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari"),
+)
+
+
+def device_label(user_agent: str | None) -> str | None:
+    """A coarse, recognisable label like "Safari op iPhone"; the User-Agent itself is not kept.
+
+    The iPhone homescreen app and Scriptable send no "Safari/" token: then only the system.
+    """
+    agent = (user_agent or "")[:512]
+    system = next((name for token, name in _SYSTEMS if token in agent), None)
+    browser = next((name for token, name in _BROWSERS if token in agent), None)
+    if system and browser:
+        return f"{browser} op {system}"
+    return system or browser
+
+
+def create_session(
+    db: Session, user: User, request: Request | None = None, method: str = "password"
+) -> str:
     settings = get_settings()
     token = secrets.token_urlsafe(32)
     now = utcnow()
@@ -43,6 +68,8 @@ def create_session(db: Session, user: User) -> str:
         expires_at=now + timedelta(days=settings.session_days),
         created_at=now,
         last_seen_at=now,
+        device=device_label(request.headers.get("user-agent")) if request is not None else None,
+        method=method,
     )
     db.add(session)
     return token

@@ -505,7 +505,8 @@ de zes navigatielabels en hun aanraakdoelen, en de Teletekst-weergave (40 kolomm
 aanraakdoelen, springen naar 104 en pijl rechts). De lezerproef controleert direct sluiten,
 terugkerende focus, de acties en de compacte melding met Ongedaan maken in licht en donker.
 De voortgangsproef (eigen context, licht en donker) controleert dat de balk leeg begint, halverwege
-de helft en onderaan vol is, en op de onderrand van de kop staat.
+gelijk is aan de werkelijke scrollverhouding op dat moment (ook als de tekst na het scrollen nog
+groeit) en onderaan vol is, en op de onderrand van de kop staat.
 De sportproef controleert de aanraakdoelen, het direct verdwijnen van de kaart en Ongedaan maken.
 De liveblogproef controleert het label *Liveblog* in de metaregel (zelfde kleur als de tijd), vijf
 updates met de nieuwste bovenaan, *Lees verder* en *Oudere updates tonen* (44 px), geen overloop en
@@ -516,6 +517,8 @@ De proef voor *Volgende* (eigen context, licht en donker) opent een gewoon artik
 scrolt naar onderen, controleert de knop (44 px, niet onder de voetbalk, geen overloop), gaat door
 naar het volgende artikel, controleert dat het eerste als gelezen is gemarkeerd en dat na sluiten
 de focus op het volgende verhaal staat.
+De apparatenproef controleert *Ingelogde apparaten* in Instellingen in licht en donker (geen
+overloop, knoppen van 44 px), één apparaat uitloggen en *Overal anders uitloggen*.
 De widgetproef opent `/?artikel=<id>` (de lezer gaat open en het adres wordt opgeschoond) en
 controleert de sectie *Widget op beginscherm* in licht en donker: geen overloop, aanraakdoelen van
 44 px en invoer van 16 px.

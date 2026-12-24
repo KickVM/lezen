@@ -113,6 +113,7 @@ def test_valid_ticket_gives_session_and_returns_to_next(client):
     assert response.headers["cache-control"] == "private, no-store"
     assert client.get("/api/auth/me").json()["email"] == OWNER_EMAIL
     assert sessions() == 1
+    assert client.get("/api/auth/sessions").json()["items"][0]["method"] == "start"
     # The state cookie is spent.
     assert "lezen_sso" not in client.cookies
 

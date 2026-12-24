@@ -515,8 +515,12 @@ for (const theme of ["light", "dark"]) {
     const bar = element.querySelector(".reading-progress");
     const header = element.querySelector(":scope > header").getBoundingClientRect();
     const rect = bar.getBoundingClientRect();
+    const room = element.scrollHeight - element.clientHeight;
     return {
       fraction: Math.round((rect.width / header.width) * 100) / 100,
+      // De verhouding op het meetmoment: groeit de tekst na het scrollen (foto, volledige tekst),
+      // dan moet de balk meegroeien in plaats van op de oude waarde te blijven staan.
+      expected: room > 0 ? Math.round((element.scrollTop / room) * 100) / 100 : 0,
       atHeaderBottom: Math.abs(rect.bottom - header.bottom) <= 1,
       visibleTop: rect.top >= 0,
       color: getComputedStyle(bar).backgroundColor,
@@ -535,7 +539,9 @@ for (const theme of ["light", "dark"]) {
   result.progress[theme] = { start, middle, end };
   await progressContext.close();
   if (start.fraction !== 0) failures.push(`voortgang ${theme}: begint op ${start.fraction}`);
-  if (Math.abs(middle.fraction - 0.5) > 0.05) failures.push(`voortgang ${theme}: halverwege ${middle.fraction}`);
+  if (Math.abs(middle.fraction - middle.expected) > 0.05 || middle.expected < 0.2) {
+    failures.push(`voortgang ${theme}: halverwege ${middle.fraction} (verwacht ${middle.expected})`);
+  }
   if (end.fraction < 0.99) failures.push(`voortgang ${theme}: onderaan ${end.fraction}`);
   if (!end.atHeaderBottom || !end.visibleTop) failures.push(`voortgang ${theme}: balk niet onder de kop`);
 }
@@ -578,6 +584,41 @@ for (const theme of ["light", "dark"]) {
 }
 assert.ok(await page.locator("#widget .mailbox-list li").count() === 1);
 assert.ok(await page.getByRole("button", { name: "Script kopiëren" }).isEnabled());
+
+// Ingelogde apparaten (Instellingen › Account): lijst, één apparaat uitloggen, overal anders.
+result.devices = {};
+for (const theme of ["light", "dark"]) {
+  await page.emulateMedia({ colorScheme: theme });
+  await open("/instellingen", "#apparaten-titel");
+  const list = page.locator(".device-list");
+  await list.waitFor();
+  await list.scrollIntoViewIfNeeded();
+  const metrics = await page.evaluate(() => {
+    const list = document.querySelector(".device-list");
+    const buttons = [...list.querySelectorAll("button"),
+      ...[...document.querySelectorAll("button")].filter((b) => b.textContent?.includes("Overal anders uitloggen"))];
+    return {
+      overflowX: document.documentElement.scrollWidth - innerWidth,
+      rows: list.querySelectorAll("li").length,
+      first: list.querySelector("li strong")?.textContent?.trim(),
+      small: buttons.map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0 && r.height < 44).length,
+    };
+  });
+  result.devices[theme] = metrics;
+  await list.screenshot({ path: `${OUT}/apparaten-${theme}.png` });
+  if (metrics.overflowX > 0) failures.push(`apparaten ${theme}: overloop ${metrics.overflowX}px`);
+  if (metrics.small > 0) failures.push(`apparaten ${theme}: ${metrics.small} knoppen kleiner dan 44px`);
+  if (theme === "light") {
+    if (metrics.rows !== 3 || !metrics.first?.startsWith("Chrome op Mac")) failures.push(`apparaten: lijst ${JSON.stringify(metrics)}`);
+    await page.getByRole("button", { name: "Safari op iPhone uitloggen" }).click();
+    await page.getByText("Safari op iPhone is uitgelogd.").waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".device-list li").length === 2);
+    await page.getByRole("button", { name: "Overal anders uitloggen" }).click();
+    await page.getByText("1 ander apparaat is uitgelogd.").waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".device-list li").length === 1);
+    if (await page.getByRole("button", { name: "Overal anders uitloggen" }).count()) failures.push("apparaten: knop blijft staan");
+  }
+}
 
 // "Volgende" onderaan de lezer: uitgelezen artikel wordt gelezen, het volgende opent en bij
 // sluiten staat de focus op dat volgende verhaal. Eigen context, los van de stappen hierboven.

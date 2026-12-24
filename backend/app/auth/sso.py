@@ -312,7 +312,7 @@ def sso_callback(
     if user is None or not user.is_active:
         logger.info(json.dumps({"event": "sso_rejected", "reason": "user"}))
         return login_redirect("geen-account")
-    token = create_session(db, user)
+    token = create_session(db, user, request, method="start")
     audit(db, user.id, "auth.sso_login")
     db.commit()
     response = RedirectResponse(safe_next(stored["n"]), status_code=303, headers=NO_STORE)

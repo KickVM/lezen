@@ -1,5 +1,7 @@
 """Authentication routes: login, logout, current user, password change, privacy export."""
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field, SecretStr
 from sqlalchemy import delete, func, select
@@ -19,7 +21,7 @@ from app.auth.security import (
     verify_password,
 )
 from app.core.config import get_settings
-from app.core.database import get_db, utcnow
+from app.core.database import aware, get_db, utcnow
 from app.core.http import audit, mutations
 from app.core.rate_limit import limit_login
 from app.core.schemas import InputModel
@@ -73,7 +75,7 @@ def login(
     if hasher.check_needs_rehash(user.password_hash):
         user.password_hash = hasher.hash(body.password.get_secret_value())
         user.updated_at = utcnow()
-    token = create_session(db, user)
+    token = create_session(db, user, request)
     audit(db, user.id, "auth.login")
     db.commit()
     set_session_cookie(response, token)
@@ -117,7 +119,7 @@ def change_password(
     # A new password also ends the widget codes: they may have been shared with the old one.
     if revoke_widget_tokens(db, user.id):
         audit(db, user.id, "widget.tokens_revoked")
-    token = create_session(db, user)
+    token = create_session(db, user, request)
     audit(db, user.id, "auth.password_changed")
     db.commit()
     set_session_cookie(response, token)
@@ -127,3 +129,81 @@ def change_password(
 @router.get("/export")
 def export_data(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return privacy_export(db, user.id)
+
+
+def _session_token_hash(request: Request) -> str:
+    return token_digest(request.cookies.get(get_settings().cookie_name) or "")
+
+
+def _when(value):
+    return aware(value).isoformat() if value else None
+
+
+@router.get("/sessions")
+def list_sessions(
+    request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    """Ingelogde apparaten: this device first, then the most recently active."""
+    own = _session_token_hash(request)
+    now = utcnow()
+    rows = db.scalars(
+        select(UserSession).where(UserSession.user_id == user.id, UserSession.expires_at > now)
+    ).all()
+    items = [
+        {
+            "id": row.id,
+            "device": row.device,
+            "method": row.method,
+            "created_at": _when(row.created_at),
+            "last_seen_at": _when(row.last_seen_at),
+            "current": row.token_hash == own,
+        }
+        for row in rows
+    ]
+    current = [item for item in items if item["current"]]
+    others = sorted(
+        (item for item in items if not item["current"]),
+        key=lambda item: item["last_seen_at"] or "", reverse=True,
+    )
+    return {"items": current + others}
+
+
+@router.delete("/sessions/{session_id}", status_code=204, dependencies=mutations)
+def end_session(
+    session_id: UUID,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Log one other device out. This device logs out with Uitloggen."""
+    row = db.scalar(
+        select(UserSession).where(
+            UserSession.id == str(session_id), UserSession.user_id == user.id
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Dit apparaat is al uitgelogd.")
+    if row.token_hash == _session_token_hash(request):
+        raise HTTPException(status_code=400, detail="Gebruik Uitloggen voor dit apparaat.")
+    db.delete(row)
+    audit(db, user.id, "auth.session_ended")
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/sessions/end-others", dependencies=mutations)
+def end_other_sessions(
+    request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    """Log every other device out; this one stays logged in. Widget codes are not touched."""
+    result = db.execute(
+        delete(UserSession).where(
+            UserSession.user_id == user.id,
+            UserSession.token_hash != _session_token_hash(request),
+        )
+    )
+    ended = result.rowcount or 0
+    if ended:
+        audit(db, user.id, "auth.other_sessions_ended")
+    db.commit()
+    return {"ended": ended}

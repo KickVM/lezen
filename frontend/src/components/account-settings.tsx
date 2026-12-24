@@ -3,11 +3,12 @@ import { useState, type FormEvent } from "react";
 import { Download, KeyRound, LogOut } from "lucide-react";
 import { api, send } from "@/lib/api";
 import { logout } from "@/lib/session";
+import { DeviceSessions } from "./device-sessions";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "Dit is niet gelukt. Probeer opnieuw.");
 const MIN_PASSWORD = 10;
 
-/** Instellingen: wachtwoord wijzigen, privacy-export en uitloggen. */
+/** Instellingen: wachtwoord wijzigen, ingelogde apparaten, privacy-export en uitloggen. */
 export function AccountSettings({ name, email }: { name: string; email: string }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -118,6 +119,8 @@ export function AccountSettings({ name, email }: { name: string; email: string }
           </button>
         </div>
       </form>
+
+      <DeviceSessions />
 
       <h3 className="appearance-heading">Privacy</h3>
       <p className="muted">

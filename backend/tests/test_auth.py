@@ -11,7 +11,7 @@ from app.auth.security import hasher
 from app.core.config import Settings, get_settings
 from app.core.database import SessionLocal
 from app.main import app
-from app.users.models import User, UserSession
+from app.users.models import AuditLog, User, UserSession
 from app.widget.models import WidgetToken
 
 ORIGIN = {"Origin": "http://localhost:3000"}
@@ -493,3 +493,99 @@ def test_cli_reads_password_from_stdin_or_prompt_and_checks_input(capsys, monkey
         "--name", "n" * 121,
     ]) == 1
     capsys.readouterr()
+
+
+OWNER_EMAIL_FOR_DEVICES = "eigenaar@voorbeeld.nl"
+OWNER_PASSWORD_FOR_DEVICES = "test-wachtwoord-eigenaar"
+IPHONE = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
+)
+MAC_CHROME = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+@pytest.mark.parametrize(
+    ("agent", "label"),
+    [
+        (IPHONE, "Safari op iPhone"),
+        (MAC_CHROME, "Chrome op Mac"),
+        ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+         "Firefox op Windows"),
+        ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+         "Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0", "Edge op Windows"),
+        ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 "
+         "(KHTML, like Gecko) Mobile/15E148", "iPhone"),
+        ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) "
+         "Chrome/131.0.0.0 Mobile Safari/537.36", "Chrome op Android"),
+        ("testclient", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_device_label_is_coarse(agent, label):
+    from app.auth.security import device_label
+
+    assert device_label(agent) == label
+
+
+def test_logged_in_devices_can_be_listed_and_logged_out(client, login):
+    phone = TestClient(app)
+    response = phone.post(
+        "/api/auth/login",
+        json={"email": OWNER_EMAIL_FOR_DEVICES, "password": OWNER_PASSWORD_FOR_DEVICES},
+        headers={**ORIGIN, "User-Agent": IPHONE},
+    )
+    assert response.status_code == 200
+    client.headers["User-Agent"] = MAC_CHROME
+    login()
+    third = TestClient(app)
+    third.post(
+        "/api/auth/login",
+        json={"email": OWNER_EMAIL_FOR_DEVICES, "password": OWNER_PASSWORD_FOR_DEVICES},
+        headers=ORIGIN,
+    )
+
+    items = client.get("/api/auth/sessions").json()["items"]
+    assert len(items) == 3
+    assert items[0]["current"] is True and items[0]["device"] == "Chrome op Mac"
+    assert items[0]["method"] == "password"
+    assert {item["device"] for item in items[1:]} == {"Safari op iPhone", None}
+    assert all("token" not in key for item in items for key in item)
+
+    # This device is ended with Uitloggen, not here.
+    assert client.delete(f"/api/auth/sessions/{items[0]['id']}", headers=ORIGIN).status_code == 400
+    iphone = next(item for item in items if item["device"] == "Safari op iPhone")
+    assert client.delete(f"/api/auth/sessions/{iphone['id']}").status_code == 403  # no Origin
+    assert client.delete(f"/api/auth/sessions/{iphone['id']}", headers=ORIGIN).status_code == 204
+    assert phone.get("/api/auth/me").status_code == 401
+    assert client.delete(f"/api/auth/sessions/{iphone['id']}", headers=ORIGIN).status_code == 404
+
+    assert client.post("/api/auth/sessions/end-others", headers=ORIGIN).json() == {"ended": 1}
+    assert third.get("/api/auth/me").status_code == 401
+    assert client.get("/api/auth/me").status_code == 200
+    assert [item["current"] for item in client.get("/api/auth/sessions").json()["items"]] == [True]
+    with SessionLocal() as db:
+        actions = set(db.scalars(select(AuditLog.action)))
+    assert {"auth.session_ended", "auth.other_sessions_ended"} <= actions
+
+    export = client.get("/api/auth/export").json()["sessions"]
+    assert [row["device"] for row in export] == ["Chrome op Mac"]
+    assert "token_hash" not in export[0]
+
+
+def test_other_owner_cannot_end_my_session(client, login):
+    from app.auth.security import create_session
+
+    with SessionLocal() as db:
+        other = User(email="ander@voorbeeld.nl", name="Ander", password_hash=hasher.hash("x" * 12))
+        db.add(other)
+        db.flush()
+        create_session(db, other)
+        db.commit()
+        foreign = db.scalar(select(UserSession).where(UserSession.user_id == other.id)).id
+    login()
+    assert client.delete(f"/api/auth/sessions/{foreign}", headers=ORIGIN).status_code == 404
+    assert len(client.get("/api/auth/sessions").json()["items"]) == 1

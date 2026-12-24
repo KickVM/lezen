@@ -2049,12 +2049,13 @@ def test_migration_restores_stories_hidden_by_less(test_db):
         assert min(row.version for row in rows if row.story_key == "less") == 2
 
 
-def test_widget_tokens_is_the_only_migration_head():
+def test_session_device_is_the_only_migration_head():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     scripts = ScriptDirectory.from_config(Config("alembic.ini"))
-    assert scripts.get_heads() == ["0005_widget_tokens"]
+    assert scripts.get_heads() == ["0006_session_device"]
+    assert scripts.get_revision("0006_session_device").down_revision == "0005_widget_tokens"
     assert scripts.get_revision("0005_widget_tokens").down_revision == "0004_source_always_show"
     assert scripts.get_revision("0004_source_always_show").down_revision == "0003_story_sport"
     assert scripts.get_revision("0003_story_sport").down_revision == "0002_less_reduces"

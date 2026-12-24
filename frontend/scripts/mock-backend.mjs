@@ -190,6 +190,14 @@ const widgetTokens = [];
 /** Artikel-id: "a3-0" of een deep-link-id zoals 00000000-0000-4000-8000-000000000003. */
 const articleIndex = (id) => (/^[0-9a-f-]{36}$/.test(id) ? Number(id.slice(-12)) : Number(id.slice(1).split("-")[0]));
 
+// Ingelogde apparaten: dit apparaat, een iPhone via Start en een oude sessie zonder label.
+const hoursAgo = (hours) => new Date(Date.now() - hours * 3600_000).toISOString();
+let deviceSessions = [
+  { id: "s1", device: "Chrome op Mac", method: "password", created_at: hoursAgo(30), last_seen_at: hoursAgo(0), current: true },
+  { id: "s2", device: "Safari op iPhone", method: "start", created_at: hoursAgo(200), last_seen_at: hoursAgo(3), current: false },
+  { id: "s3", device: null, method: null, created_at: hoursAgo(600), last_seen_at: hoursAgo(500), current: false },
+];
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://mock");
   const json = (body, status = 200) => {
@@ -197,6 +205,18 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(body));
   };
   if (url.pathname === "/api/auth/me") return json({ id: "u1", email: "lezer@voorbeeld.nl", name: "Lezer" });
+  if (url.pathname === "/api/auth/sessions") return json({ items: deviceSessions });
+  if (url.pathname === "/api/auth/sessions/end-others" && req.method === "POST") {
+    const ended = deviceSessions.filter((item) => !item.current).length;
+    deviceSessions = deviceSessions.filter((item) => item.current);
+    return json({ ended });
+  }
+  const deviceSession = url.pathname.match(/^\/api\/auth\/sessions\/([^/]+)$/);
+  if (deviceSession && req.method === "DELETE") {
+    deviceSessions = deviceSessions.filter((item) => item.id !== deviceSession[1] || item.current);
+    res.writeHead(204);
+    return res.end();
+  }
   if (url.pathname === "/api/reading/articles/a0-0/images/cover") {
     res.writeHead(200, { "Content-Type": "image/svg+xml" });
     return res.end(image(0));

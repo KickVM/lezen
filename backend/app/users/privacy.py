@@ -12,7 +12,7 @@ from app.reading.models import (
     ReadingSource,
     ReadingStorySport,
 )
-from app.users.models import User
+from app.users.models import User, UserSession
 from app.widget.models import WidgetToken
 
 
@@ -51,6 +51,12 @@ def privacy_export(db: Session, user_id: str) -> dict:
         select(WidgetToken)
         .where(WidgetToken.user_id == user_id)
         .order_by(WidgetToken.created_at, WidgetToken.id)
+    ).all()
+
+    sessions = db.scalars(
+        select(UserSession)
+        .where(UserSession.user_id == user_id)
+        .order_by(UserSession.created_at, UserSession.id)
     ).all()
 
     return {
@@ -147,5 +153,16 @@ def privacy_export(db: Session, user_id: str) -> dict:
                 ),
             }
             for row in widget_tokens
+        ],
+        # Ingelogde apparaten: coarse label and times only, never the session token or hash.
+        "sessions": [
+            {
+                "device": row.device,
+                "method": row.method,
+                "created_at": aware(row.created_at).isoformat() if row.created_at else None,
+                "last_seen_at": aware(row.last_seen_at).isoformat() if row.last_seen_at else None,
+                "expires_at": aware(row.expires_at).isoformat() if row.expires_at else None,
+            }
+            for row in sessions
         ],
     }

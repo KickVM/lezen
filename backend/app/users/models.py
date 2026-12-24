@@ -31,6 +31,10 @@ class UserSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Only a coarse label such as "Safari op iPhone", never the full User-Agent, and how the
+    # session was made: "password" or "start" (Bonkbox Start). Empty for older sessions.
+    device: Mapped[str | None] = mapped_column(String(60))
+    method: Mapped[str | None] = mapped_column(String(12))
 
 
 class AuditLog(Base):

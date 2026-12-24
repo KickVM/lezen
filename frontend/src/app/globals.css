@@ -990,6 +990,10 @@ input[type="radio"] {
   flex: 1 1 200px;
   overflow-wrap: anywhere;
 }
+.device-current {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
 .mailbox-actions {
   display: flex;
   flex-wrap: wrap;
