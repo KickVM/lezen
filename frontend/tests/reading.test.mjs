@@ -7,6 +7,7 @@ import {
   ALL_READ_LIMIT,
   staleNotice,
   sizedImage,
+  isPartialText,
   TELETEXT_INDEX,
   ago,
   applyAction,
@@ -749,4 +750,10 @@ test("sizedImage vraagt bij de eigen proxy een kleinere kopie, andere adressen b
   );
   assert.equal(sizedImage("/api/reading/articles/a1/images/cover", "lead"), "/api/reading/articles/a1/images/cover?size=lead");
   assert.equal(sizedImage("https://cdn.voorbeeld.nl/foto.jpg", "thumb"), "https://cdn.voorbeeld.nl/foto.jpg");
+});
+
+test("isPartialText: tekst met betaalmuur is niet uitgelezen", () => {
+  assert.equal(isPartialText([{ type: "p", text: "Openbaar deel." }, { type: "paywall", text: "" }]), true);
+  assert.equal(isPartialText([{ type: "p", text: "Hele tekst." }]), false);
+  assert.equal(isPartialText(null), false);
 });

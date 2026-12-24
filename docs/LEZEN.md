@@ -380,6 +380,13 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   de intro of een externe link), dan wordt er niets automatisch gemarkeerd; per ongeluk openen en weer wegklikken markeert niets. Alle sluitroutes (Terug, ×, Escape,
   buiten klikken) doen hetzelfde. Zet je het artikel zelf terug op ongelezen, dan blijft het ongelezen.
   Artikelen die alleen in de eigen app of browser van de krant openen, worden niet automatisch gemarkeerd.
+  Is alleen het openbare deel vóór een betaalmuur opgehaald (blok `paywall` aan het eind, nu bij
+  AI Report), dan staat onderaan *De rest van dit artikel staat achter de betaalmuur* en wordt
+  het ook niet automatisch gemarkeerd (`isPartialText` in `lib/reading.ts`).
+- **Volledige tekst, afkappen**: een alinea boven 6000 tekens wordt na een zin gesplitst en een
+  lijst boven 60 punten loopt door in een volgend blok; de woordtelling telt alleen wat getoond
+  wordt. Bij meerdere JSON-LD-artikelen op een pagina gebruikt Lezen het artikel waarvan het
+  adres (`url`, `@id`, `mainEntityOfPage`) of de kop bij de pagina hoort (`main_items`).
 - **Volgende**: onderaan de lezer staat het eerstvolgende verhaal uit de lijst waaruit je het
   artikel opende (titel en krant). Zo lees je door zonder terug naar de lijst. Verhalen uit hetzelfde
   cluster en verhalen die alleen in de app of browser van de krant openen, slaat Lezen over (`nextStory`

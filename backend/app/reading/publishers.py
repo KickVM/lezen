@@ -291,6 +291,9 @@ class AiReport(Free):
         for block in found.blocks:
             text = block.get("text", "") if isinstance(block, dict) else ""
             if re.match(r"^(Al geabonneerd\? Inloggen|Dit zit achter de betaalmuur)", text, re.I):
+                # Only the public part: say so at the end, so the reader shows a note and
+                # leaving the article does not mark it as read.
+                cleaned.append({"type": "paywall", "text": ""})
                 break
             cleaned.append(block)
         found.blocks = cleaned
@@ -414,9 +417,13 @@ class Ftm(Publisher):
     note = "Gewoon inlogformulier op ftm.nl; 'Ingelogd blijven' staat aan."
 
     def classes(self, page):
+        """Class names next to the login and membership markers. Membership markers can sit on
+        their own element (without logged_in/logged_out), so they are looked for separately."""
         found = set()
         for match in re.finditer(r"class=\"([^\"]*\blogged_(?:in|out)\b[^\"]*)\"", page.text):
             found.update(match.group(1).split())
+        for match in re.finditer(r"class=\"[^\"]*\b(not_member|no-member)\b[^\"]*\"", page.text):
+            found.add(match.group(1))
         return found
 
     def user(self, page):

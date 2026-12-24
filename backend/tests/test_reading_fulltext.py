@@ -465,6 +465,11 @@ def test_ai_report_public_text_and_real_pro_teaser():
         "geabonneerd" in b.get("text", "") or "betaalmuur" in b.get("text", "")
         for b in found.blocks
     )
+    # T12: the public part ends with a marker, so the reader says so and does not auto-read.
+    assert found.blocks[-1] == {"type": "paywall", "text": ""}
+    whole = html(f'<div id="content-blocks">{paragraphs(8, 240)}</div>')
+    found = adapter.read(page("https://ai-report.beehiiv.com/p/heel", whole))
+    assert not any(b.get("type") == "paywall" for b in found.blocks)
 
     pro = html('<div class="paywalled-content">Al geabonneerd? Inloggen</div>',
                head=ld({"@type": "NewsArticle", "isAccessibleForFree": False}))
@@ -597,11 +602,17 @@ def test_ftm_alert_danger_wrong_credentials_is_not_changed(web):
         (None, "logged_in member", True, True),
         (None, "logged_out not_member", False, False),
         (None, "logged_in no-member", True, False),
+        # T11: the membership marker on its own element, without user JSON.
+        (None, "logged_in|not_member", True, False),
+        (None, "logged_in|no-member", True, False),
     ],
 )
 def test_ftm_user_state_and_css_fallback(user, classes, logged, access):
     script = f'<script>window.FTM.user = {json.dumps(user)};</script>' if user else ""
-    response = page("https://www.ftm.nl/artikelen/x", html(script, body_class=classes))
+    body_class, _, element_class = classes.partition("|")
+    if element_class:
+        script += f'<div class="banner {element_class}">Word lid</div>'
+    response = page("https://www.ftm.nl/artikelen/x", html(script, body_class=body_class))
     adapter = publishers.PUBLISHERS["ftm"]
     assert adapter.logged_in(response) is logged
     assert adapter.has_access(response) is access

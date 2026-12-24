@@ -77,7 +77,9 @@ export type ArticleBlock =
   | { type: "list"; ordered: boolean; items: string[] }
   | { type: "img"; src: string; caption: string }
   /** Begin van een liveblogupdate: tijd als tekst ("14:32") en zo mogelijk als ISO-tijd. */
-  | { type: "time"; text: string; at?: string };
+  | { type: "time"; text: string; at?: string }
+  /** Hier begint de betaalmuur: alleen het openbare deel staat erboven. */
+  | { type: "paywall"; text: string };
 
 export type ReadingArticle = Story & {
   body: {
@@ -517,6 +519,11 @@ export function hasArticleText(blocks: ArticleBlock[] | null | undefined, proble
   });
 }
 
+/** Of de tekst maar een deel is (het openbare stuk vóór een betaalmuur). */
+export function isPartialText(blocks: ArticleBlock[] | null | undefined): boolean {
+  return Boolean(blocks?.some((block) => block.type === "paywall"));
+}
+
 /**
  * Of sluiten het artikel automatisch als gelezen markeert. Een liveblog verandert nog en wordt
  * nooit automatisch gelezen; de knop Gelezen werkt wel.
@@ -592,6 +599,7 @@ function minutesOfDay(text: string): number | null {
 function blockLength(block: ArticleBlock): number {
   if (block.type === "list") return block.items.join(" ").length;
   if (block.type === "img") return 200;
+  if (block.type === "paywall") return 0;
   return block.text.length;
 }
 

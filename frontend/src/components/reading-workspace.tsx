@@ -36,6 +36,7 @@ import {
   staleNotice,
   SEARCH_MAX_LENGTH,
   sizedImage,
+  isPartialText,
   ago,
   appLabel,
   articleCover,
@@ -1409,7 +1410,8 @@ function ArticleReader({
       article && !changing &&
       shouldAutoMarkRead({
         loaded: true,
-        textAvailable: hasArticleText(article.body.blocks, problem),
+        // Alleen het openbare deel vóór een betaalmuur is niet uitgelezen.
+        textAvailable: hasArticleText(article.body.blocks, problem) && !isPartialText(article.body.blocks),
         read: article.read,
         reachedEnd: reachedBottomRef.current,
         manualUnread: manualUnreadRef.current,
@@ -1776,6 +1778,12 @@ function ReadBlock({ block }: { block: ArticleBlock }) {
       const time = liveTime({ text: block.text, at: block.at ?? null });
       return time ? <p className="liveblog-time">{time}</p> : null;
     }
+    case "paywall":
+      return (
+        <p className="muted reading-paywall-note" role="note">
+          De rest van dit artikel staat achter de betaalmuur. Lees verder met Openen op de site.
+        </p>
+      );
     case "h": return <h3>{block.text}</h3>;
     case "p": return <p>{block.text}</p>;
     case "quote": return <blockquote>{block.text}</blockquote>;
