@@ -39,6 +39,34 @@ export const SHORTCUT_HELP: { keys: string[]; label: string }[] = [
   { keys: ["Esc"], label: "Lezer of venster sluiten" },
 ];
 
+/** Sneltoetsen in de geopende lezer (ook in de hulp). */
+export const READER_SHORTCUT_HELP: { keys: string[]; label: string }[] = [
+  { keys: ["n"], label: "Volgende verhaal" },
+  { keys: ["s"], label: "Later lezen aan of uit" },
+  { keys: ["m"], label: "Gelezen aan of uit" },
+];
+
+export type ReaderCommand = { type: "next" } | { type: "save" } | { type: "read" };
+
+/**
+ * Sneltoetsen in de lezer: n volgende verhaal, s Later lezen, m Gelezen. Dezelfde regels als in de
+ * lijst: niet met Ctrl/Cmd/Alt, niet tijdens typen en niet als iets anders de toets al afhandelde.
+ */
+export function readerCommand(event: KeyInput, target?: unknown): ReaderCommand | null {
+  if (event.defaultPrevented || event.isComposing) return null;
+  if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  if (isTypingTarget(target)) return null;
+  switch (event.key) {
+    case "n":
+      return { type: "next" };
+    case "s":
+      return { type: "save" };
+    case "m":
+      return { type: "read" };
+  }
+  return null;
+}
+
 /** Typt de gebruiker ergens in (veld, keuzelijst, bewerkbare tekst)? Dan zijn letters gewoon tekst. */
 export function isTypingTarget(target: unknown): boolean {
   if (!target || typeof target !== "object") return false;

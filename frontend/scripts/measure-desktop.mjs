@@ -116,6 +116,29 @@ for (const browserName of BROWSERS) {
           result.focus.push({ browser: browserName, scheme, how, focused: focused.tag, ok });
           if (!ok) fail(`${browserName}-${scheme}: focus na sluiten met ${how} op ${focused.tag}, niet op het artikel`);
         }
+
+        // Sneltoetsen in de lezer: n opent het volgende verhaal, s bewaart voor later en sluit.
+        await link.focus();
+        await page.keyboard.press("Enter");
+        await page.waitForSelector("dialog[open] .reading-article-content");
+        await page.waitForTimeout(200);
+        const before = await page.locator("dialog[open] > header h2, dialog[open] > header h1").first().innerText();
+        await page.keyboard.press("n");
+        await page.waitForTimeout(400);
+        const after = await page.locator("dialog[open] > header h2, dialog[open] > header h1").first().innerText();
+        // De nagemaakte backend onthoudt over de rondes heen: was het al bewaard, dan zet s het terug.
+        const saveButton = page.locator('dialog[open] footer button[aria-label="Later lezen"]');
+        const wasSaved = (await saveButton.getAttribute("aria-pressed")) === "true";
+        await page.keyboard.press("s");
+        await page.waitForTimeout(400);
+        const closed = (await page.locator("dialog[open]").count()) === 0;
+        const toast = await page.locator("[role=status]").allInnerTexts();
+        const nowSaved = closed ? null : (await saveButton.getAttribute("aria-pressed")) === "true";
+        result.readerKeys = [...(result.readerKeys ?? []), { browser: browserName, scheme, moved: before !== after, wasSaved, closed }];
+        if (before === after) fail(`${browserName}-${scheme}: n opende geen volgend verhaal`);
+        if (!wasSaved && (!closed || !toast.some((text) => /Bewaard/.test(text)))) fail(`${browserName}-${scheme}: s bewaarde niet (${toast.join(" | ")})`);
+        if (wasSaved && nowSaved !== false) fail(`${browserName}-${scheme}: s zette Later lezen niet uit`);
+        if (!closed) await page.keyboard.press("Escape");
       }
       await context.close();
     }

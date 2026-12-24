@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { SHORTCUT_HELP, isTypingTarget, moveIndex, shortcutCommand } from "../src/lib/shortcuts.ts";
+import {
+  READER_SHORTCUT_HELP,
+  SHORTCUT_HELP,
+  isTypingTarget,
+  moveIndex,
+  readerCommand,
+  shortcutCommand,
+} from "../src/lib/shortcuts.ts";
 
 const key = (value, extra = {}) => ({ key: value, ...extra });
 
@@ -56,4 +63,15 @@ test("de hulp noemt elke toets en de leeswerkruimte zet de toetsen uit in Telete
   const workspace = await readFile(new URL("../src/components/reading-workspace.tsx", import.meta.url), "utf8");
   assert.match(workspace, /shortcutsActive = view !== "teletext" && readerId === null && !helpOpen/);
   assert.match(workspace, /document\.querySelector\("dialog\[open\]"\)/);
+});
+
+test("in de lezer: n volgende verhaal, s Later lezen, m Gelezen", () => {
+  assert.deepEqual(readerCommand(key("n")), { type: "next" });
+  assert.deepEqual(readerCommand(key("s")), { type: "save" });
+  assert.deepEqual(readerCommand(key("m")), { type: "read" });
+  assert.equal(readerCommand(key("j")), null);
+  assert.equal(readerCommand(key("n", { metaKey: true })), null);
+  assert.equal(readerCommand(key("n", { defaultPrevented: true })), null);
+  assert.equal(readerCommand(key("s"), { tagName: "INPUT", type: "text" }), null);
+  assert.deepEqual(READER_SHORTCUT_HELP.map(({ keys }) => keys.join("")), ["n", "s", "m"]);
 });

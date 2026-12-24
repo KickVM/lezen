@@ -89,7 +89,14 @@ import { Dialog } from "./ui/dialog";
 import { TeletextView } from "./teletext-view";
 import { HEADER_SLOT_ID } from "@/lib/navigation";
 import { ARTICLE_PARAM, articleParam, withoutArticleParam } from "@/lib/widget";
-import { SHORTCUT_HELP, moveIndex, shortcutCommand, type ShortcutCommand } from "@/lib/shortcuts";
+import {
+  READER_SHORTCUT_HELP,
+  SHORTCUT_HELP,
+  moveIndex,
+  readerCommand,
+  shortcutCommand,
+  type ShortcutCommand,
+} from "@/lib/shortcuts";
 
 const PAGE = 30;
 const TOAST_MS = 3000;
@@ -855,6 +862,17 @@ export function ReadingWorkspace() {
               ))}
             </tbody>
           </table>
+          <h3 className="appearance-heading">In een geopend artikel</h3>
+          <table className="reading-shortcuts">
+            <tbody>
+              {READER_SHORTCUT_HELP.map(({ keys, label }) => (
+                <tr key={label}>
+                  <th scope="row">{keys.map((key) => <kbd key={key}>{key}</kbd>)}</th>
+                  <td>{label}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </Dialog>
       )}
       {readerId && (
@@ -1357,6 +1375,31 @@ function ArticleReader({
       store();
     };
   }, [id]);
+
+  // Sneltoetsen in de lezer: n volgende verhaal, s Later lezen, m Gelezen (alleen als er geen
+  // ander venster boven de lezer open staat).
+  const keyRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  keyRef.current = (event: KeyboardEvent) => {
+    if (document.querySelectorAll("dialog[open]").length > 1) return;
+    const command = readerCommand(event, event.target);
+    if (!command || !article) return;
+    if (command.type === "next") {
+      if (!next) return;
+      event.preventDefault();
+      goNext(next);
+    } else if (command.type === "save") {
+      event.preventDefault();
+      void change(article.saved ? "unsave" : "save");
+    } else {
+      event.preventDefault();
+      void change(article.read ? "unread" : "read");
+    }
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => keyRef.current(event);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   function jumpToResume() {
     const scroller = progressRef.current?.closest("dialog");

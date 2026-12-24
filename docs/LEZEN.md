@@ -437,6 +437,9 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
   `1`-`7` de weergaven Voor jou t/m Teletekst. Letters tellen niet tijdens typen in een veld, met
   Ctrl/Cmd/Alt erbij (browsersneltoetsen blijven werken), in een open venster of lezer, en niet in
   Teletekst, dat eigen cijfer- en pijltoetsen heeft. Op de telefoon is de knop verborgen.
+  In een geopend artikel werken `n` (Volgende verhaal), `s` (Later lezen aan/uit) en `m` (Gelezen
+  aan/uit), met dezelfde uitzonderingen en niet als er een ander venster boven de lezer open staat
+  (`readerCommand`; ook in het overzicht). De desktopmeting controleert `n` en `s`.
 - Licht, donker en systeemthema; bruikbaar op desktop en telefoon, volledig met het
   toetsenbord te bedienen en installeerbaar als PWA (de service worker cached geen `/api/`-antwoorden).
 
