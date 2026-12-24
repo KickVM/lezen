@@ -437,16 +437,27 @@ _CATALOG_TOPIC_NAMES = frozenset(
 
 
 def source_topic_names(names):
-    """Skip feed and publisher labels, including words extracted from a longer label."""
+    """Names that are never a subject: catalog publishers and labels (also single words, like
+    "nrc"), and the full names of your own sources.
+
+    A single word of your own source name only counts when it is in two or more of your source
+    names ("Tweakers Nieuws" and "Tweakers Reviews": "tweakers"). A custom source "Dossier
+    Waterstof" no longer blocks the subject "waterstof".
+    """
     return _CATALOG_TOPIC_NAMES | _own_topic_names(frozenset(names))
 
 
 @lru_cache(maxsize=1024)
 def _own_topic_names(names):
-    return frozenset(
-        term for name in names for term in _source_labels(str(name or ""))
-        if term and term not in _SOURCE_LABEL_EXCEPTIONS
-    )
+    found, counts = set(), {}
+    for name in names:
+        name = str(name or "")
+        key, parts = fold(name).strip(), words(name)
+        found.update({key, " ".join(parts)})
+        for word in {word for word in parts if word not in STOPWORDS}:
+            counts[word] = counts.get(word, 0) + 1
+    found.update(word for word, count in counts.items() if count >= 2)
+    return frozenset(term for term in found if term and term not in _SOURCE_LABEL_EXCEPTIONS)
 
 
 def topic_choices(title, summary, topics, section, *, blocked=()):

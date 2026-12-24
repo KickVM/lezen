@@ -3182,3 +3182,22 @@ def test_privacy_export_never_loads_the_sealed_article_text():
     assert "body_ciphertext" not in export["reading_articles"][0]
     assert export["reading_articles"][0]["body_status"] == "full"
     assert peak < 10_000_000  # the texts alone would be 30 MB
+
+
+def test_words_of_a_custom_source_name_stay_possible_subjects(client, login):
+    """R04: 'Dossier Waterstof' blocks only its own full name, not the subject 'waterstof';
+    a word in two own source names, and catalog publishers, stay blocked."""
+    names = {"Dossier Waterstof", "Tweakers Nieuws", "Tweakers Reviews"}
+    blocked = text.source_topic_names(names)
+    assert "dossier waterstof" in blocked and "waterstof" not in blocked
+    assert "tweakers" in blocked and "reviews" not in blocked
+    assert "volkskrant" in blocked
+    login()
+    with SessionLocal() as db:
+        insert_source(db, "Dossier Waterstof")
+    saved = client.put(
+        "/api/reading/profile",
+        json={"version": None, "interests": ["waterstof"], "muted": ["Dossier Waterstof"]},
+        headers=ORIGIN,
+    ).json()
+    assert saved["interests"] == ["waterstof"] and saved["muted"] == []

@@ -836,7 +836,8 @@ function InterestSettings({
     if (!updated[direction].some((term) =>
       term.localeCompare(label, "nl-NL", { sensitivity: "base" }) === 0
     )) {
-      setError("Kies een onderwerp, bijvoorbeeld klimaat of Gaza.");
+      // De server weigert alleen namen van kranten en eigen bronnen als onderwerp.
+      setError(`"${label}" is de naam van een krant of bron en telt niet als onderwerp. Kies een onderwerp, bijvoorbeeld klimaat of Gaza.`);
       return;
     }
     setTopic("");
