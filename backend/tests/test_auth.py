@@ -448,3 +448,38 @@ def test_last_seen_is_written_at_most_once_an_hour(client, login):
     with SessionLocal() as db:
         seen = db.scalar(select(UserSession)).last_seen_at
         assert utcnow() - aware(seen) < timedelta(minutes=1)
+
+
+def test_cli_reads_password_from_stdin_or_prompt_and_checks_input(capsys, monkeypatch):
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("wachtwoord-via-stdin\n"))
+    assert cli.main(["create-user", "--email", " Stdin@Voorbeeld.nl ", "--password-stdin"]) == 0
+    assert json.loads(capsys.readouterr().out)["email"] == "stdin@voorbeeld.nl"
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == "stdin@voorbeeld.nl"))
+        assert hasher.verify(user.password_hash, "wachtwoord-via-stdin")
+
+    typed = iter(["getypt-wachtwoord-1", "getypt-wachtwoord-1"])
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": next(typed))
+    assert cli.main(["reset-password", "--email", "stdin@voorbeeld.nl"]) == 0
+    capsys.readouterr()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == "stdin@voorbeeld.nl"))
+        assert hasher.verify(user.password_hash, "getypt-wachtwoord-1")
+
+    different = iter(["getypt-wachtwoord-1", "ander-wachtwoord-2"])
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": next(different))
+    assert cli.main(["reset-password", "--email", "stdin@voorbeeld.nl"]) == 1
+    assert "niet gelijk" in capsys.readouterr().err
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("x" * 501 + "\n"))
+    assert cli.main(["reset-password", "--email", "stdin@voorbeeld.nl", "--password-stdin"]) == 1
+    assert "hooguit 500" in capsys.readouterr().err
+    for email in ("", "   ", "geen-adres", "@voorbeeld.nl", "a" * 250 + "@v.nl"):
+        assert cli.main(["create-user", "--email", email, "--password", "lang-genoeg-123"]) == 1
+    assert cli.main([
+        "create-user", "--email", "naam@voorbeeld.nl", "--password", "lang-genoeg-123",
+        "--name", "n" * 121,
+    ]) == 1
+    capsys.readouterr()

@@ -31,7 +31,7 @@ docker compose up --build
 Account aanmaken in de backend-container:
 
 ```bash
-docker compose exec backend python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer" --password "<wachtwoord>"
+docker compose exec backend python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer"
 ```
 
 Open daarna `http://localhost:3000`.
@@ -44,7 +44,7 @@ cd backend
 python -m venv .venv
 .venv/Scripts/pip install -e ".[dev]"
 .venv/Scripts/alembic upgrade head
-.venv/Scripts/python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer" --password "<wachtwoord>"
+.venv/Scripts/python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer"
 .venv/Scripts/uvicorn app.main:app --reload --port 8000
 ```
 

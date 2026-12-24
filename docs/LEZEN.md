@@ -10,11 +10,16 @@ reden en een link naar het artikel.
 Lezen heeft geen openbare registratie. Accounts worden beheerd via de backend-CLI:
 
 ```bash
-python -m app.cli create-user --email lezer@voorbeeld.nl --name "Voorbeeld" --password "<wachtwoord>"
-python -m app.cli reset-password --email lezer@voorbeeld.nl --password "<nieuw-wachtwoord>"
+python -m app.cli create-user --email lezer@voorbeeld.nl --name "Voorbeeld"
+python -m app.cli reset-password --email lezer@voorbeeld.nl
 python -m app.cli list-users
 python -m app.cli delete-user --email lezer@voorbeeld.nl
 ```
+
+`create-user` en `reset-password` vragen het wachtwoord twee keer zonder het te tonen. Voor
+scripts leest `--password-stdin` de eerste regel van stdin. `--password` werkt nog, maar zet het
+wachtwoord in de shellgeschiedenis en de proceslijst. Wachtwoorden zijn 10 tot 500 tekens, net als
+in de app; e-mailadres (hooguit 254 tekens) en naam (hooguit 120) worden vooraf gecontroleerd.
 
 Authenticatie werkt met Argon2id-wachtwoordhashes, een `HttpOnly`-sessiecookie,
 `Origin`-controle op mutaties en rate limiting op inloggen en wijzigingen. Via
@@ -628,7 +633,7 @@ voorbeeldadres `https://jouw-node.voorbeeld.ts.net` wordt bij kopiëren vervange
    ```
 3. Maak je account aan in de draaiende backend-container:
    ```bash
-   docker compose exec backend python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer" --password "<wachtwoord>"
+   docker compose exec backend python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer"
    ```
 4. Open `http://localhost:3000`.
 
@@ -688,7 +693,7 @@ Tailscale Serve biedt de frontend op HTTPS-poort 443 binnen je tailnet aan.
 
    ```bash
    docker compose -f docker-compose.nas.yml --env-file .env.nas exec backend \
-     python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer" --password "<wachtwoord>"
+     python -m app.cli create-user --email lezer@voorbeeld.nl --name "Lezer"
    ```
 
 Met `ENVIRONMENT=production` weigert de backend (en de geplande taak) te starten als
