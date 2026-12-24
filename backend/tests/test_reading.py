@@ -3107,3 +3107,35 @@ def test_undo_takes_back_what_an_action_learned(client, login):
     act("unread")
     assert weights() == {}
     assert before
+
+
+def test_reading_history_orders_by_reading_moment_one_article_per_story():
+    """R10: an old piece read just now counts; a big cluster takes one place."""
+    now = utcnow()
+    with SessionLocal() as db:
+        for n in range(70):
+            db.add(ReadingArticle(
+                user_id=OWNER, source_name="Krant", url=f"https://voorbeeld.nl/r{n}",
+                url_hash=f"r{n}", title=f"Verhaal {n}", story_key=f"s{n}",
+                published_at=now - timedelta(hours=1), fetched_at=now,
+                read_at=now - timedelta(hours=2 + n),
+            ))
+        for n in range(10):
+            db.add(ReadingArticle(
+                user_id=OWNER, source_name=f"Krant {n}", url=f"https://voorbeeld.nl/groot{n}",
+                url_hash=f"groot{n}", title="Groot verhaal", story_key="groot",
+                published_at=now - timedelta(hours=1), fetched_at=now,
+                opened_at=now - timedelta(minutes=30 + n),
+            ))
+        db.add(ReadingArticle(
+            user_id=OWNER, source_name="Krant", url="https://voorbeeld.nl/oud",
+            url_hash="oud", title="Oud stuk", story_key="oud",
+            published_at=now - timedelta(days=25), fetched_at=now - timedelta(days=25),
+            read_at=now - timedelta(minutes=1),
+        ))
+        db.commit()
+        history = reading_router.recommendation_history(db, OWNER, now)
+    keys = [row.story_key for row in history]
+    assert keys[:2] == ["oud", "groot"]
+    assert len(keys) == len(set(keys)) == score.HISTORY_LIMIT
+    assert history[1].url_hash == "groot0"  # the most recently opened article of the cluster

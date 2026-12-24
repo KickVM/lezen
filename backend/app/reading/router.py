@@ -1206,14 +1206,22 @@ def articles(
 
 
 def recommendation_history(db, user_id, now):
-    """Recently read, opened or saved articles of the owner (not hidden), newest first, max 60.
+    """Recently read, opened or saved stories of the owner (not hidden), most recent interaction
+    first: one article per story, at most 60 stories.
 
-    The base of the reading patterns that give "Voor jou" its calm suggestions.
+    The base of the reading patterns that give "Voor jou" its calm suggestions. The order is by
+    the moment of reading, not by publication: an older piece read a minute ago counts, and one
+    big story with many newspapers takes one place, not many.
     """
     cutoff = now - score.HISTORY_WINDOW
-    rows = db.scalars(
-        select(ReadingArticle)
-        .where(
+    marks = db.execute(
+        select(
+            ReadingArticle.id,
+            ReadingArticle.story_key,
+            ReadingArticle.read_at,
+            ReadingArticle.opened_at,
+            ReadingArticle.saved_at,
+        ).where(
             ReadingArticle.user_id == user_id,
             ReadingArticle.hidden_at.is_(None),
             or_(
@@ -1222,11 +1230,25 @@ def recommendation_history(db, user_id, now):
                 ReadingArticle.saved_at >= cutoff,
             ),
         )
-        .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
-        .limit(400)
     ).all()
-    rows.sort(key=lambda a: score.interaction_time(a) or cutoff, reverse=True)
-    return rows[: score.HISTORY_LIMIT]
+    latest = {}
+    for row in marks:
+        when = score.interaction_time(row)
+        if when is None:
+            continue
+        best = latest.get(row.story_key)
+        if best is None or (when, row.id) > best:
+            latest[row.story_key] = (when, row.id)
+    chosen = sorted(latest.values(), reverse=True)[: score.HISTORY_LIMIT]
+    if not chosen:
+        return []
+    rows = {
+        row.id: row
+        for row in db.scalars(
+            select(ReadingArticle).where(ReadingArticle.id.in_([id_ for _, id_ in chosen]))
+        )
+    }
+    return [rows[id_] for _, id_ in chosen if id_ in rows]
 
 
 def story(db, user_id, article):
