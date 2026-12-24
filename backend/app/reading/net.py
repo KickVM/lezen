@@ -8,6 +8,7 @@ validating DNS, Lezen connects to a checked IP and verifies TLS against the orig
 import ipaddress
 import logging
 import socket
+import time
 import zlib
 from dataclasses import dataclass
 from http.cookiejar import Cookie
@@ -19,6 +20,11 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 MAX_BYTES = 3_000_000
 TIMEOUT = httpx.Timeout(10, connect=5)
 REDIRECTS = 4
+# A whole download, redirects and slow sending included, never takes longer than this; the time
+# limit above is per network step only.
+DOWNLOAD_SECONDS = 30
+PAGE_SECONDS = 45
+MAX_ADDRESSES = 3  # checked addresses tried one after another when connecting fails
 AGENT = "Mozilla/5.0 (compatible; Lezen/1.0; persoonlijke feedlezer)"
 BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home", ".arpa")
 
@@ -42,13 +48,20 @@ def _inflater(encoding):
     raise FetchError("unavailable")
 
 
-def read_limited(response, limit):
-    """The body of a streamed response, unpacked, never more than ``limit`` bytes in memory."""
+def past(deadline):
+    if deadline is not None and time.monotonic() > deadline:
+        raise FetchError("timeout")
+
+
+def read_limited(response, limit, deadline=None):
+    """The body of a streamed response, unpacked, never more than ``limit`` bytes in memory and
+    never past ``deadline`` (a server that sends one byte at a time cannot hold a round up)."""
     encoding = response.headers.get("Content-Encoding", "").strip().lower()
     chunks, size = [], 0
 
     def keep(data):
         nonlocal size
+        past(deadline)
         size += len(data)
         if size > limit:
             raise FetchError("large")
@@ -145,13 +158,24 @@ def resolve(host, port):
         raise FetchError("unavailable") from None
 
 
-def check_host(url):
+def check_addresses(url):
+    """Every address of the host, all checked as public; IPv4 first, in a fixed order."""
     parts = urlsplit(url)
     port = parts.port or (443 if parts.scheme == "https" else 80)
     addresses = resolve(parts.hostname, port)
     if not addresses or not all(public_ip(a) for a in addresses):
         raise FetchError("private")
-    return min(addresses, key=lambda address: (ipaddress.ip_address(address).version, address))
+    return sorted(addresses, key=lambda address: (ipaddress.ip_address(address).version, address))
+
+
+def check_host(url):
+    return check_addresses(url)[0]
+
+
+def pinned(url):
+    """Request extensions that pin the connection to the checked addresses of ``url``."""
+    addresses = check_addresses(url)
+    return {"lezen_public_ip": addresses[0], "lezen_public_ips": addresses[:MAX_ADDRESSES]}
 
 
 class PublicTransport(httpx.HTTPTransport):
@@ -162,15 +186,25 @@ class PublicTransport(httpx.HTTPTransport):
         super().__init__(trust_env=False, limits=httpx.Limits(max_keepalive_connections=0))
 
     def handle_request(self, request):
-        address = request.extensions["lezen_public_ip"]
-        pinned = httpx.Request(
-            request.method,
-            request.url.copy_with(host=address),
-            headers=request.headers,
-            stream=request.stream,
-            extensions={**request.extensions, "sni_hostname": request.url.host},
-        )
-        return super().handle_request(pinned)
+        # A host with several checked addresses: when one cannot be reached, try the next. Only a
+        # failed connection is retried, never a request that reached the server.
+        addresses = request.extensions.get("lezen_public_ips") or [
+            request.extensions["lezen_public_ip"]
+        ]
+        failure = None
+        for address in addresses:
+            attempt = httpx.Request(
+                request.method,
+                request.url.copy_with(host=address),
+                headers=request.headers,
+                stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": request.url.host},
+            )
+            try:
+                return super().handle_request(attempt)
+            except httpx.ConnectError as exc:
+                failure = exc
+        raise failure
 
 
 def peer_is_public(response) -> bool:
@@ -192,7 +226,11 @@ def client():
     )
 
 
-def download(url, *, etag=None, modified=None, accept="*/*", limit=MAX_BYTES, https_only=False):
+def download(
+    url, *, etag=None, modified=None, accept="*/*", limit=MAX_BYTES, https_only=False,
+    seconds=DOWNLOAD_SECONDS,
+):
+    deadline = time.monotonic() + seconds
     url = check_url(url)
     headers = {"Accept": accept, "User-Agent": AGENT, "Accept-Encoding": ACCEPT_ENCODING}
     if etag:
@@ -204,10 +242,8 @@ def download(url, *, etag=None, modified=None, accept="*/*", limit=MAX_BYTES, ht
             for _ in range(REDIRECTS + 1):
                 if https_only and urlsplit(url).scheme != "https":
                     raise FetchError("denied")
-                address = check_host(url)
-                with http.stream(
-                    "GET", url, headers=headers, extensions={"lezen_public_ip": address}
-                ) as response:
+                past(deadline)
+                with http.stream("GET", url, headers=headers, extensions=pinned(url)) as response:
                     if not peer_is_public(response):
                         raise FetchError("private")
                     status = response.status_code
@@ -235,7 +271,7 @@ def download(url, *, etag=None, modified=None, accept="*/*", limit=MAX_BYTES, ht
                         raise FetchError("large")
                     return Page(
                         url,
-                        read_limited(response, limit),
+                        read_limited(response, limit, deadline),
                         response.headers.get("Content-Type", "")[:200].lower(),
                         response.headers.get("ETag", "")[:500] or None,
                         response.headers.get("Last-Modified", "")[:500] or None,
@@ -379,8 +415,10 @@ class Session:
         return self.request("POST", url, data=data, **kwargs)
 
     def request(
-        self, method, url, *, data=None, headers=None, referer=None, limit=PAGE_BYTES, allowed=None
+        self, method, url, *, data=None, headers=None, referer=None, limit=PAGE_BYTES, allowed=None,
+        seconds=PAGE_SECONDS,
     ):
+        deadline = time.monotonic() + seconds
         url = check_url(url)
         history = []
         base = {
@@ -398,9 +436,9 @@ class Session:
                 if allowed is not None and not allowed(url):
                     raise FetchError("denied")
                 self.pacer.wait(urlsplit(url).hostname)
-                address = check_host(url)
+                past(deadline)
                 with self.http.stream(
-                    method, url, data=data, headers=base, extensions={"lezen_public_ip": address}
+                    method, url, data=data, headers=base, extensions=pinned(url)
                 ) as response:
                     if not peer_is_public(response):
                         raise FetchError("private")
@@ -426,7 +464,7 @@ class Session:
                     declared = response.headers.get("Content-Length")
                     if declared and declared.isdigit() and int(declared) > limit:
                         raise FetchError("large")
-                    raw = read_limited(response, limit)
+                    raw = read_limited(response, limit, deadline)
                     encoding = response.charset_encoding or "utf-8"
                     try:
                         text = raw.decode(encoding, errors="replace")

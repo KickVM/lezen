@@ -261,3 +261,48 @@ def test_download_unpacks_in_steps_and_refuses_a_zip_bomb(monkeypatch):
     with pytest.raises(net.FetchError) as caught:
         net.download("https://feed.example.nl/rss")
     assert caught.value.code == "unavailable"
+
+
+def test_next_checked_address_is_tried_when_connecting_fails(monkeypatch):
+    """N12: two checked addresses, the first one down: the request goes to the second."""
+    import httpx
+
+    tried = []
+
+    def fake(self, request):
+        tried.append(request.url.host)
+        if request.url.host == "93.184.215.14":
+            raise httpx.ConnectError("geweigerd")
+        return httpx.Response(200, content=b"<rss></rss>")
+
+    monkeypatch.setattr(net, "resolve", lambda host, port: {"93.184.215.14", "93.184.215.15"})
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fake)
+    page = net.download("https://feed.example.nl/rss")
+    assert page.body == b"<rss></rss>"
+    assert tried == ["93.184.215.14", "93.184.215.15"]
+
+
+def test_a_whole_download_has_a_time_limit(monkeypatch):
+    """N09: a server that keeps sending slowly cannot hold a round up beyond the limit."""
+    import time
+
+    import httpx
+    import pytest
+
+    class Slow(httpx.SyncByteStream):
+        def __iter__(self):
+            for _ in range(50):
+                time.sleep(0.05)
+                yield b"a" * 10
+
+    monkeypatch.setattr(net, "resolve", lambda host, port: {"93.184.215.14"})
+    monkeypatch.setattr(
+        net, "client",
+        lambda: httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(
+            200, stream=Slow()))),
+    )
+    started = time.monotonic()
+    with pytest.raises(net.FetchError) as caught:
+        net.download("https://feed.example.nl/rss", seconds=0.3)
+    assert caught.value.code == "timeout"
+    assert time.monotonic() - started < 1.5
