@@ -342,3 +342,42 @@ def test_imap_refused_search_or_fetch_is_an_error_not_an_empty_round(
         assert explain(expected).startswith("De mailserver")
     else:
         assert imap.fetch_messages(**call) == expected
+
+
+def test_imap_folder_names_are_encoded_and_quoted():
+    """N03: spaces, accents and '&' in a folder name (RFC 3501 examples for the encoding)."""
+    assert imap._utf7("~peter/mail/台北/日本語") == (
+        "~peter/mail/&U,BTFw-/&ZeVnLIqe-"
+    )
+    assert imap._utf7("Entwürfe") == "Entw&APw-rfe"
+    assert imap._utf7("A&B") == "A&-B"
+    assert imap.imap_folder("INBOX") == "INBOX" and imap.imap_folder("inbox") == "INBOX"
+    assert imap.imap_folder("Nieuwsbrieven 2026") == '"Nieuwsbrieven 2026"'
+    assert imap.imap_folder('Map "x"') == '"Map \\"x\\""'
+
+
+def test_imap_select_error_is_a_clear_message_with_logout(monkeypatch):
+    monkeypatch.setattr(net, "resolve", lambda host, port: {"93.184.215.14"})
+    calls = []
+
+    class FakeIMAP:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def login(self, user, pw):
+            return ("OK", [b"ok"])
+
+        def select(self, folder, readonly=False):
+            calls.append(folder)
+            raise imap.imaplib.IMAP4.error("BAD mailbox")
+
+        def logout(self):
+            calls.append("logout")
+            return ("BYE", [b""])
+
+    monkeypatch.setattr(imap, "PinnedIMAP4_SSL", FakeIMAP)
+    with pytest.raises(imap.MailError) as caught:
+        imap.test_connection(host="imap.voorbeeld.nl", port=993, username="u", password="p",
+                             folder="Kranten é")
+    assert caught.value.code == "permission"
+    assert calls == ['"Kranten &AOk-"', "logout"]

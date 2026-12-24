@@ -7,6 +7,7 @@ name. Connections use EXAMINE (strictly read-only): messages are never marked as
 or deleted, and each message is fetched only up to MAX_MESSAGE_BYTES (BODY.PEEK[]<0.n>).
 """
 
+import base64
 import imaplib
 import ipaddress
 import re
@@ -156,11 +157,43 @@ def _connect(host: str, port: int, username: str, password: str, folder: str, us
         raise MailError("unavailable") from None
 
     # Always select with readonly=True (IMAP EXAMINE), never modifying flags or state.
-    status, _ = conn.select(folder or "INBOX", readonly=True)
+    try:
+        status, _ = conn.select(imap_folder(folder or "INBOX"), readonly=True)
+    except (imaplib.IMAP4.error, OSError, UnicodeError):
+        status = "NO"
     if status != "OK":
         _safe_logout(conn)
         raise MailError("permission")
     return conn
+
+
+def _utf7(text: str) -> str:
+    """Modified UTF-7 for IMAP mailbox names (RFC 3501, 5.1.3)."""
+    out, pending = [], []
+
+    def flush():
+        if pending:
+            raw = "".join(pending).encode("utf-16-be")
+            out.append("&" + base64.b64encode(raw).decode().rstrip("=").replace("/", ",") + "-")
+            pending.clear()
+
+    for char in text:
+        if 0x20 <= ord(char) <= 0x7E:
+            flush()
+            out.append("&-" if char == "&" else char)
+        else:
+            pending.append(char)
+    flush()
+    return "".join(out)
+
+
+def imap_folder(name: str) -> str:
+    """A folder name as IMAP wants it: modified UTF-7 and quoted, so "Nieuwsbrieven 2026" or
+    "Archief/Kranten é" work. INBOX stays as it is."""
+    if name.upper() == "INBOX":
+        return "INBOX"
+    encoded = _utf7(name).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{encoded}"'
 
 
 def _safe_logout(conn) -> None:
