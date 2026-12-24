@@ -203,6 +203,14 @@ in de eigen krantenapp of browser:
 
 ## Voor jou: waarom staat iets bovenaan?
 
+**Verhalen herkennen**: een nieuw artikel hoort bij een bestaand verhaal van de laatste 48 uur
+als genoeg betekenisvolle woorden uit de kop overeenkomen (`story_match` in `text.py`). Passen er
+meerdere, dan wint het verhaal met de meeste gedeelde woorden en de grootste overlap, bij gelijke
+stand het nieuwste (`Recent.story` in `store.py`). Twee koppen die alleen in de plaats verschillen
+("Trein botst op auto in Zwolle" en "... in Breda") zijn twee verhalen (`template_titles`).
+Een ruimere plaatsregel is bewust niet ingevoerd: op echte koppen splitste die vooral één verhaal
+dat anders was verwoord ("in Nieuw-West" tegenover "in Amsterdam").
+
 **Voor jou** selecteert maximaal 40 ongelezen nieuwsverhalen uit de laatste 36 uur.
 Voor uitgevers met gemiddeld minder dan vijf artikelen per dag, gemeten over vier dagen,
 loopt het venster tot vier dagen. Zo blijft er plek voor kleinere uitgevers en achtergrondstukken.

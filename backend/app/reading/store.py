@@ -9,8 +9,9 @@ from sqlalchemy.exc import IntegrityError
 from app.reading.models import ReadingArticle, ReadingProfile, ReadingStorySport
 from app.reading.text import (
     is_long_read,
-    same_story,
     section_from_url,
+    story_match,
+    title_places,
     title_tokens,
     topics_for,
     url_key,
@@ -35,16 +36,24 @@ class Recent:
             .order_by(ReadingArticle.published_at.desc())
             .limit(3000)
         ).all()
-        self.items = [(key, title_tokens(title), aware(at)) for key, title, at in rows]
+        self.items = [
+            (key, title_tokens(title), title_places(title), aware(at)) for key, title, at in rows
+        ]
 
-    def story(self, tokens, published):
-        for key, other, at in self.items:
-            if abs(at - published) <= STORY_WINDOW and same_story(tokens, other):
-                return key
-        return None
+    def story(self, tokens, published, places=None):
+        """The best matching recent story: most shared words, then the highest overlap, then
+        the newest article (the list is newest first). Not simply the first that matches."""
+        best, best_score = None, None
+        for key, other, other_places, at in self.items:
+            if abs(at - published) > STORY_WINDOW:
+                continue
+            score = story_match(tokens, other, places, other_places)
+            if score is not None and (best_score is None or score > best_score):
+                best, best_score = key, score
+        return best
 
-    def add(self, key, tokens, published):
-        self.items.insert(0, (key, tokens, published))
+    def add(self, key, tokens, published, places=None):
+        self.items.insert(0, (key, tokens, places or set(), published))
 
 
 def aware(value):
@@ -96,7 +105,8 @@ def store_items(db, source, items, now, recent=None):
         categories = item.get("categories") or []
         section = source.section or (categories[0] if categories else "") or section_from_url(url)
         tokens = title_tokens(item["title"])
-        story = recent.story(tokens, published) or digest
+        places = title_places(item["title"])
+        story = recent.story(tokens, published, places) or digest
         # Joining a story you already read (or hid) keeps it read (or hidden).
         read_at, hidden_at = (
             story_state(db, source.user_id, story) if story != digest else (None, None)
@@ -129,7 +139,7 @@ def store_items(db, source, items, now, recent=None):
                 db.flush()
         except IntegrityError:
             continue  # saved at the same moment by another fetch
-        recent.add(story, tokens, published)
+        recent.add(story, tokens, published, places)
         created += 1
     return created
 

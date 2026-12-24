@@ -197,6 +197,65 @@ def test_discovery_finds_alternate_link(monkeypatch):
 # ---------- Text and stories ----------
 
 
+def test_titles_naming_two_different_places_are_two_stories():
+    """B11: the same accident in Zwolle and in Breda stays apart; one city stays together."""
+    zwolle = "Trein botst op auto bij overweg in Zwolle, bestuurder gewond"
+    breda = "Trein botst op auto bij overweg in Breda, bestuurder gewond"
+    later = "Bestuurder gewond nadat trein op auto botst bij overweg in Zwolle"
+    assert text.title_places(zwolle) == {"zwolle"}
+    assert text.title_places("Brand in Den Haag verwoest woning") == {"den haag"}
+    assert text.title_places("Kabinet in de problemen") == set()
+    assert not text.same_story(
+        text.title_tokens(zwolle), text.title_tokens(breda),
+        text.title_places(zwolle), text.title_places(breda),
+    )
+    assert text.same_story(
+        text.title_tokens(zwolle), text.title_tokens(later),
+        text.title_places(zwolle), text.title_places(later),
+    )
+    # Told differently, with a district on one side: still one story.
+    city = "Man aangehouden na schot op stadsbus in Amsterdam"
+    district = "Jongen aangehouden na schot op stadsbus in Nieuw-West"
+    assert text.same_story(
+        text.title_tokens(city), text.title_tokens(district),
+        text.title_places(city), text.title_places(district),
+    )
+    # A place on one side only, or the same place spelled longer, is no conflict.
+    assert not text.places_conflict({"amsterdam"}, set())
+    assert not text.places_conflict({"amsterdam"}, {"amsterdamse"})
+
+    now = utcnow()
+    with SessionLocal() as db:
+        source = db.get(ReadingSource, insert_source(db, "Regio"))
+        items = [
+            {"url": f"https://regio.example/{n}", "title": title, "published_at": now}
+            for n, title in enumerate((zwolle, breda, later))
+        ]
+        store_items(db, source, items, now)
+        db.commit()
+        keys = {row.title: row.story_key for row in db.scalars(select(ReadingArticle))}
+    assert keys[zwolle] == keys[later] != keys[breda]
+
+
+def test_a_new_title_joins_the_best_matching_story_not_the_first():
+    from app.reading.store import Recent
+
+    now = utcnow()
+    recent = Recent.__new__(Recent)
+    recent.items = []
+    # Added last, so first in the list: the loose match used to win just by being newest.
+    recent.add("close", text.title_tokens("Kabinet presenteert plannen sociale woningbouw "
+                                          "huurders Utrecht"), now - timedelta(hours=2))
+    recent.add("loose", text.title_tokens("Kabinet presenteert plannen defensie marine"),
+               now - timedelta(hours=1))
+    tokens = text.title_tokens("Kabinet presenteert plannen sociale woningbouw huurders")
+    assert recent.story(tokens, now) == "close"
+    # Equal matches: the newest story wins.
+    recent.add("twin", text.title_tokens("Kabinet presenteert plannen sociale woningbouw "
+                                         "huurders Utrecht"), now)
+    assert recent.story(tokens, now) == "twin"
+
+
 def test_url_keys_and_story_matching():
     a = text.article_url("https://WWW.Example.nl/a/b/?utm_medium=x&fbclid=1&page=2#top")
     assert a == "https://www.example.nl/a/b/?page=2"

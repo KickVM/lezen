@@ -215,13 +215,78 @@ def title_tokens(title):
     return {w for w in words(title) if w not in STOPWORDS and (len(w) >= 3 or w.isdigit())}
 
 
-def same_story(a, b):
-    """Two titles are about the same story when enough meaningful words overlap."""
+# "in Zwolle", "bij Breda", "te Den Haag", "in Friese Noordwolde": capitalised words after a
+# place preposition (up to three).
+PLACE_AFTER = re.compile(
+    r"\b(?:in|bij|nabij|te|near)\s+((?:[A-Z\u00c0-\u00de][\w\u00c0-\u024f'-]*\s+){0,2}"
+    r"[A-Z\u00c0-\u00de][\w\u00c0-\u024f'-]+)"
+)
+PLACE_PREFIX = 4  # "Almere" and "Almeerse", "Utrecht" and "Utrechtse" count as one place
+
+
+def title_places(title):
+    """Places a title names after "in", "bij" or "te", folded: {"zwolle"}, {"den haag"}."""
+    found = set()
+    for match in PLACE_AFTER.finditer(title or ""):
+        name = " ".join(word for word in words(match.group(1)) if word not in STOPWORDS)
+        if name:
+            found.add(name)
+    return found
+
+
+def _mentions(place, tokens):
+    """Whether a title (its meaningful words) mentions a place, also in another form."""
+    return any(
+        word in tokens or any(token[:PLACE_PREFIX] == word[:PLACE_PREFIX] for token in tokens)
+        for word in place.split() if len(word) >= 3
+    )
+
+
+def places_conflict(a, b, tokens_a=frozenset(), tokens_b=frozenset()):
+    """Both titles name a place and neither place occurs in the other title in any form:
+    "in Zwolle" against "in Breda". Kept narrow on purpose: wrongly splitting one story only
+    shows it twice, but "in Almere" and "in Almeerse flat" must stay one story."""
     if not a or not b:
         return False
+    words_a = set(tokens_a) | {word for place in a for word in place.split()}
+    words_b = set(tokens_b) | {word for place in b for word in place.split()}
+    return not any(_mentions(place, words_b) for place in a) and not any(
+        _mentions(place, words_a) for place in b
+    )
+
+
+def template_titles(a, b, places_a, places_b):
+    """The titles differ only in their places: "Trein botst op auto in Zwolle" and "... in Breda".
+
+    Two newspapers rarely word one story identically, but a news agency describes two incidents
+    with the same template. On real titles a looser place rule mostly split one story told
+    differently ("in Nieuw-West" and "in Amsterdam"), so only this case counts as a conflict.
+    """
+    places = (places_a or set()) | (places_b or set())
+    place_words = {word for place in places for word in place.split()}
+    return bool(a ^ b) and (a ^ b) <= place_words
+
+
+def story_match(a, b, places_a=None, places_b=None):
+    """How well two titles match as one story: (shared words, overlap ratio), or None.
+
+    Enough shared meaningful words, and the titles do not name two different places: the same
+    kind of accident in Zwolle and in Breda are two stories.
+    """
+    if not a or not b:
+        return None
     shared = len(a & b)
     ratio = shared / min(len(a), len(b))
-    return (shared >= 3 and ratio >= 0.6) or (shared >= 4 and ratio >= 0.5)
+    if not ((shared >= 3 and ratio >= 0.6) or (shared >= 4 and ratio >= 0.5)):
+        return None
+    if places_conflict(places_a, places_b, a, b) and template_titles(a, b, places_a, places_b):
+        return None
+    return shared, ratio
+
+
+def same_story(a, b, places_a=None, places_b=None):
+    """Two titles are about the same story when enough meaningful words overlap."""
+    return story_match(a, b, places_a, places_b) is not None
 
 
 def section_from_url(url):
