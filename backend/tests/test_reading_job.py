@@ -205,3 +205,59 @@ def test_only_the_duplicate_address_conflict_is_ignored():
     ))
     assert duplicate_url(sqlite) and duplicate_url(postgres)
     assert not duplicate_url(other)
+
+
+def _bomb_download(body, encoding, limit):
+    import httpx
+
+    class Streamed(httpx.SyncByteStream):
+        """Raw bytes in pieces, as from the network (not read and unpacked by httpx first)."""
+
+        def __iter__(self):
+            for start in range(0, len(body), 16_384):
+                yield body[start : start + 16_384]
+
+    def handler(request):
+        assert request.headers["accept-encoding"] == "gzip, deflate"
+        headers = {"Content-Encoding": encoding} if encoding else {}
+        return httpx.Response(200, stream=Streamed(), headers=headers)
+
+    return handler
+
+
+def test_download_unpacks_in_steps_and_refuses_a_zip_bomb(monkeypatch):
+    """N10: a small compressed answer that unpacks far past the limit stops at the limit."""
+    import gzip
+    import zlib
+
+    import httpx
+    import pytest
+
+    monkeypatch.setattr(net, "resolve", lambda host, port: {"93.184.215.14"})
+
+    def use(transport):
+        monkeypatch.setattr(
+            net, "client", lambda: httpx.Client(transport=transport, follow_redirects=False)
+        )
+
+    text = b"<rss>" + b"a" * 5000 + b"</rss>"
+    bomb = gzip.compress(b"\0" * 50_000_000)
+    assert len(bomb) < 100_000
+    cases = [
+        (gzip.compress(text), "gzip", text),
+        (zlib.compress(text), "deflate", text),
+        (zlib.compress(text)[2:-4], "deflate", text),  # raw deflate without zlib header
+        (gzip.compress(text[:100]) + gzip.compress(text[100:]), "gzip", text),  # two members
+        (text, "", text),
+    ]
+    for body, encoding, expected in cases:
+        use(httpx.MockTransport(_bomb_download(body, encoding, 0)))
+        assert net.download("https://feed.example.nl/rss").body == expected
+    use(httpx.MockTransport(_bomb_download(bomb, "gzip", 0)))
+    with pytest.raises(net.FetchError) as caught:
+        net.download("https://feed.example.nl/rss", limit=1_000_000)
+    assert caught.value.code == "large"
+    use(httpx.MockTransport(_bomb_download(b"xx", "br", 0)))
+    with pytest.raises(net.FetchError) as caught:
+        net.download("https://feed.example.nl/rss")
+    assert caught.value.code == "unavailable"

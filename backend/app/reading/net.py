@@ -8,6 +8,7 @@ validating DNS, Lezen connects to a checked IP and verifies TLS against the orig
 import ipaddress
 import logging
 import socket
+import zlib
 from dataclasses import dataclass
 from http.cookiejar import Cookie
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -26,6 +27,64 @@ class FetchError(Exception):
     def __init__(self, code):
         self.code = code
         super().__init__(code)
+
+
+# Only these encodings are asked for and accepted, and they are unpacked here in steps, so a
+# small compressed answer can never grow past the byte limit in memory (a "zip bomb").
+ACCEPT_ENCODING = "gzip, deflate"
+
+
+def _inflater(encoding):
+    if encoding in {"gzip", "x-gzip"}:
+        return zlib.decompressobj(16 + zlib.MAX_WBITS)
+    if encoding == "deflate":
+        return None  # zlib-wrapped or raw: decided on the first bytes
+    raise FetchError("unavailable")
+
+
+def read_limited(response, limit):
+    """The body of a streamed response, unpacked, never more than ``limit`` bytes in memory."""
+    encoding = response.headers.get("Content-Encoding", "").strip().lower()
+    chunks, size = [], 0
+
+    def keep(data):
+        nonlocal size
+        size += len(data)
+        if size > limit:
+            raise FetchError("large")
+        chunks.append(data)
+
+    # A response built in memory (httpx.MockTransport in tests) was already read and unpacked
+    # by httpx; a real network answer is always streamed and unpacked here.
+    if response.is_stream_consumed and hasattr(response, "_content"):
+        keep(response._content)
+        return b"".join(chunks)
+    raw_chunks = response.iter_raw()
+    if encoding in {"", "identity"}:
+        for chunk in raw_chunks:
+            keep(chunk)
+        return b"".join(chunks)
+    inflater = _inflater(encoding)
+    for chunk in raw_chunks:
+        if inflater is None:  # deflate: zlib header (78 xx) or a raw stream
+            wrapped = (
+                len(chunk) >= 2 and chunk[0] & 0x0F == 8 and (chunk[0] << 8 | chunk[1]) % 31 == 0
+            )
+            inflater = zlib.decompressobj(zlib.MAX_WBITS if wrapped else -zlib.MAX_WBITS)
+        data = chunk
+        while data:
+            try:
+                out = inflater.decompress(data, limit - size + 1)
+            except zlib.error:
+                raise FetchError("unavailable") from None
+            keep(out)
+            data = inflater.unconsumed_tail
+            if inflater.eof and inflater.unused_data and encoding in {"gzip", "x-gzip"}:
+                data = inflater.unused_data  # another gzip member follows
+                inflater = _inflater(encoding)
+    if inflater is not None:
+        keep(inflater.flush())
+    return b"".join(chunks)
 
 
 @dataclass
@@ -135,7 +194,7 @@ def client():
 
 def download(url, *, etag=None, modified=None, accept="*/*", limit=MAX_BYTES, https_only=False):
     url = check_url(url)
-    headers = {"Accept": accept, "User-Agent": AGENT}
+    headers = {"Accept": accept, "User-Agent": AGENT, "Accept-Encoding": ACCEPT_ENCODING}
     if etag:
         headers["If-None-Match"] = etag
     if modified:
@@ -156,7 +215,10 @@ def download(url, *, etag=None, modified=None, accept="*/*", limit=MAX_BYTES, ht
                         target = urljoin(url, response.headers.get("Location", ""))
                         url = check_url(target)
                         # Conditional tokens belong to the old address.
-                        headers = {"Accept": accept, "User-Agent": AGENT}
+                        headers = {
+                            "Accept": accept, "User-Agent": AGENT,
+                            "Accept-Encoding": ACCEPT_ENCODING,
+                        }
                         continue
                     if status == 304:
                         return Page(url, None, "", etag, modified)
@@ -171,15 +233,9 @@ def download(url, *, etag=None, modified=None, accept="*/*", limit=MAX_BYTES, ht
                     declared = response.headers.get("Content-Length")
                     if declared and declared.isdigit() and int(declared) > limit:
                         raise FetchError("large")
-                    chunks, size = [], 0
-                    for chunk in response.iter_bytes():
-                        size += len(chunk)
-                        if size > limit:
-                            raise FetchError("large")
-                        chunks.append(chunk)
                     return Page(
                         url,
-                        b"".join(chunks),
+                        read_limited(response, limit),
                         response.headers.get("Content-Type", "")[:200].lower(),
                         response.headers.get("ETag", "")[:500] or None,
                         response.headers.get("Last-Modified", "")[:500] or None,
@@ -331,6 +387,7 @@ class Session:
             "User-Agent": AGENT,
             "Accept": PAGE_ACCEPT,
             "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.8",
+            "Accept-Encoding": ACCEPT_ENCODING,
         }
         if referer:
             parts = urlsplit(referer)
@@ -369,13 +426,7 @@ class Session:
                     declared = response.headers.get("Content-Length")
                     if declared and declared.isdigit() and int(declared) > limit:
                         raise FetchError("large")
-                    chunks, size = [], 0
-                    for chunk in response.iter_bytes():
-                        size += len(chunk)
-                        if size > limit:
-                            raise FetchError("large")
-                        chunks.append(chunk)
-                    raw = b"".join(chunks)
+                    raw = read_limited(response, limit)
                     encoding = response.charset_encoding or "utf-8"
                     try:
                         text = raw.decode(encoding, errors="replace")
