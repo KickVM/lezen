@@ -42,6 +42,16 @@ LOW_VALUE = re.compile(
 )
 
 
+def article_sources(article):
+    """Every source that brought this article: its own and the ones in ``also`` (the same
+    address in another feed). Used the same way for the subscription bonus, the reserved place
+    and the spread, whichever feed happened to arrive first."""
+    return {article.source_id} | {
+        item.get("source_id") for item in (getattr(article, "also", None) or [])
+        if isinstance(item, dict)
+    }
+
+
 def topic_key(topic):
     return f"topic:{fold(topic).strip()[:60]}"
 
@@ -226,7 +236,7 @@ def score_story(articles, profile, subscribed, now, *, patterns=None, source_nam
     if long_read:
         total += 0.6
         reasons.append((0.6, "Achtergrond of analyse"))
-    if any(a.source_id in subscribed for a in articles):
+    if any(article_sources(a) & subscribed for a in articles):
         total += SUBSCRIPTION_BONUS
         reasons.append((SUBSCRIPTION_BONUS, "Uit je abonnement"))
     if any(getattr(a, "body_status", None) == "full" for a in articles):

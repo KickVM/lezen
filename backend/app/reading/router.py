@@ -755,7 +755,7 @@ def pick_lead(articles, subscribed, source_ids=None):
         key=lambda a: (
             opens_externally(a),
             liveblog_article(a),
-            a.source_id not in subscribed,
+            not (score.article_sources(a) & subscribed),
             score.is_teletext_article(a),
             a.position,
             aware(a.published_at),
@@ -897,7 +897,7 @@ def spread_publishers(ranked_stories, subscribed):
     ]
     reserved = {}
     for index, (publisher, _, lead) in enumerate(entries):
-        if lead.source_id in subscribed:
+        if score.article_sources(lead) & subscribed:
             reserved.setdefault(publisher, index)
     indexes = set(list(reserved.values())[:FOR_YOU_LIMIT])
     counts = Counter(entries[index][0] for index in indexes)

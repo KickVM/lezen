@@ -3272,3 +3272,25 @@ def test_corrected_title_derives_subjects_again_and_position_is_current():
         assert row.section == "Eredivisie" and "eredivisie" in row.topics
         assert text.is_sport(section=row.section, url=row.url, topics=row.topics, title=row.title)
         assert row.position == 7
+
+
+@pytest.mark.parametrize("subscribed_first", [True, False])
+def test_subscription_counts_whichever_feed_arrived_first(subscribed_first):
+    """R07: the same address in two feeds; the subscribed one first or only in 'also'."""
+    now = utcnow()
+    with SessionLocal() as db:
+        plain = db.get(ReadingSource, insert_source(db, "Krant Algemeen"))
+        paid = db.get(ReadingSource, insert_source(db, "Krant Abonnement", subscribed=True))
+        order = [paid, plain] if subscribed_first else [plain, paid]
+        for source in order:
+            store_items(db, source, [{
+                "url": "https://krant.example.nl/artikel/gedeeld", "title": "Gedeeld artikel",
+                "published_at": now, "position": 5,
+            }], now)
+        db.commit()
+        row = db.scalar(select(ReadingArticle))
+        assert score.article_sources(row) == {plain.id, paid.id}
+        ranking = score.score_story([row], None, {paid.id}, now)
+    assert ranking["score"] == pytest.approx(
+        score.score_story([row], None, set(), now)["score"] + score.SUBSCRIPTION_BONUS
+    )
