@@ -704,6 +704,7 @@ test("readingProgress: verhouding van het scrollen, 0 als alles in beeld past", 
   assert.equal(readingProgress({ scrollTop: 2100, clientHeight: 800, scrollHeight: 2800 }), 1);
   assert.equal(readingProgress({ scrollTop: -40, clientHeight: 800, scrollHeight: 2800 }), 0);
   assert.equal(readingProgress({ scrollTop: 0, clientHeight: 800, scrollHeight: 805 }), 0);
+});
 
 test("allReadTargets: ongelezen verhalen uit Nieuwste, Sport en Per krant, één artikel per verhaal", () => {
   const items = [
