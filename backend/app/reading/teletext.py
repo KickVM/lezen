@@ -90,16 +90,24 @@ def fetch(download=None, now=None):
     index = page(INDEX, download)
     items = []
     for position, (short, number) in enumerate(headlines(index["content"])[:MAX_PAGES]):
-        title, intro = short, ""
+        title, intro, provisional = short, "", True
         try:
             title, intro = story(page(number, download)["content"])
-            title = title or short
+            title, provisional = title or short, not title
         except (net.FetchError, FeedError):
             pass
         items.append(
             {
                 "url": f"https://nos.nl/teletekst#{number}",
-                "key": f"teletekst:{number}:{title.lower()}",
+                # The index headline is always there, also when the page itself was briefly
+                # unreachable: the same story keeps one identity and its title is corrected
+                # in the next round. A new headline on the same page number is a new story.
+                "key": f"teletekst:{number}:{short.lower()}",
+                # The identity used before (full page headline): an article saved under it is
+                # taken over instead of saved a second time.
+                "legacy_key": f"teletekst:{number}:{title.lower()}",
+                # Page unreachable: only the index headline, which must not replace a stored title.
+                "provisional": provisional,
                 "title": title[:500],
                 "summary": intro,
                 "author": "",

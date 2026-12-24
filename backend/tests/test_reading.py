@@ -1008,11 +1008,59 @@ def test_teletext_headlines_from_public_page_data(client, login, monkeypatch):
     add(client, "nos-teletekst")
     monkeypatch.setattr(net, "download", download)
     assert client.post("/api/reading/refresh", headers=ORIGIN).json()["articles"] == 2
-    pages["104"] = teletext_page(["  NOS Teletekst 104 ", " Ander nieuws op pagina 104", " Tekst."])
+    # B13: page 104 briefly unreachable, then back: still one article, title corrected.
+    full_104 = pages["104"]
+    pages["104"] = b"geen json"
+
+    def again():
+        with SessionLocal() as db:
+            db.execute(update(ReadingSource).values(last_fetch_at=None))
+            db.commit()
+        return client.post("/api/reading/refresh", headers=ORIGIN).json()["articles"]
+
+    assert again() == 0
     with SessionLocal() as db:
-        db.execute(update(ReadingSource).values(last_fetch_at=None))
+        stored = db.scalar(select(ReadingArticle.title).where(
+            ReadingArticle.url == "https://nos.nl/teletekst#104"))
+    assert stored == "Nieuwe brug over het IJ gaat open"  # not replaced by the index headline
+    pages["104"] = full_104
+    assert again() == 0
+    with SessionLocal() as db:
+        titles = [row.title for row in db.scalars(select(ReadingArticle).where(
+            ReadingArticle.url == "https://nos.nl/teletekst#104"))]
+    assert titles == ["Nieuwe brug over het IJ gaat open"]
+    # A new story on the same page number (new index headline) is a new article.
+    pages["101"] = pages["101"].replace(b"Brug over het IJ gaat open", b"Ander nieuws op 104 ..")
+    pages["104"] = teletext_page(["  NOS Teletekst 104 ", " Ander nieuws op pagina 104", " Tekst."])
+    assert again() == 1
+
+
+def test_teletext_article_saved_under_the_old_identity_is_taken_over():
+    """B13 migration: an article stored with the full page headline as key is reused."""
+    import hashlib
+
+    now = utcnow()
+    with SessionLocal() as db:
+        source = db.get(ReadingSource, insert_source(db, "NOS Teletekst"))
+        legacy = "teletekst:104:nieuwe brug over het ij gaat open"
+        db.add(ReadingArticle(
+            user_id=OWNER, source_id=source.id, source_name="NOS Teletekst",
+            url="https://nos.nl/teletekst#104",
+            url_hash=hashlib.sha256(legacy.encode()).hexdigest(),
+            title="Nieuwe brug over het IJ gaat open", story_key="brug", published_at=now,
+            fetched_at=now, read_at=now,
+        ))
         db.commit()
-    assert client.post("/api/reading/refresh", headers=ORIGIN).json()["articles"] == 1
+        item = {
+            "url": "https://nos.nl/teletekst#104", "title": "Nieuwe brug over het IJ gaat open",
+            "key": "teletekst:104:brug over het ij gaat open", "legacy_key": legacy,
+            "published_at": now, "position": 0,
+        }
+        assert store_items(db, source, [item], now) == 0
+        db.commit()
+        rows = db.scalars(select(ReadingArticle)).all()
+        assert len(rows) == 1 and rows[0].read_at is not None
+        assert rows[0].url_hash == hashlib.sha256(item["key"].encode()).hexdigest()
 
 
 def test_section_feeds_show_shared_url_in_both_sources(client, login, monkeypatch):

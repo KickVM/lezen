@@ -89,8 +89,20 @@ def store_items(db, source, items, now, recent=None):
                 ReadingArticle.user_id == source.user_id, ReadingArticle.url_hash == digest
             )
         )
+        legacy = item.get("legacy_key")
+        if existing is None and legacy and legacy != key:
+            existing = db.scalar(
+                select(ReadingArticle).where(
+                    ReadingArticle.user_id == source.user_id,
+                    ReadingArticle.url_hash == hashlib.sha256(legacy.encode()).hexdigest(),
+                )
+            )
+            if existing is not None:
+                existing.url_hash = digest  # from now on under the new identity
         if existing is not None:
-            if existing.source_id == source.id:
+            if existing.source_id == source.id and item.get("provisional"):
+                pass  # a stand-in title (Teletekst page unreachable): keep what is stored
+            elif existing.source_id == source.id:
                 # Feeds correct titles and intros: keep the newest text, and derive subjects,
                 # section and long-read again from it (a corrected title can add a sport
                 # label or change the subject). The position is the current place in the feed:
