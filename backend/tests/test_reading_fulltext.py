@@ -1312,6 +1312,50 @@ def test_extract_uses_json_ld_liveblog_updates():
     ]
 
 
+@pytest.mark.parametrize("oldest_first", [True, False])
+def test_liveblog_keeps_the_newest_updates_when_cutting(oldest_first):
+    """T08: 151 updates, oldest or newest first: the newest stay, the oldest is dropped."""
+    updates = [
+        {"@type": "BlogPosting", "headline": f"Update {n}",
+         "datePublished": f"2026-12-06T{8 + n // 60:02d}:{n % 60:02d}:00+01:00",
+         "articleBody": f"Bericht nummer {n}."}
+        for n in range(151)
+    ]
+    if not oldest_first:
+        updates.reverse()
+    page = html(
+        f"<main><p>{words(30, 'Korte')}.</p></main>",
+        head=ld({"@context": "https://schema.org", "@type": "LiveBlogPosting",
+                 "liveBlogUpdate": updates}),
+    )
+    found = extract.extract(page, "https://nos.nl/liveblog/2500002-voorbeeld")
+    headlines = [b["text"] for b in found.blocks if b["type"] == "h"]
+    # The block limit cuts as well; what stays is always the newest run, newest first.
+    numbers = [int(text.split()[1]) for text in headlines]
+    assert numbers == list(range(150, 150 - len(numbers), -1))
+    assert 100 < len(numbers) <= extract.MAX_LIVE_UPDATES
+
+
+def test_liveblog_without_all_times_turns_rising_order_around():
+    updates = [
+        {"@type": "BlogPosting", "headline": "Eerste", "articleBody": "Begin.",
+         "datePublished": "2026-12-06T09:00:00+01:00"},
+        {"@type": "BlogPosting", "headline": "Zonder tijd", "articleBody": "Tussendoor."},
+        {"@type": "BlogPosting", "headline": "Tweede", "articleBody": "Later.",
+         "datePublished": "2026-12-06T10:00:00+01:00"},
+        {"@type": "BlogPosting", "headline": "Derde", "articleBody": "Laatst.",
+         "datePublished": "2026-12-06T11:00:00+01:00"},
+    ]
+    found = extract.extract(
+        html(f"<main><p>{words(30, 'Korte')}.</p></main>",
+             head=ld({"@type": "LiveBlogPosting", "liveBlogUpdate": updates})),
+        "https://nos.nl/liveblog/2500003-voorbeeld",
+    )
+    assert [b["text"] for b in found.blocks if b["type"] == "h"] == [
+        "Derde", "Tweede", "Zonder tijd", "Eerste",
+    ]
+
+
 def test_browser_only_papers_refuse_saving_and_testing_a_login(client, login, sealed, web):
     _, calls = web
     login()

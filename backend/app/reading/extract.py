@@ -39,6 +39,7 @@ MAX_WORDS = 30_000
 MAX_IMAGES = 12
 LIVE_MIN_UPDATES = 3  # time stamps in a page before Lezen treats them as liveblog updates
 MAX_LIVE_UPDATES = 150
+MAX_LIVE_SCAN = 2000  # updates looked at before choosing the newest MAX_LIVE_UPDATES
 # A lone time stamp: "14:32", "14.32 uur", "vandaag 09:05", "6 dec 14:32", "za 21:10".
 TIME_ONLY = re.compile(
     r"^(?:(?:vandaag|gisteren|maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|"
@@ -436,7 +437,7 @@ def live_updates(item, result):
     updates = item.get("liveBlogUpdate")
     updates = updates if isinstance(updates, list) else [updates]
     found = []
-    for update in updates[:MAX_LIVE_UPDATES]:
+    for update in updates[:MAX_LIVE_SCAN]:
         if not isinstance(update, dict):
             continue
         headline = update.get("headline")
@@ -450,11 +451,30 @@ def live_updates(item, result):
             "headline": headline[:300],
             "body": body,
         })
+    found = newest_first(found)[:MAX_LIVE_UPDATES]
     if len(found) > len(result["updates"]):
         result["updates"] = found
         description = item.get("description")
         if isinstance(description, str):
             result["intro"] = clean(entities.unescape(description))[:1500]
+
+
+def newest_first(updates):
+    """Newest update first, before anything is cut off.
+
+    Some sites list a liveblog oldest first; cutting at the first 150 (or at the block and
+    word limits) would then drop exactly the latest updates. With a time on every update the
+    times decide (ties keep the site order); otherwise mostly rising times mean oldest first.
+    """
+    times = [datetime.fromisoformat(update["at"]) if update["at"] else None for update in updates]
+    if updates and all(times):
+        order = sorted(range(len(updates)), key=lambda i: times[i], reverse=True)
+        # sorted() is stable, but reverse=True keeps ties in their original order as well.
+        return [updates[i] for i in order]
+    known = [time for time in times if time]
+    rising = sum(1 for a, b in zip(known, known[1:], strict=False) if b > a)
+    falling = sum(1 for a, b in zip(known, known[1:], strict=False) if b < a)
+    return list(reversed(updates)) if rising > falling else updates
 
 
 def candidate_score(node):
