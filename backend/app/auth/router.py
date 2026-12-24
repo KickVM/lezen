@@ -176,6 +176,8 @@ def end_session(
     db: Session = Depends(get_db),
 ):
     """Log one other device out. This device logs out with Uitloggen."""
+    # A password change elsewhere may have ended this session after current_user passed.
+    user = lock_session_user(request, db, user)
     row = db.scalar(
         select(UserSession).where(
             UserSession.id == str(session_id), UserSession.user_id == user.id
@@ -196,6 +198,9 @@ def end_other_sessions(
     request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     """Log every other device out; this one stays logged in. Widget codes are not touched."""
+    # Checked again under the account lock: if a password change ended this session meanwhile,
+    # the new session of that change must not be deleted here.
+    user = lock_session_user(request, db, user)
     result = db.execute(
         delete(UserSession).where(
             UserSession.user_id == user.id,

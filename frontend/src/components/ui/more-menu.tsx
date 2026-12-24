@@ -68,7 +68,9 @@ export function MoreMenu({ userName }: { userName?: string }) {
             disabled={busy}
             onClick={() => {
               setBusy(true);
-              void logout();
+              void logout().then((done) => {
+                if (!done) setBusy(false);
+              });
             }}
           >
             <LogOut size={16} aria-hidden="true" /> Uitloggen

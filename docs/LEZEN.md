@@ -50,7 +50,9 @@ het eigen formulier; er is geen gedeelde cookie. Het eigen formulier blijft alti
 - **Verloop**: `/auth/sso/start?next=/pad` (frontend-rewrite naar `/api/auth/sso/start`) zet een
   ondertekende state-cookie (`__Host-lezen-sso`, 5 minuten, `HttpOnly`, `SameSite=Lax`) en stuurt
   door naar `<Start>/sso/authorize?app=lezen&state=…`. Start stuurt terug naar het vaste adres
-  `/auth/sso/callback?ticket=…&state=…`.
+  `/auth/sso/callback?ticket=…&state=…`. De cookie bewaart tot drie lopende pogingen (twee
+  tabbladen tegelijk storen elkaar niet); een antwoord besteedt alleen de eigen poging, een
+  onbekende state laat de cookie ongemoeid.
 - **Controle** (`app/auth/sso.py`, `verify_ticket`): formaat `v1.<payload>.<sig>` en hooguit 2048
   tekens, HMAC-SHA256 met de eigen sleutel (tijdconstant), `aud` = `lezen`, `state` gelijk aan
   het adres én de state-cookie, `iat`/`exp` gehele getallen met `exp ≥ nu`, `iat ≤ nu + 5` en
@@ -58,13 +60,22 @@ het eigen formulier; er is geen gedeelde cookie. Het eigen formulier blijft alti
   uitdrukkelijk in `SSO_USER_MAP` bij een actief account. Er wordt nooit een account aangemaakt.
   Daarna een gewone sessie en een `303` naar het interne pad uit de state-cookie (alles wat niet
   met één `/` begint, wordt `/`). Inlog- en callbackantwoorden hebben `Cache-Control: private,
-  no-store`; mislukte callbacks tellen mee in de inlogbegrenzing per adres.
+  no-store`. Alleen mislukte callbacks tellen mee in de inlogbegrenzing per adres (geslaagde
+  niet); bij een blokkade noemt de inlogpagina de wachttijd (`?wacht=<minuten>`, ook in de
+  429-melding van het formulier met `Retry-After`). Na een mislukte poging vanuit een
+  widgetlink gaat alleen een gecontroleerd artikel-id mee (`&artikel=<uuid>`), zodat inloggen
+  daarna het artikel opent. Te lange velden geven dezelfde terugkeer, geen 422. Een nieuwe login
+  (Start of wachtwoord) in dezelfde browser vervangt de sessie die die browser nog had.
+- **Logs**: de backend start Uvicorn met `--no-access-log` (Dockerfile), zodat ticket en state uit
+  het callbackadres nooit in een toegangslog komen; de applicatie logt alleen de reden.
 - **Knop**: alleen als Start is ingesteld en `/sso/health` binnen 2 seconden `200` geeft (eens per
   minuut gecontroleerd, `GET /api/auth/sso/status`), en niet in de beginscherm-app van de iPhone
   (die heeft eigen cookies; daar alleen het eigen formulier). Na een mislukte poging toont de
   inlogpagina een melding (`?sso=mislukt`, `geen-account`, `te-vaak`, `uit`).
 - **Uitloggen** in Lezen wist alleen de eigen sessie. De inlogpagina meldt dat je met de knop direct
-  weer binnenkomt zolang je op Start bent ingelogd.
+  weer binnenkomt zolang je op Start bent ingelogd. Lezen gaat pas naar de inlogpagina als de
+  server het uitloggen bevestigt (of de sessie al weg was); bij een storing blijft de pagina staan
+  met een melding (`logout` in `lib/session.ts`).
 - **Widget en codes**: de widgetcodes (`lzw_…`) en de widget veranderen niet en hebben niets met
   Start te maken.
 - **Instellingen** (backend, buiten Git): `SSO_START_URL=https://start.bonkbox.nl`,

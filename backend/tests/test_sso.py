@@ -138,10 +138,7 @@ def test_ticket_without_or_with_foreign_state_cookie_is_refused(client):
     refused = callback(client, make_ticket(state), state)
     assert refused.headers["location"] == "/inloggen?sso=mislukt"
 
-    first = start(client)
-    second = start(client)  # another window: the cookie now holds the second state
-    refused = callback(client, make_ticket(first), first)
-    assert refused.headers["location"] == "/inloggen?sso=mislukt"
+    second = start(client)
     # A forged or expired cookie does not help either.
     client.cookies.set("lezen_sso", "nep.handtekening")
     assert callback(client, make_ticket(second), second).headers["location"].startswith("/inloggen")
@@ -255,8 +252,87 @@ def test_failed_callbacks_count_against_the_login_limit(client):
         callback(client, "v1.nep.nep", "abcdefghijklmnop0123").headers["location"]
         for _ in range(21)
     ]
-    assert statuses[-1] == "/inloggen?sso=te-vaak"
+    assert statuses[-1] == "/inloggen?sso=te-vaak&wacht=5"
     assert statuses[0] == "/inloggen?sso=mislukt"
+
+
+def test_successful_callbacks_do_not_use_up_the_login_limit(client, login):
+    """A12: only failed callbacks count; after many successes the own login still works."""
+    for _ in range(25):
+        state = start(client)
+        assert callback(client, make_ticket(state), state).headers["location"] == "/"
+    client.cookies.clear()
+    login()
+
+
+def test_two_tabs_can_both_finish_in_either_order(client):
+    """A13: the answer to one tab does not spend or wipe the attempt of the other."""
+    first = start(client, "/?artikel=voorbeeld-a")
+    second = start(client, "/?artikel=voorbeeld-b")
+    # A stranger's state is refused and leaves both attempts in place.
+    stranger = callback(client, make_ticket("vreemde-state-0123456789"), "vreemde-state-0123456789")
+    assert stranger.headers["location"] == "/inloggen?sso=mislukt"
+    assert "set-cookie" not in stranger.headers
+    done = callback(client, make_ticket(first), first)
+    assert done.headers["location"] == "/?artikel=voorbeeld-a"
+    again = callback(client, make_ticket(second), second)
+    assert again.headers["location"] == "/?artikel=voorbeeld-b"
+    # The second login replaced the session of the first in this browser (A18).
+    assert sessions() == 1
+    assert "lezen_sso" not in client.cookies
+    replay = callback(client, make_ticket(first), first)
+    assert replay.headers["location"] == "/inloggen?sso=mislukt"
+
+
+def test_at_most_three_pending_attempts(client):
+    states = [start(client) for _ in range(4)]
+    assert callback(client, make_ticket(states[0]), states[0]).headers["location"].startswith(
+        "/inloggen?sso=mislukt"
+    )
+    assert callback(client, make_ticket(states[3]), states[3]).headers["location"] == "/"
+
+
+def test_old_single_attempt_cookie_still_works(client):
+    state = "oude-cookie-state-0123456789"
+    body = sso.b64u(json.dumps({"s": state, "n": "/", "e": int(time.time()) + 60}).encode())
+    client.cookies.set("lezen_sso", f"{body}.{sso._state_mac(body)}")
+    assert callback(client, make_ticket(state), state).headers["location"] == "/"
+
+
+ARTICLE = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+
+def test_failed_callback_keeps_the_widget_article(client):
+    """A14: after a failed ticket the login page still opens the article afterwards."""
+    state = start(client, f"/?artikel={ARTICLE.upper()}")
+    expired = make_ticket(state, iat=int(time.time()) - 120)
+    location = callback(client, expired, state).headers["location"]
+    assert location == f"/inloggen?sso=mislukt&artikel={ARTICLE}"
+    # Without a matching attempt nothing from the cookie goes along.
+    state = start(client, f"/?artikel={ARTICLE}")
+    other = callback(client, make_ticket(state), "andere-state-0123456789ab")
+    assert other.headers["location"] == "/inloggen?sso=mislukt"
+    # Only a real article id, never another path.
+    state = start(client, "/instellingen")
+    bad = callback(client, "v1.nep.nep", state).headers["location"]
+    assert bad == "/inloggen?sso=mislukt"
+
+
+@pytest.mark.parametrize("field", ["ticket", "state"])
+def test_too_long_fields_return_to_the_form(client, field):
+    """A16: no bare 422 that echoes the input, but the usual redirect with no-store."""
+    state = start(client)
+    params = {"ticket": make_ticket(state), "state": state}
+    params[field] = "x" * 5000
+    response = client.get("/api/auth/sso/callback", params=params, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/inloggen?sso=mislukt"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "x" * 50 not in response.text
+    long_next = client.get(
+        "/api/auth/sso/start", params={"next": "/" + "y" * 3000}, follow_redirects=False
+    )
+    assert long_next.status_code == 302
 
 
 def test_user_map_from_environment():

@@ -59,7 +59,13 @@ def device_label(user_agent: str | None) -> str | None:
 def create_session(
     db: Session, user: User, request: Request | None = None, method: str = "password"
 ) -> str:
+    """A new session. A session this browser still presents is ended in the same transaction: a
+    second login replaces it instead of leaving it behind as a seemingly other device."""
     settings = get_settings()
+    if request is not None:
+        previous = request.cookies.get(settings.cookie_name)
+        if previous:
+            db.execute(delete(UserSession).where(UserSession.token_hash == token_digest(previous)))
     token = secrets.token_urlsafe(32)
     now = utcnow()
     session = UserSession(

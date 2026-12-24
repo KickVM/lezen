@@ -589,3 +589,73 @@ def test_other_owner_cannot_end_my_session(client, login):
     login()
     assert client.delete(f"/api/auth/sessions/{foreign}", headers=ORIGIN).status_code == 404
     assert len(client.get("/api/auth/sessions").json()["items"]) == 1
+
+
+def test_second_login_in_the_same_browser_replaces_the_session(client, login):
+    """A18: logging in again does not leave the old session behind as a seemingly other device."""
+    login()
+    login()
+    assert len(client.get("/api/auth/sessions").json()["items"]) == 1
+    other = TestClient(app)
+    response = other.post(
+        "/api/auth/login",
+        json={"email": OWNER_EMAIL_FOR_DEVICES, "password": OWNER_PASSWORD_FOR_DEVICES},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 200
+    login()
+    assert len(client.get("/api/auth/sessions").json()["items"]) == 2
+    assert client.post("/api/auth/logout", headers=ORIGIN).status_code == 204
+    assert other.get("/api/auth/me").status_code == 200
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count(UserSession.id))) == 1
+
+
+@pytest.mark.parametrize("action", ["end-others", "end-one"])
+def test_ending_sessions_after_a_password_change_elsewhere_keeps_the_new_session(
+    client, login, monkeypatch, action
+):
+    """A19: a password change on another device between the session check and the delete wins."""
+    from app.auth import router as auth_router
+    from app.auth.security import create_session
+
+    login()
+    with SessionLocal() as db:
+        create_session(db, db.get(User, "test-owner"))
+        db.commit()
+        target = db.scalar(select(UserSession.id).order_by(UserSession.created_at.desc()))
+    real = auth_router.lock_session_user
+
+    def change_password_first(request, db, user):
+        # What a password change on device B commits: all sessions gone, one new session.
+        with SessionLocal() as other:
+            other.execute(delete(UserSession).where(UserSession.user_id == user.id))
+            create_session(other, other.get(User, user.id))
+            other.commit()
+        return real(request, db, user)
+
+    monkeypatch.setattr(auth_router, "lock_session_user", change_password_first)
+    if action == "end-others":
+        response = client.post("/api/auth/sessions/end-others", headers=ORIGIN)
+    else:
+        response = client.delete(f"/api/auth/sessions/{target}", headers=ORIGIN)
+    assert response.status_code == 401
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count(UserSession.id))) == 1
+
+
+def test_too_many_logins_say_how_long_to_wait(client):
+    for _ in range(10):
+        client.post(
+            "/api/auth/login",
+            json={"email": OWNER_EMAIL_FOR_DEVICES, "password": "fout-wachtwoord-123"},
+            headers=ORIGIN,
+        )
+    response = client.post(
+        "/api/auth/login",
+        json={"email": OWNER_EMAIL_FOR_DEVICES, "password": "fout-wachtwoord-123"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 429
+    assert response.json()["detail"].endswith("Probeer het over 5 minuten opnieuw.")
+    assert 290 <= int(response.headers["retry-after"]) <= 300

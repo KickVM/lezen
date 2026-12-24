@@ -25,3 +25,11 @@ test("in de beginscherm-app geen knop voor Start", () => {
   assert.equal(isStandaloneApp({ standalone: false, matchMedia: () => ({ matches: false }) }), false);
   assert.equal(isStandaloneApp({}), false);
 });
+
+test("te-vaak noemt de wachttijd uit ?wacht= en negeert onzin", () => {
+  assert.match(ssoNotice("te-vaak", "3"), /over 3 minuten opnieuw/);
+  assert.match(ssoNotice("te-vaak", "1"), /over een minuut opnieuw/);
+  for (const bad of ["0", "-2", "61", "abc", "2.5", null]) {
+    assert.match(ssoNotice("te-vaak", bad), /Wacht even/, String(bad));
+  }
+});

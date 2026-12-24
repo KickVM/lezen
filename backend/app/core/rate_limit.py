@@ -21,6 +21,16 @@ LOGIN_PER_ACCOUNT = (100, 3600)
 SWEEP_SECONDS = 60
 
 
+def wait_text(seconds: int) -> str:
+    """"Probeer het over N minuten opnieuw." (rounded up; under a minute: "over een minuut")."""
+    minutes = max(1, -(-seconds // 60))
+    return (
+        "Probeer het over een minuut opnieuw."
+        if minutes == 1
+        else f"Probeer het over {minutes} minuten opnieuw."
+    )
+
+
 class RateLimiter:
     def __init__(self) -> None:
         self._buckets: dict[str, tuple[int, deque[float]]] = {}
@@ -57,10 +67,35 @@ class RateLimiter:
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
             if len(bucket) >= limit:
+                wait = max(1, int(bucket[len(bucket) - limit] + window_seconds - now + 0.999))
                 raise HTTPException(
                     status_code=429,
-                    detail="Te veel verzoeken achter elkaar. Probeer het later opnieuw.",
+                    detail=f"Te veel verzoeken achter elkaar. {wait_text(wait)}",
+                    headers={"Retry-After": str(wait)},
                 )
+            bucket.append(now)
+
+    def retry_after(self, key: str, limit: int, window_seconds: int) -> int:
+        """Seconds until ``key`` has room again (0 = room now). Records nothing."""
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        with self._lock:
+            entry = self._buckets.get(key)
+            if entry is None:
+                return 0
+            bucket = entry[1]
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) < limit:
+                return 0
+            return max(1, int(bucket[len(bucket) - limit] + window_seconds - now + 0.999))
+
+    def record(self, key: str, window_seconds: int) -> None:
+        """Count one attempt without checking the limit (for failures found afterwards)."""
+        now = time.monotonic()
+        with self._lock:
+            self._sweep(now)
+            _, bucket = self._buckets.setdefault(key, (window_seconds, deque()))
             bucket.append(now)
 
 

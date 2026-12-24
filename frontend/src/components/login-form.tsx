@@ -15,11 +15,13 @@ export function LoginForm({
   next = "/",
   sso = false,
   ssoReason = null,
+  ssoWait = null,
   loggedOut = false,
 }: {
   next?: string;
   sso?: boolean;
   ssoReason?: string | null;
+  ssoWait?: string | null;
   loggedOut?: boolean;
 }) {
   const [error, setError] = useState("");
@@ -34,7 +36,7 @@ export function LoginForm({
     }));
   }, []);
   const showSso = sso && !standalone;
-  const notice = ssoNotice(ssoReason);
+  const notice = ssoNotice(ssoReason, ssoWait);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -20,6 +20,7 @@ export default async function LoginPage({ searchParams }: Props) {
       next={next}
       sso={await ssoAvailable()}
       ssoReason={reason}
+      ssoWait={typeof params.wacht === "string" ? params.wacht : null}
       loggedOut={params.uitgelogd === "1"}
     />
   );

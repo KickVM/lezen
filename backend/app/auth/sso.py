@@ -24,7 +24,7 @@ from threading import Lock
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -48,8 +48,15 @@ STATE_PATTERN = re.compile(r"[A-Za-z0-9_-]{16,128}")
 HEALTH_SECONDS = 60
 HEALTH_TIMEOUT = 2.0
 NO_STORE = {"Cache-Control": "private, no-store"}
-# Failed callbacks count against the same per-address limit as wrong passwords.
+# Failed callbacks count against the same per-address limit as wrong passwords; a successful
+# callback does not use up a place.
 FAILED_CALLBACKS = (20, 300)
+STATE_MAX = 256
+MAX_ATTEMPTS = 3
+STATE_COOKIE_MAX = 4096
+ARTICLE_NEXT = re.compile(
+    r"/\?artikel=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+)
 
 
 def b64u(data: bytes) -> str:
@@ -160,26 +167,66 @@ def _state_mac(body: str) -> str:
     return b64u(hmac.new(key, body.encode(), hashlib.sha256).digest())
 
 
-def seal_state(state: str, next_path: str, now: int) -> str:
-    body = b64u(json.dumps({"s": state, "n": next_path, "e": now + STATE_SECONDS}).encode())
+def _seal(attempts: list[dict]) -> str:
+    body = b64u(json.dumps({"a": attempts}, separators=(",", ":")).encode())
     return f"{body}.{_state_mac(body)}"
 
 
-def open_state(value: str | None, now: int) -> dict | None:
-    if not value or "." not in value or len(value) > 2048:
-        return None
+def seal_state(state: str, next_path: str, now: int) -> str:
+    """A state cookie with one pending attempt."""
+    return _seal([{"s": state, "n": next_path, "e": now + STATE_SECONDS}])
+
+
+def _valid_attempt(item, now: int) -> bool:
+    return (
+        isinstance(item, dict)
+        and isinstance(item.get("s"), str)
+        and isinstance(item.get("n"), str)
+        and isinstance(item.get("e"), int)
+        and item["e"] >= now
+    )
+
+
+def open_attempts(value: str | None, now: int) -> list[dict]:
+    """The pending, unexpired attempts in the state cookie (oldest first); [] when invalid.
+
+    Several tabs may start a login at the same time; each keeps its own attempt, so the answer
+    to one tab never spends the attempt of another. A cookie from before this change holds one
+    attempt as a plain object."""
+    if not value or "." not in value or len(value) > STATE_COOKIE_MAX:
+        return []
     body, mac = value.rsplit(".", 1)
     if not hmac.compare_digest(_state_mac(body).encode(), mac.encode()):
-        return None
+        return []
     try:
         data = json.loads(b64u_decode(body))
     except (ValueError, UnicodeDecodeError):
+        return []
+    items = data.get("a") if isinstance(data, dict) and "a" in data else [data]
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if _valid_attempt(item, now)][-MAX_ATTEMPTS:]
+
+
+def open_state(value: str | None, now: int) -> dict | None:
+    """The newest pending attempt, or None."""
+    attempts = open_attempts(value, now)
+    return attempts[-1] if attempts else None
+
+
+def matching_attempt(attempts: list[dict], state: str) -> dict | None:
+    if not STATE_PATTERN.fullmatch(state):
         return None
-    if not isinstance(data, dict) or not isinstance(data.get("e"), int) or data["e"] < now:
-        return None
-    if not isinstance(data.get("s"), str) or not isinstance(data.get("n"), str):
-        return None
-    return data
+    for item in attempts:
+        if hmac.compare_digest(item["s"].encode(), state.encode()):
+            return item
+    return None
+
+
+def article_of(next_path: str) -> str | None:
+    """The article id of a widget deep link (``/?artikel=<uuid>``), otherwise None."""
+    match = ARTICLE_NEXT.fullmatch(next_path)
+    return match.group(1).lower() if match else None
 
 
 def _set_state_cookie(response, value: str, max_age: int) -> None:
@@ -239,10 +286,33 @@ def start_reachable() -> bool:
     return ok
 
 
-def login_redirect(reason: str) -> RedirectResponse:
-    response = RedirectResponse(f"/inloggen?sso={reason}", status_code=303, headers=NO_STORE)
-    _clear_state_cookie(response)
+LEAVE = object()  # login_redirect: do not touch the state cookie
+
+
+def login_redirect(
+    reason: str, attempts=None, next_path: str | None = None, wait: int = 0
+) -> RedirectResponse:
+    """Back to the login page with a reason. ``attempts`` are the attempts that stay pending (the
+    cookie is cleared when there are none, left alone with ``LEAVE``); ``next_path`` comes only
+    from a matching attempt, so only a validated article id goes along."""
+    query = {"sso": reason}
+    article = article_of(next_path) if next_path else None
+    if article:
+        query["artikel"] = article
+    if wait:
+        query["wacht"] = str(wait)
+    response = RedirectResponse(f"/inloggen?{urlencode(query)}", status_code=303, headers=NO_STORE)
+    if attempts is not LEAVE:
+        keep_attempts(response, attempts or [])
     return response
+
+
+def keep_attempts(response, attempts: list[dict]) -> None:
+    if attempts:
+        newest = max(item["e"] for item in attempts)
+        _set_state_cookie(response, _seal(attempts), max(1, newest - int(time.time())))
+    else:
+        _clear_state_cookie(response)
 
 
 def mapped_user(db: Session, sub: str) -> User | None:
@@ -263,10 +333,11 @@ def sso_status():
 
 
 @router.get("/start")
-def sso_start(next: str | None = Query(default=None, max_length=1024)):  # noqa: A002
+def sso_start(request: Request, next: str | None = Query(default=None)):  # noqa: A002
     if not configured():
         return login_redirect("uit")
     settings = get_settings()
+    now = int(time.time())
     state = secrets.token_urlsafe(32)
     query = urlencode({"app": settings.sso_app_id, "state": state})
     response = RedirectResponse(
@@ -274,48 +345,59 @@ def sso_start(next: str | None = Query(default=None, max_length=1024)):  # noqa:
         status_code=302,
         headers=NO_STORE,
     )
-    _set_state_cookie(response, seal_state(state, safe_next(next), int(time.time())), STATE_SECONDS)
+    pending = open_attempts(request.cookies.get(state_cookie_name()), now)[-(MAX_ATTEMPTS - 1) :]
+    attempt = {"s": state, "n": safe_next(next), "e": now + STATE_SECONDS}
+    _set_state_cookie(response, _seal([*pending, attempt]), STATE_SECONDS)
     return response
 
 
 @router.get("/callback")
 def sso_callback(
     request: Request,
-    ticket: str = Query(default="", max_length=TICKET_MAX + 1),
-    state: str = Query(default="", max_length=256),
+    ticket: str = Query(default=""),
+    state: str = Query(default=""),
     db: Session = Depends(get_db),
 ):
+    # Lengths are checked here and not by FastAPI, so a too long field also gets this redirect
+    # (with no-store) and not a bare 422 that echoes the input.
     ip = client_ip(request)
-    try:
-        limiter.hit(f"login:ip:{ip}", *FAILED_CALLBACKS)
-    except HTTPException:
-        return login_redirect("te-vaak")
     now = int(time.time())
+    attempts = open_attempts(request.cookies.get(state_cookie_name()), now)
+    match = matching_attempt(attempts, state) if len(state) <= STATE_MAX else None
+    # The attempts of other tabs stay; only the answered one is spent.
+    others = [item for item in attempts if item is not match]
+    next_path = match["n"] if match else None
+    wait = limiter.retry_after(f"login:ip:{ip}", *FAILED_CALLBACKS)
+    if wait:
+        return login_redirect("te-vaak", LEAVE, next_path, wait=max(1, -(-wait // 60)))
+
+    def rejected(reason: str, shown: str = "mislukt", keep=others):
+        limiter.record(f"login:ip:{ip}", FAILED_CALLBACKS[1])
+        if reason:
+            logger.info(json.dumps({"event": "sso_rejected", "reason": reason}))
+        return login_redirect(shown, keep, next_path)
+
     key = ticket_key()
-    stored = open_state(request.cookies.get(state_cookie_name()), now)
     settings = get_settings()
     if not configured() or key is None:
         return login_redirect("uit")
-    if not STATE_PATTERN.fullmatch(state) or stored is None:
-        logger.info(json.dumps({"event": "sso_rejected", "reason": "state"}))
-        return login_redirect("mislukt")
-    if not hmac.compare_digest(stored["s"].encode(), state.encode()):
-        logger.info(json.dumps({"event": "sso_rejected", "reason": "state"}))
-        return login_redirect("mislukt")
+    if match is None:
+        # Not this browser's attempt (or a stale one): leave the pending attempts alone.
+        return rejected("state", keep=LEAVE)
+    if len(ticket) > TICKET_MAX:
+        return rejected("ticket")
     sub = verify_ticket(ticket, key, settings.sso_app_id, state, now)
     if sub is None:
-        logger.info(json.dumps({"event": "sso_rejected", "reason": "ticket"}))
-        return login_redirect("mislukt")
+        return rejected("ticket")
     user = mapped_user(db, sub)
     if user is not None:
         user = lock_user(db, user.id)
     if user is None or not user.is_active:
-        logger.info(json.dumps({"event": "sso_rejected", "reason": "user"}))
-        return login_redirect("geen-account")
+        return rejected("user", "geen-account")
     token = create_session(db, user, request, method="start")
     audit(db, user.id, "auth.sso_login")
     db.commit()
-    response = RedirectResponse(safe_next(stored["n"]), status_code=303, headers=NO_STORE)
+    response = RedirectResponse(safe_next(match["n"]), status_code=303, headers=NO_STORE)
     set_session_cookie(response, token)
-    _clear_state_cookie(response)
+    keep_attempts(response, others)
     return response
