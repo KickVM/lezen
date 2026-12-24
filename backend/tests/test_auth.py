@@ -23,6 +23,16 @@ def test_health_and_no_public_registration(client):
     assert client.get("/api/auth/me").status_code == 401
 
 
+def test_personal_api_answers_are_not_cached(client, login):
+    login()
+    for path in ("/api/auth/me", "/api/auth/export", "/api/reading/sources"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["x-frame-options"] == "DENY"
+    assert client.get("/api/auth/me", cookies={}).headers["cache-control"] == "private, no-store"
+
+
 def test_login_origin_check_and_logout(client, login):
     # Missing or untrusted Origin is refused.
     no_origin = client.post(
