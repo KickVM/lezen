@@ -1353,6 +1353,17 @@ def test_score_teletext_weighs_news_importance():
         [article(title="Voetbal: uitslagen"), article(source_id="s2", source_name="Ander")]
     )
     assert muted["muted"] is True and muted["important"] is False
+    # R13: a muted word only in the intro of the second article also counts.
+    second = rate([
+        article(title="Uitslagen van het weekend", summary="Alle scores op een rij."),
+        article(source_id="s2", source_name="Ander", title="Uitslagen van het weekend",
+                summary="Ook het voetbal leverde verrassingen op."),
+    ])
+    assert second["muted"] is True
+    # A muted or interesting word that is the name of an own source does not count.
+    named = SimpleNamespace(interests=[], muted=["ander"], weights={})
+    assert rate([article(), article(source_id="s2", source_name="Ander")],
+                profile=named)["muted"] is False
 
     # Shorter half-life than the personal ranking: about ten hours.
     fresh = rate([article(published_at=now, position=0)])["score"]

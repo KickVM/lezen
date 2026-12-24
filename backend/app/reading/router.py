@@ -1029,6 +1029,7 @@ def teletext_stories(db, user_id, now, query=""):
     """
     profile_row = profile_for(db, user_id)
     subscribed = subscribed_ids(db, user_id)
+    source_names = account_source_names(db, user_id)
 
     def collect(window):
         rows = db.scalars(
@@ -1044,7 +1045,9 @@ def teletext_stories(db, user_id, now, query=""):
         ).all()
         found = []
         for articles in grouped(rows):
-            ranking = score.score_teletext(articles, profile_row, subscribed, now)
+            ranking = score.score_teletext(
+                articles, profile_row, subscribed, now, source_names=source_names
+            )
             if not ranking["muted"]:
                 found.append((articles, ranking))
         found.sort(

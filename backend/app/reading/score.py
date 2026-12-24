@@ -138,17 +138,6 @@ def story_names(articles):
     return names
 
 
-def story_haystack(articles):
-    lead = articles[0]
-    return fold(
-        " ".join(
-            [a.title for a in articles]
-            + [lead.summary or "", lead.section or ""]
-            + [str(t) for t in lead.topics or []]
-        )
-    )
-
-
 def news_value(articles):
     """Signed news points and the factors behind them, independent of the reader."""
     reasons = []
@@ -268,7 +257,7 @@ def is_teletext_article(article):
     return url.startswith(TELETEXT_URL_PREFIX) or fold(article.section).strip() == "teletekst"
 
 
-def score_teletext(articles, profile, subscribed, now):
+def score_teletext(articles, profile, subscribed, now, *, source_names=()):
     """News importance of a story for the Teletekst view.
 
     Returns {"score", "reasons", "muted", "important"}. Unlike ``score_story`` this is about
@@ -276,9 +265,18 @@ def score_teletext(articles, profile, subscribed, now):
     front-page sections count most. Own interests give a small bonus; muted terms exclude the
     story. ``important`` is true only for stories that are really big or clearly placed high.
     """
-    interests = (profile.interests if profile else None) or []
-    muted_terms = (profile.muted if profile else None) or []
-    haystack = story_haystack(articles)
+    # The same story text and filters as Voor jou: titles, intros, sections and topics of every
+    # article, so a muted word in the second intro also counts (the lead and brief may come
+    # from that article), and own source names are no interest or muted word.
+    blocked = blocked_topics(articles, source_names)
+    interests = [
+        term for term in (profile.interests if profile else None) or []
+        if fold(term) not in blocked
+    ]
+    muted_terms = [
+        term for term in (profile.muted if profile else None) or [] if fold(term) not in blocked
+    ]
+    haystack = topic_text(articles)
     reasons = []  # (points, text)
     total = 0.0
 
