@@ -83,6 +83,10 @@ export type ReadingArticle = Story & {
     can_fetch: boolean;
     /** Liveblog met tekst die al even oud is: bij openen opnieuw ophalen. */
     refresh?: boolean;
+    /** De tekst staat er nog, maar de laatste poging om hem bij te werken mislukte. */
+    stale?: boolean;
+    /** Wanneer de getoonde tekst voor het laatst wél is opgehaald (ISO), of null. */
+    updated_at?: string | null;
     /** Korte naam van de uitgever, bijvoorbeeld "DPG Media". */
     publisher?: string;
   };
@@ -659,6 +663,19 @@ export function liveTime(update: Pick<LiveUpdate, "text" | "at">, now: Date = ne
     .format(at)
     .replace(/\.$/, "");
   return `${date} ${clock}`;
+}
+
+/**
+ * Melding boven een liveblog waarvan het bijwerken mislukte: "Bijwerken lukte niet · stand van
+ * 14:32". Null als de tekst actueel is. Zonder bekende tijd alleen de eerste helft.
+ */
+export function staleNotice(
+  body: { stale?: boolean; updated_at?: string | null } | null | undefined,
+  now: Date = new Date(),
+): string | null {
+  if (!body?.stale) return null;
+  const at = body.updated_at ? liveTime({ text: "", at: body.updated_at }, now) : "";
+  return at ? `Bijwerken lukte niet · stand van ${at}` : "Bijwerken lukte niet";
 }
 
 /** Where the address of an article points to, shown as "nrc.nl". */

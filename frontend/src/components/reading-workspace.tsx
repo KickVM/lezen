@@ -31,6 +31,7 @@ import {
   READING_VIEWS,
   alwaysShowAction,
   allReadTargets,
+  staleNotice,
   ago,
   appLabel,
   articleCover,
@@ -1496,7 +1497,8 @@ function ArticleReader({
             <div className="reading-article-text">
               {article.body.blocks ? (
                 article.liveblog ? (
-                  <LiveblogBody blocks={article.body.blocks} refreshing={fetching} />
+                  <LiveblogBody blocks={article.body.blocks} refreshing={fetching}
+                    stale={staleNotice(article.body)} onRetry={() => void fetchText()} />
                 ) : (
                   article.body.blocks.map((block, index) => <ReadBlock key={index} block={block} />)
                 )
@@ -1623,13 +1625,28 @@ function ArticleImage({
  * kop, eerste alinea; de rest achter "Lees verder"). Standaard vijf updates, daarna "Oudere updates
  * tonen". Zijn de updates niet te scheiden, dan de gewone tekst ingekort met "Alles tonen".
  */
-function LiveblogBody({ blocks, refreshing }: { blocks: ArticleBlock[]; refreshing: boolean }) {
+function LiveblogBody({ blocks, refreshing, stale, onRetry }: {
+  blocks: ArticleBlock[];
+  refreshing: boolean;
+  /** Melding als het bijwerken mislukte (staleNotice), anders null. */
+  stale: string | null;
+  onRetry: () => void;
+}) {
   const layout = useMemo(() => liveblogLayout(blocks), [blocks]);
   const [shown, setShown] = useState(LIVE_VISIBLE);
   const [all, setAll] = useState(false);
+  const warning = stale && !refreshing && (
+    <p className="liveblog-stale">
+      <span>{stale}</span>
+      <button type="button" className="desk-secondary" onClick={onRetry}>
+        <RefreshCw size={15} aria-hidden="true" /> Opnieuw proberen
+      </button>
+    </p>
+  );
   if (layout.kind === "plain") {
     return (
       <>
+        {warning}
         {(all ? blocks.filter((block) => block.type !== "time") : layout.visible).map((block, index) => (
           <ReadBlock key={index} block={block} />
         ))}
@@ -1647,6 +1664,7 @@ function LiveblogBody({ blocks, refreshing }: { blocks: ArticleBlock[]; refreshi
     <>
       {layout.intro.map((block, index) => <ReadBlock key={`intro-${index}`} block={block} />)}
       <section className="liveblog" aria-label="Updates van het liveblog">
+        {warning}
         <p className="liveblog-heading" role={refreshing ? "status" : undefined}>
           {refreshing ? "Nieuwe updates ophalen…" : `${layout.updates.length} updates, nieuwste eerst`}
         </p>

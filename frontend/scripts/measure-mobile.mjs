@@ -466,13 +466,15 @@ const liveMetrics = () => page.evaluate(() => ({
     const dialog = document.querySelector(".reading-article-dialog");
     return dialog ? dialog.scrollWidth - dialog.clientWidth : null;
   })(),
-  smallTargets: [...document.querySelectorAll(".liveblog-toggle, .liveblog-more")]
+  stale: document.querySelector(".liveblog-stale span")?.textContent ?? null,
+  smallTargets: [...document.querySelectorAll(".liveblog-toggle, .liveblog-more, .liveblog-stale button")]
     .map((el) => el.getBoundingClientRect()).filter((r) => r.height < 44 || r.width < 44).length,
   meta: document.querySelector(".reading-meta")?.textContent ?? "",
 }));
 result.liveblog.reader = await liveMetrics();
 await page.screenshot({ path: `${OUT}/liveblog.png` });
 assert.equal(result.liveblog.reader.updates, 5);
+assert.match(result.liveblog.reader.stale ?? "", /^Bijwerken lukte niet · stand van \d{2}:\d{2}$/);
 assert.equal(result.liveblog.reader.first, "Code oranje verlengd tot vanavond");
 assert.ok(result.liveblog.reader.meta.includes("Liveblog") && !result.liveblog.reader.meta.includes("leestijd"));
 assert.equal(result.liveblog.reader.smallTargets, 0);

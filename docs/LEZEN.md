@@ -333,6 +333,13 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
     "14:32"); die worden blokken van het type `time` (`extract.py`). Zijn de updates niet
     betrouwbaar te scheiden, dan toont Lezen de gewone tekst ingekort tot ongeveer de eerste
     schermen met *Alles tonen* (`liveblogLayout` in `lib/reading.ts`).
+  - Bij een lang liveblog sorteert de extractie de JSON-LD-updates eerst op tijd en begrenst ze
+    pas daarna (150 updates, 400 blokken): ook een site die oudste eerst levert verliest dan
+    alleen de oudste updates (`newest_first` in `extract.py`).
+  - Lukt het bijwerken van een liveblog niet, dan blijft de vorige tekst staan en toont de lezer
+    bovenaan *Bijwerken lukte niet · stand van 14:32* met *Opnieuw proberen*. De tijd is die van
+    de laatste geslaagde ophaling (in de versleutelde tekst bewaard); bij oudere teksten zonder
+    die tijd alleen *Bijwerken lukte niet*.
   - Een liveblog wordt bij sluiten **niet** automatisch als gelezen gemarkeerd; de knop *Gelezen*
     werkt wel. Is de opgeslagen tekst ouder dan tien minuten, dan haalt openen hem opnieuw op
     (`body.refresh`); de geplande taak haalt liveblogs niet extra vaak op.

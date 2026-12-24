@@ -1506,7 +1506,8 @@ def article_detail(db, user_id, article):
     ).all()
     adapter = publishers.for_url(article.url)
     login = fulltext.login_for(db, user_id, adapter.key) if adapter.paid else None
-    blocks = fulltext.body_of(article) if article.body_status == "full" else None
+    data = fulltext.body_data(article) if article.body_status == "full" else None
+    blocks = data.get("blocks") if data and isinstance(data.get("blocks"), list) else None
     status = article.body_status
     if status == "full" and blocks is None:
         status = "failed"
@@ -1534,6 +1535,10 @@ def article_detail(db, user_id, article):
             ),
             "can_fetch": can_fetch(adapter, status) and configured(),
             "refresh": stale_liveblog(article, live, utcnow()) and configured(),
+            # The text is still there, but the last attempt to update it failed (a liveblog
+            # that could not be refreshed): the reader shows how old the text is.
+            "stale": bool(blocks) and status == "full" and article.body_error is not None,
+            "updated_at": fulltext.body_saved_at(data),
             "configured": configured(),
         },
     }

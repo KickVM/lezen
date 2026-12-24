@@ -111,16 +111,29 @@ def failing_login_alerts(db, user_id, now=None):
     return alerts
 
 
-def body_of(article):
-    """The sealed blocks of an article, or None (no text, or the key is missing)."""
+def body_data(article):
+    """The unsealed body payload of an article, or None (no text, or the key is missing)."""
     if not article.body_ciphertext:
         return None
     try:
         data = unseal(article.body_ciphertext, article.user_id, body_context(article.id))
     except SealError:
         return None
-    blocks = data.get("blocks") if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def body_of(article):
+    """The sealed blocks of an article, or None (no text, or the key is missing)."""
+    data = body_data(article)
+    blocks = data.get("blocks") if data else None
     return blocks if isinstance(blocks, list) else None
+
+
+def body_saved_at(data):
+    """When the stored text was last fetched successfully; None for texts saved before this
+    was recorded. ``body_fetched_at`` is the last attempt, which may have failed."""
+    value = data.get("at") if data else None
+    return value if isinstance(value, str) else None
 
 
 def reason(article, login, adapter):
@@ -385,7 +398,9 @@ def save(db, job, result, now):
     if result.status == "full" and result.blocks:
         try:
             article.body_ciphertext = seal(
-                {"v": 1, "blocks": result.blocks}, job.user_id, body_context(article.id)
+                {"v": 1, "blocks": result.blocks, "at": now.isoformat()},
+                job.user_id,
+                body_context(article.id),
             )
             article.body_words = result.words
             stored = True
@@ -393,8 +408,11 @@ def save(db, job, result, now):
             result.status, result.error = "failed", "configuration"
     if not stored and article.body_status != "full":
         article.body_ciphertext = None
-    article.body_status = result.status if (stored or article.body_status != "full") else "full"
-    article.body_error = result.error
+    kept = not stored and article.body_status == "full"
+    article.body_status = "full" if kept else result.status
+    # An update of a stored text that failed keeps the old text but always records why, also
+    # for an outcome without error code (a teaser now): the reader then shows its age.
+    article.body_error = (result.error or result.status or "failed")[:24] if kept else result.error
     article.body_fetched_at = now
     article.body_lease_until = None
     if result.authors and not (article.author or "").strip():

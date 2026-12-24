@@ -5,6 +5,7 @@ import {
   alwaysShowAction,
   allReadTargets,
   ALL_READ_LIMIT,
+  staleNotice,
   TELETEXT_INDEX,
   ago,
   applyAction,
@@ -723,4 +724,19 @@ test("allReadTargets: ongelezen verhalen uit Nieuwste, Sport en Per krant, één
   const many = Array.from({ length: 150 }, (_, i) => ({ id: `x${i}`, story_key: `s${i}`, read: false, hidden: false }));
   assert.equal(allReadTargets(many, "latest", "").length, ALL_READ_LIMIT);
   assert.equal(ALL_READ_LIMIT, 100);
+});
+
+test("staleNotice: melding met de stand van de tekst, alleen als bijwerken mislukte", () => {
+  const now = new Date("2026-12-06T15:00:00+01:00");
+  assert.equal(staleNotice({ stale: false, updated_at: "2026-12-06T14:32:00+01:00" }, now), null);
+  assert.equal(staleNotice(undefined, now), null);
+  assert.equal(
+    staleNotice({ stale: true, updated_at: "2026-12-06T14:32:00+01:00" }, now),
+    "Bijwerken lukte niet · stand van 14:32",
+  );
+  assert.equal(
+    staleNotice({ stale: true, updated_at: "2026-12-05T22:10:00+01:00" }, now),
+    "Bijwerken lukte niet · stand van 5 dec 22:10",
+  );
+  assert.equal(staleNotice({ stale: true, updated_at: null }, now), "Bijwerken lukte niet");
 });

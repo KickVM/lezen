@@ -962,6 +962,24 @@
 .reading-article-text .liveblog > * + * {
   margin-top: 0;
 }
+.liveblog-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  margin: 0 0 var(--space-3, 12px);
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+.liveblog-stale .desk-secondary {
+  gap: 0.4rem;
+}
 .liveblog-heading {
   margin: 0 0 var(--space-2, 8px);
   color: var(--muted);

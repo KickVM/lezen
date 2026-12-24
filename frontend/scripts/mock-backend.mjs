@@ -334,6 +334,9 @@ const server = createServer(async (req, res) => {
         reason: null,
         can_fetch: false,
         refresh: false,
+        // Het liveblog laat de melding zien dat bijwerken mislukte (stand van 25 minuten terug).
+        stale: index === LIVEBLOG,
+        updated_at: index === LIVEBLOG ? minutes(25) : null,
       },
     });
   }

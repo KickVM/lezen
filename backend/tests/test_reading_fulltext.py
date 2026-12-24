@@ -1372,3 +1372,45 @@ def test_browser_only_papers_refuse_saving_and_testing_a_login(client, login, se
     with SessionLocal() as db:
         assert db.scalar(select(ReadingLogin)) is None
     assert not calls
+
+
+def test_failed_liveblog_refresh_keeps_text_and_says_how_old_it_is(client, login, sealed, web):
+    """T02: a failed update keeps the good text, but the reader learns that it is stale."""
+    routes, _ = web
+    url = "https://nos.nl/liveblog/2500004-storm"
+    updates = [
+        {"@type": "BlogPosting", "headline": f"Update {n}",
+         "articleBody": f"Bericht {n}: " + " ".join(["storm"] * 60) + ".",
+         "datePublished": f"2026-12-06T1{n}:00:00+01:00"}
+        for n in range(3)
+    ]
+    routes[("GET", "nos.nl", "/liveblog/2500004-storm")] = httpx.Response(200, text=html(
+        f"<main>{paragraphs(2)}</main>",
+        head=ld({"@type": "LiveBlogPosting", "liveBlogUpdate": updates}),
+    ))
+    login()
+    with SessionLocal() as db:
+        article_id, _ = add_article(db, url, source_name="NOS")
+    address = f"/api/reading/articles/{article_id}"
+    first = client.post(f"{address}/fulltext", json={"force": True}, headers=ORIGIN).json()
+    assert first["body"]["status"] == "full" and first["liveblog"] is True, first["body"]
+    assert first["body"]["stale"] is False and first["body"]["updated_at"]
+    saved_at = first["body"]["updated_at"]
+
+    routes[("GET", "nos.nl", "/liveblog/2500004-storm")] = httpx.Response(503, text="Storing")
+    second = client.post(f"{address}/fulltext", json={"force": True}, headers=ORIGIN).json()
+    assert second["body"]["status"] == "full"
+    assert [b["text"] for b in second["body"]["blocks"] if b["type"] == "h"][0] == "Update 2"
+    assert second["body"]["stale"] is True
+    assert second["body"]["updated_at"] == saved_at
+    with SessionLocal() as db:
+        row = db.get(ReadingArticle, article_id)
+        assert row.body_error and row.body_status == "full"
+
+    # The next successful update clears the warning.
+    routes[("GET", "nos.nl", "/liveblog/2500004-storm")] = httpx.Response(200, text=html(
+        f"<main>{paragraphs(2)}</main>",
+        head=ld({"@type": "LiveBlogPosting", "liveBlogUpdate": updates[:2]}),
+    ))
+    third = client.post(f"{address}/fulltext", json={"force": True}, headers=ORIGIN).json()
+    assert third["body"]["stale"] is False and third["body"]["updated_at"] >= saved_at
