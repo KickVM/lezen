@@ -57,7 +57,7 @@ from app.reading.text import (
     topic_choices,
     url_key,
 )
-from app.users.models import User
+from app.users.models import AuditLog, User
 
 router = APIRouter(prefix="/reading", tags=["reading"])
 
@@ -1244,6 +1244,29 @@ FIELDS = {
 }
 
 
+UNDOES = {"unsave": "save", "unread": "read", "unhide": "hide"}
+
+
+def last_learned(db, user_id, members, action):
+    """The article whose single ``action`` (save, read or hide) last changed this story, when
+    that is the newest of the action and its undo; None otherwise (undone already, or only by
+    a bulk action, which learns nothing)."""
+    ids = [member.id for member in members]
+    last = db.execute(
+        select(AuditLog.action, AuditLog.target_id)
+        .where(
+            AuditLog.user_id == user_id,
+            AuditLog.target_id.in_(ids),
+            AuditLog.action.in_([f"reading.article_{action}", f"reading.article_un{action}"]),
+        )
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(1)
+    ).first()
+    if last is None or last.action != f"reading.article_{action}":
+        return None
+    return last.target_id
+
+
 def apply(articles_list, action, now):
     """Set or clear one state on every article of a story; True when anything changed."""
     field, on = FIELDS[action]
@@ -1287,11 +1310,24 @@ def change_state(
             raise HTTPException(404, "Deze krant hoort niet bij dit verhaal.")
     field, on = FIELDS[body.action]
     first_time = on and getattr(article, field) is None
+    undone = UNDOES.get(body.action)
+    # Undoing a save, read or hide takes back what that action learned, but only when the
+    # latest such action on this story was a single one that learned (not "Alles hierboven
+    # gelezen", which learns nothing): repeating read/unread no longer strengthens the profile.
+    learned_from = (
+        last_learned(db, user_id, members, undone)
+        if undone is not None and getattr(article, field) is not None else None
+    )
+    unlearn = learned_from is not None
     changed = apply(members, body.action, utcnow())
-    if first_time and body.action in score.LEARN:
+    if (first_time and body.action in score.LEARN) or unlearn:
         row = profile_for(db, user_id, lock=True)
+        source = opened if not unlearn else next(
+            (a for a in members if a.id == learned_from), article
+        )
         row.weights = score.learn(
-            row.weights, opened, body.action, source_names=account_source_names(db, user_id),
+            row.weights, source, undone if unlearn else body.action,
+            source_names=account_source_names(db, user_id), undo=unlearn,
         )
         row.updated_at = utcnow()
     if changed and body.action != "open":

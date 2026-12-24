@@ -298,6 +298,13 @@ kun je wel expliciet kiezen met **Meer hiervan** of **Minder hiervan**. Is er
 voldoende nieuws (minstens 20 recente verhalen), dan wordt ook elk onderwerp genegeerd dat in
 meer dan 12% van die verhalen voorkomt.
 
+Openen, bewaren, lezen en verbergen verschuiven de onderwerpgewichten een klein stapje
+(`LEARN` in `score.py`), alleen de eerste keer voor een verhaal. **Ongedaan maken** van bewaren,
+gelezen of verbergen haalt dat stapje er weer af, maar alleen als de laatste zulke actie op het
+verhaal een losse actie was die leerde (`last_learned` via het auditlog; *Alles hierboven gelezen*
+leert niets en wordt dus ook niet teruggedraaid). Lezen, ongedaan maken en opnieuw lezen telt zo
+één keer.
+
 Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf letters
 (*econom* vindt *economische*).
 

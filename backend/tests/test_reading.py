@@ -2989,3 +2989,59 @@ def test_cleanup_forgets_choices_of_stories_without_articles():
         # Nothing left to forget: the profile version stays.
         assert cleanup(db, utcnow()) == 0
         assert db.scalar(select(ReadingProfile)).version == 4
+
+
+def test_undo_takes_back_what_an_action_learned(client, login):
+    """R02: read, undo and read again learns once; undoing a bulk read takes nothing back."""
+    login()
+    with SessionLocal() as db:
+        rows = insert_links(db, "klimaat", "Klimaattop in Belem eindigt met akkoord over bossen", [
+            ("NOS", "https://nos.nl/artikel/klimaattop", {}),
+        ])
+        for row in rows:
+            row.topics = ["klimaattop", "belem", "bossen"]
+        db.commit()
+        article_id = rows[0].id
+
+    def weights():
+        with SessionLocal() as db:
+            profile = db.scalar(select(ReadingProfile))
+            return {k: v for k, v in (profile.weights if profile else {}).items()
+                    if k.startswith("topic:")}
+
+    def act(action):
+        response = client.post(
+            f"/api/reading/articles/{article_id}/state", json={"action": action}, headers=ORIGIN
+        )
+        assert response.status_code == 200, response.text
+
+    act("read")
+    once = weights()
+    assert once and all(v == pytest.approx(0.2) for v in once.values())
+    act("unread")
+    assert weights() == {}
+    act("read")
+    assert weights() == pytest.approx(once)
+    # Saving twice in a row learns once; unsave takes it back.
+    act("save")
+    act("save")
+    assert weights() and all(v == pytest.approx(0.55) for v in weights().values())
+    act("unsave")
+    assert weights() == pytest.approx(once)
+    # Undoing twice takes back only once.
+    act("unread")
+    act("unread")
+    assert weights() == {}
+
+    # A bulk read learns nothing, so undoing it with a single "unread" takes nothing back.
+    act("read")
+    before = weights()
+    act("unread")
+    bulk = client.post(
+        "/api/reading/articles/bulk-state", json={"action": "read", "ids": [article_id]},
+        headers=ORIGIN,
+    )
+    assert bulk.json()["changed"] == [article_id]
+    act("unread")
+    assert weights() == {}
+    assert before

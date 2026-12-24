@@ -57,16 +57,22 @@ def _bounded(weights):
     return weights | other
 
 
-def learn(weights, article, action, *, source_names=()):
-    """New topic weights after the owner opened, saved, read or hid an article."""
+def learn(weights, article, action, *, source_names=(), undo=False):
+    """New topic weights after the owner opened, saved, read or hid an article.
+
+    With ``undo`` the same amount is taken off again ("Ongedaan maken" of saving, reading or
+    hiding), so undoing and repeating an action no longer counts it twice. Only at the weight
+    limit can the result differ slightly from before, because the first step was capped.
+    """
     result = dict(weights or {})
+    step = -LEARN[action] if undo else LEARN[action]
     blocked = blocked_topics([article], source_names)
     keys = list(dict.fromkeys(
         topic_key(topic) for topic in article.topics or []
         if fold(topic).strip() and fold(topic).strip() not in GENERIC_TOPICS | blocked
     ))
     for key in keys[:5]:
-        result[key] = result.get(key, 0.0) + LEARN[action]
+        result[key] = result.get(key, 0.0) + step
     return _bounded(result)
 
 
