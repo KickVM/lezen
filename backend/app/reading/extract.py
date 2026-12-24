@@ -373,6 +373,61 @@ def ld_items(soup):
     return found
 
 
+def _page_key(value, base):
+    """An address reduced to host and path, to compare canonical and JSON-LD addresses."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parts = urlsplit(urljoin(base, value.strip()))
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    return f"{host}{parts.path.rstrip('/')}" if host else None
+
+
+def _item_keys(item, base):
+    values = [item.get("url"), item.get("@id")]
+    page = item.get("mainEntityOfPage")
+    values += [page.get("@id"), page.get("url")] if isinstance(page, dict) else [page]
+    return {key for value in values if (key := _page_key(value, base))}
+
+
+def main_items(items, soup, base):
+    """The JSON-LD article(s) about this page, not related articles listed on it.
+
+    First by address (canonical link, og:url or the page itself against url, @id or
+    mainEntityOfPage), then by headline against og:title or the title. When nothing points to
+    one item, all items count, as before.
+    """
+    if len(items) <= 1:
+        return items
+    pages = set()
+    canonical = soup.find("link", rel="canonical")
+    og_url = soup.find("meta", attrs={"property": "og:url"})
+    for value in (canonical.get("href") if canonical else None,
+                  og_url.get("content") if og_url else None, base):
+        if key := _page_key(value, base):
+            pages.add(key)
+    by_address = [item for item in items if _item_keys(item, base) & pages]
+    if by_address:
+        return by_address
+    og_title = soup.find("meta", attrs={"property": "og:title"})
+    title = (og_title.get("content") if og_title else None) or (
+        soup.title.get_text() if soup.title else ""
+    )
+    wanted = clean(title).lower()
+    if len(wanted) >= 15:
+        by_title = [
+            item for item in items
+            if isinstance(item.get("headline"), str)
+            and len(headline := clean(item["headline"]).lower()) >= 15
+            and (wanted.startswith(headline) or headline.startswith(wanted))
+        ]
+        if by_title:
+            return by_title
+    return items
+
+
 def flag(value):
     if isinstance(value, bool):
         return value
@@ -386,7 +441,7 @@ def structured(soup, base):
         "body": "", "free": None, "selectors": [], "authors": [], "image": None,
         "intro": "", "updates": [],
     }
-    for item in ld_items(soup):
+    for item in main_items(ld_items(soup), soup, base):
         kinds = item.get("@type")
         kinds = kinds if isinstance(kinds, list) else [kinds]
         if any(str(k).lower() == "liveblogposting" for k in kinds if k):

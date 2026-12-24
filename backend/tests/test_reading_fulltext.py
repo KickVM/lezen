@@ -1467,3 +1467,46 @@ def test_image_addresses_change_with_the_photo_and_list_copies_are_smaller(
     small = client.get(small_src + "&size=thumb")
     assert small.status_code == 200 and small.headers["content-type"] == "image/jpeg"
 
+
+def test_json_ld_uses_the_article_of_this_page_not_a_related_one():
+    """T06: a short main article with a long related one: text, photo and access come from
+    the main article only."""
+    related = {
+        "@type": "NewsArticle", "headline": "Ander verhaal met veel tekst",
+        "url": "https://www.example.nl/nieuws/ander-verhaal",
+        "articleBody": words(400, "Gerelateerd"), "isAccessibleForFree": False,
+        "image": "https://cdn.example.nl/ander.jpg",
+    }
+    main = {
+        "@type": "NewsArticle", "headline": "Gemeente opent nieuwe brug over de rivier",
+        "mainEntityOfPage": {"@id": "https://example.nl/nieuws/nieuwe-brug/"},
+        "articleBody": words(120, "Hoofd"), "isAccessibleForFree": True,
+        "image": "https://cdn.example.nl/brug.jpg",
+    }
+    page = html(
+        f"<main><p>{words(120, 'Hoofd')}.</p></main>",
+        head='<link rel="canonical" href="https://www.example.nl/nieuws/nieuwe-brug">'
+        + ld({"@graph": [related, main]}),
+    )
+    found = extract.extract(page, "https://www.example.nl/nieuws/nieuwe-brug?utm=x")
+    text = " ".join(b["text"] for b in found.blocks if b["type"] == "p")
+    assert "Gerelateerd" not in text and "Hoofd" in text
+    assert found.image == "https://cdn.example.nl/brug.jpg"
+    assert found.free is True
+
+    # Without addresses the headline decides; with nothing to go on, all items count as before.
+    by_title = html(
+        "<main></main>",
+        head='<meta property="og:title" content="Gemeente opent nieuwe brug over de rivier">'
+        + ld([{**related, "url": None}, {**main, "mainEntityOfPage": None}]),
+    )
+    soup = extract.BeautifulSoup(by_title, "html.parser")
+    items = extract.ld_items(soup)
+    assert [i["headline"] for i in extract.main_items(items, soup, "https://x.nl/a")] == [
+        main["headline"]
+    ]
+    unknown = html("<main></main>", head=ld([{**related, "url": None},
+                                              {**main, "mainEntityOfPage": None}]))
+    soup = extract.BeautifulSoup(unknown, "html.parser")
+    assert len(extract.main_items(extract.ld_items(soup), soup, "https://x.nl/a")) == 2
+
