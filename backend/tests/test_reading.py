@@ -2900,3 +2900,32 @@ def test_bulk_read_marks_whole_stories_without_learning_and_undoes(client, login
         assert db.get(ReadingArticle, oud[0].id).read_at is not None
     # Nogmaals: niets meer te veranderen.
     assert bulk(client, "unread", changed).json()["changed"] == []
+
+
+def test_cleanup_forgets_choices_of_stories_without_articles():
+    from app.reading.models import ReadingStorySport
+
+    old = utcnow() - timedelta(days=40)
+    with SessionLocal() as db:
+        for key, when in (("weg", old), ("blijft", utcnow())):
+            db.add(ReadingArticle(
+                user_id=OWNER, source_name="Voorbeeld", url=f"https://www.example.nl/{key}",
+                url_hash=key, title=f"Verhaal {key}", story_key=key,
+                published_at=when, fetched_at=when,
+            ))
+            db.add(ReadingStorySport(user_id=OWNER, story_key=key, sport=True))
+        db.add(ReadingProfile(user_id=OWNER, interests=[], muted=[], version=3, weights={
+            "less:story:weg": -1.5, "less:story:blijft": -1.5, "less:topic:storm": -1.5,
+            "topic:klimaat": 0.4,
+        }))
+        db.commit()
+        assert cleanup(db, utcnow()) == 1
+        assert db.scalars(select(ReadingStorySport.story_key)).all() == ["blijft"]
+        profile = db.scalar(select(ReadingProfile))
+        assert profile.weights == {
+            "less:story:blijft": -1.5, "less:topic:storm": -1.5, "topic:klimaat": 0.4,
+        }
+        assert profile.version == 4
+        # Nothing left to forget: the profile version stays.
+        assert cleanup(db, utcnow()) == 0
+        assert db.scalar(select(ReadingProfile)).version == 4

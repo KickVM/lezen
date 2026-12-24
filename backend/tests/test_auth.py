@@ -406,3 +406,45 @@ def test_unknown_account_costs_one_password_check(client, monkeypatch):
     monkeypatch.setattr(auth_router, "verify_password", counting)
     assert _login_attempt(client, email="bestaat-niet@voorbeeld.nl") == 401
     assert calls == [auth_router.DUMMY_HASH]
+
+
+def test_expired_sessions_and_old_job_runs_are_pruned():
+    from datetime import timedelta
+
+    from app.auth.security import create_session, prune_sessions
+    from app.core.database import utcnow
+    from app.core.jobs import JobRun, prune_runs
+
+    with SessionLocal() as db:
+        user = db.get(User, "test-owner")
+        create_session(db, user)
+        create_session(db, user)
+        db.flush()
+        old = db.scalars(select(UserSession)).first()
+        old.expires_at = utcnow() - timedelta(minutes=1)
+        db.add(JobRun(job_name="oud", trigger="cli", started_at=utcnow() - timedelta(days=31)))
+        db.add(JobRun(job_name="nieuw", trigger="cli", started_at=utcnow() - timedelta(days=1)))
+        db.commit()
+        assert prune_sessions(db) == 1
+        assert db.scalar(select(func.count()).select_from(UserSession)) == 1
+        assert prune_runs(db) == 1
+        assert db.scalars(select(JobRun.job_name)).all() == ["nieuw"]
+
+
+def test_last_seen_is_written_at_most_once_an_hour(client, login):
+    from datetime import timedelta
+
+    from app.core.database import aware, utcnow
+
+    login()
+    with SessionLocal() as db:
+        first = db.scalar(select(UserSession)).last_seen_at
+    assert client.get("/api/auth/me").status_code == 200
+    with SessionLocal() as db:
+        assert db.scalar(select(UserSession)).last_seen_at == first
+        db.scalar(select(UserSession)).last_seen_at = utcnow() - timedelta(hours=2)
+        db.commit()
+    assert client.get("/api/auth/me").status_code == 200
+    with SessionLocal() as db:
+        seen = db.scalar(select(UserSession)).last_seen_at
+        assert utcnow() - aware(seen) < timedelta(minutes=1)

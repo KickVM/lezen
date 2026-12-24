@@ -6,7 +6,7 @@ from datetime import UTC, timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
-from app.reading.models import ReadingArticle
+from app.reading.models import ReadingArticle, ReadingProfile, ReadingStorySport
 from app.reading.text import (
     is_long_read,
     same_story,
@@ -153,7 +153,12 @@ def story_state(db, user_id, story_key):
 
 
 def cleanup(db, now):
-    """Remove articles older than 30 days; saved articles ("Later lezen") stay."""
+    """Remove articles older than 30 days; saved articles ("Later lezen") stay.
+
+    Afterwards the per-story choices of stories without any article left go too: sport
+    corrections and "Minder van dit verhaal". They can never match again and would otherwise
+    pile up and be checked for every story in every ranking.
+    """
     result = db.execute(
         delete(ReadingArticle).where(
             ReadingArticle.saved_at.is_(None),
@@ -162,4 +167,45 @@ def cleanup(db, now):
         )
     )
     db.commit()
+    forget_gone_stories(db)
     return result.rowcount or 0
+
+
+def forget_gone_stories(db):
+    """Drop sport corrections and less:story weights whose story has no article left."""
+    remaining = select(ReadingArticle.id).where(
+        ReadingArticle.user_id == ReadingStorySport.user_id,
+        ReadingArticle.story_key == ReadingStorySport.story_key,
+    )
+    db.execute(delete(ReadingStorySport).where(~remaining.exists()))
+    db.commit()
+    prefix = "less:story:"
+    for profile_id, user_id, weights in db.execute(
+        select(ReadingProfile.id, ReadingProfile.user_id, ReadingProfile.weights)
+    ).all():
+        keys = {key[len(prefix):] for key in weights or {} if key.startswith(prefix)}
+        if not keys:
+            continue
+        alive = set(db.scalars(
+            select(ReadingArticle.story_key).distinct().where(
+                ReadingArticle.user_id == user_id, ReadingArticle.story_key.in_(keys)
+            )
+        ))
+        if keys <= alive:
+            continue
+        # Lock and re-read: a "Minder hiervan" in between must not be lost.
+        profile = db.scalar(
+            select(ReadingProfile).where(ReadingProfile.id == profile_id)
+            .with_for_update().execution_options(populate_existing=True)
+        )
+        if profile is None:
+            continue
+        kept = {
+            key: value for key, value in (profile.weights or {}).items()
+            if not key.startswith(prefix) or key[len(prefix):] in alive
+            or key[len(prefix):] not in keys
+        }
+        if kept != profile.weights:
+            profile.weights = kept
+            profile.version += 1
+        db.commit()

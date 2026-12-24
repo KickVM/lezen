@@ -180,6 +180,15 @@ def run_all(db, download=None, bodies=True):
     db.rollback()
     summary = refresh(db, ids, download)
     summary["removed"] = cleanup(db, now)
+    try:
+        from app.auth.security import prune_sessions
+        from app.core.jobs import prune_runs
+
+        prune_sessions(db, now)
+        prune_runs(db, now)
+    except Exception as exc:  # housekeeping must not undo the feed results
+        db.rollback()
+        logger.warning(json.dumps({"event": "housekeeping_failed", "type": type(exc).__name__}))
     summary["full_text"] = 0
     if bodies and configured():
         try:

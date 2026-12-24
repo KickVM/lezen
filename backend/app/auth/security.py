@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, Response
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -46,6 +46,17 @@ def create_session(db: Session, user: User) -> str:
     )
     db.add(session)
     return token
+
+
+# last_seen_at is written at most this often, so an open app does not write on every request.
+SEEN_EVERY = timedelta(hours=1)
+
+
+def prune_sessions(db: Session, now=None) -> int:
+    """Remove expired sessions, also of devices that never come back."""
+    result = db.execute(delete(UserSession).where(UserSession.expires_at <= (now or utcnow())))
+    db.commit()
+    return result.rowcount or 0
 
 
 def lock_user(db: Session, user_id: str) -> User | None:
@@ -143,4 +154,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.get(User, session.user_id)
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="Dit account is niet actief.")
+    seen = aware(session.last_seen_at) if session.last_seen_at else None
+    if seen is None or now - seen >= SEEN_EVERY:
+        session.last_seen_at = now
+        db.commit()
     return user
