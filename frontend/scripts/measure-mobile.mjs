@@ -744,6 +744,26 @@ for (const theme of ["light", "dark"]) {
   if (restored.slice(0, before.length).join("|") !== before.join("|")) failures.push(`alles gelezen ${theme}: Ongedaan maken herstelt de lijst niet`);
 }
 
+// Zoeken met meer dan acht woorden: de melding staat onder het veld, zonder overloop.
+result.searchNote = {};
+for (const theme of ["light", "dark"]) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: theme });
+  await open("/?tab=latest&q=een%20twee%20drie%20vier%20vijf%20zes%20zeven%20acht%20negen", ".reading-list > li");
+  const note = page.locator("#zoek-melding");
+  await note.waitFor();
+  const metrics = await page.evaluate(() => ({
+    text: document.querySelector("#zoek-melding")?.textContent ?? "",
+    described: document.querySelector(".reading-search input")?.getAttribute("aria-describedby"),
+    maxLength: document.querySelector(".reading-search input")?.maxLength,
+    overflowX: document.documentElement.scrollWidth - innerWidth,
+  }));
+  result.searchNote[theme] = metrics;
+  if (!metrics.text.startsWith("Alleen de eerste 8 woorden")) failures.push(`zoekmelding ${theme}: ${metrics.text}`);
+  if (metrics.described !== "zoek-melding" || metrics.maxLength !== 200) failures.push(`zoekmelding ${theme}: veld ${JSON.stringify(metrics)}`);
+  if (metrics.overflowX > 0) failures.push(`zoekmelding ${theme}: overloop ${metrics.overflowX}px`);
+}
+
 result.additionalWidths = [];
 for (const viewport of [{ width: 375, height: 667 }, { width: 360, height: 800 }]) {
   await page.setViewportSize(viewport);

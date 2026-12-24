@@ -70,6 +70,8 @@ class ParsedQuery:
     date_from: date | None = None
     date_to: date | None = None
     excluded: list[str] = field(default_factory=list)
+    # Words or phrases beyond MAX_TERMS that were left out (shown to the reader, not silent).
+    dropped: int = 0
 
 
 def local_today() -> date:
@@ -176,7 +178,17 @@ def parse_query(raw: str, today: date | None = None) -> ParsedQuery:
         date_from=date_from,
         date_to=date_to,
         excluded=excluded[:MAX_TERMS],
+        dropped=max(0, len(terms) - MAX_TERMS) + max(0, len(excluded) - MAX_TERMS),
     )
+
+
+def search_note(text: str) -> str | None:
+    """A short note when part of a search was ignored, so the limit is never silent."""
+    dropped = parse_query(text).dropped if text and text.strip() else 0
+    if not dropped:
+        return None
+    words = "zoekwoord" if dropped == 1 else "zoekwoorden"
+    return f"Alleen de eerste {MAX_TERMS} woorden tellen mee; {dropped} {words} genegeerd."
 
 
 def day_bounds(first: date, last: date) -> tuple[datetime, datetime]:

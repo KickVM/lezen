@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from app.core.database import SessionLocal
-from app.core.search_query import day_bounds, parse_query
+from app.core.search_query import day_bounds, parse_query, search_note
 from app.reading.models import ReadingArticle
 
 OWNER = "test-owner"
@@ -142,3 +142,27 @@ def test_search_api_uses_phrases_exclusions_and_dutch_days(client, login):
     # LIKE-tekens zijn gewone tekens.
     assert search(client, "100%") == set()
     assert search(client, "-storm -oranje") == set()
+
+
+def test_search_note_names_ignored_terms():
+    """R12: the ninth term is not silently dropped."""
+    assert search_note("een twee drie vier vijf zes zeven acht") is None
+    assert search_note("") is None and search_note("   ") is None
+    assert search_note("een twee drie vier vijf zes zeven acht negen") == (
+        "Alleen de eerste 8 woorden tellen mee; 1 zoekwoord genegeerd."
+    )
+    many = " ".join(f"woord{n}" for n in range(10)) + " " + " ".join(f"-weg{n}" for n in range(9))
+    assert search_note(many) == "Alleen de eerste 8 woorden tellen mee; 3 zoekwoorden genegeerd."
+    # Dates are not terms.
+    assert search_note("een twee drie vier vijf zes zeven acht gisteren") is None
+
+
+def test_list_answer_carries_the_search_note(client, login):
+    login()
+    plain = client.get("/api/reading/articles", params={"view": "latest", "q": "storm"}).json()
+    assert plain["search_note"] is None
+    long = client.get(
+        "/api/reading/articles",
+        params={"view": "latest", "q": "a1 b2 c3 d4 e5 f6 g7 h8 i9"},
+    ).json()
+    assert long["search_note"].startswith("Alleen de eerste 8 woorden")

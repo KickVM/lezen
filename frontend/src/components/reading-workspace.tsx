@@ -32,6 +32,7 @@ import {
   alwaysShowAction,
   allReadTargets,
   staleNotice,
+  SEARCH_MAX_LENGTH,
   ago,
   appLabel,
   articleCover,
@@ -701,9 +702,14 @@ export function ReadingWorkspace() {
                 value={search}
                 placeholder="Zoek op woord, krant of datum"
                 title='Bijvoorbeeld: "code oranje", storm -voetbal, gisteren, 23 december, vorige week'
+                maxLength={SEARCH_MAX_LENGTH}
+                aria-describedby={data?.search_note ? "zoek-melding" : undefined}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>
+            {data?.search_note && query.trim() && (
+              <p id="zoek-melding" className="muted reading-search-note" role="status">{data.search_note}</p>
+            )}
             {data?.updated_at && (
               <span className="muted reading-updated">Bijgewerkt {ago(data.updated_at)}</span>
             )}

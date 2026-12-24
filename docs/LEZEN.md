@@ -401,7 +401,9 @@ Onderwerpen matchen als heel woord, of als woordbegin bij termen vanaf vijf lett
     meest recente (nooit in de toekomst). Dagen lopen van middernacht tot middernacht in
     Nederlandse tijd, ook rond de wisseling van zomer- en wintertijd. Zet een datumwoord tussen
     aanhalingstekens (`"vandaag"`) om op het woord zelf te zoeken.
-  Hoofdletters maken niet uit; hooguit acht woorden en acht uitsluitingen tellen mee.
+  Hoofdletters maken niet uit; hooguit acht woorden en acht uitsluitingen tellen mee. Typ je er
+  meer, dan meldt de lijst onder het zoekveld hoeveel er zijn genegeerd (`search_note` in het
+  lijstantwoord). Het zoekveld neemt hooguit 200 tekens aan, ook bij plakken.
 - **Leesweergave** (Instellingen › Weergave › *Artikelen lezen*): tekstgrootte *Klein*, *Normaal*,
   *Groot* of *Extra groot* (×0,9 tot ×1,3 van de gewone 16-18 px) en de letter *Schreefloos* of
   *Met schreef*, met een voorbeeld dat direct meeverandert. Alleen de artikeltekst in de lezer

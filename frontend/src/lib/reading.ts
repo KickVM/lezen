@@ -65,7 +65,12 @@ export type StoryPage = {
   limit: number;
   has_sources: boolean;
   updated_at: string | null;
+  /** Melding als een deel van de zoekopdracht niet meetelt (meer dan 8 woorden). */
+  search_note?: string | null;
 };
+
+/** Zo lang mag een zoekopdracht zijn (gelijk aan de server). */
+export const SEARCH_MAX_LENGTH = 200;
 
 export type ArticleBlock =
   | { type: "h" | "p" | "quote"; text: string }

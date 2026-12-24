@@ -260,7 +260,10 @@ const server = createServer(async (req, res) => {
     const view = url.searchParams.get("view") ?? "foryou";
     const offset = Number(url.searchParams.get("offset") ?? 0);
     const limit = Number(url.searchParams.get("limit") ?? 40);
-    return json(page(view, offset, limit));
+    // Zoeken: de nagemaakte lijst filtert niet, maar meldt net als de server een te lange vraag.
+    const words = (url.searchParams.get("q") ?? "").split(/\s+/).filter(Boolean).length;
+    const note = words > 8 ? `Alleen de eerste 8 woorden tellen mee; ${words - 8} ${words === 9 ? "zoekwoord" : "zoekwoorden"} genegeerd.` : null;
+    return json({ ...page(view, offset, limit), search_note: note });
   }
   const sourceChange = url.pathname.match(/^\/api\/reading\/sources\/s-(.+)$/);
   if (req.method === "PATCH" && sourceChange) {

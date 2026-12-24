@@ -22,7 +22,7 @@ from app.core.database import aware, get_db, utcnow
 from app.core.http import audit, commit, mutations, owned
 from app.core.jobs import recorded
 from app.core.schemas import InputModel
-from app.core.search_query import parse_query, query_clauses
+from app.core.search_query import parse_query, query_clauses, search_note
 from app.mail.models import MailAccount
 from app.reading import (
     catalog,
@@ -1196,6 +1196,7 @@ def articles(
         "limit": limit,
         "has_sources": bool(counts[0]),
         "updated_at": aware(counts[1]) if counts[1] else None,
+        "search_note": search_note(q),
     }
 
 

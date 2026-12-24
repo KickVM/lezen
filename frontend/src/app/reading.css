@@ -53,6 +53,11 @@
   font-size: var(--fs-sm);
   margin: 0;
 }
+.reading-search-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
 .reading-chips {
   display: flex;
   flex-wrap: wrap;
