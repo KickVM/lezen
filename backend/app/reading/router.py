@@ -847,6 +847,9 @@ def sport_overrides(db, user_id):
     ).tuples().all())
 
 
+SPORT_FIELDS = ("id", "story_key", "source_id", "also", "section", "url", "topics", "title")
+
+
 def sport_article(article, sport_sources, overrides):
     manual = overrides.get(article.story_key)
     if manual is not None:
@@ -1191,14 +1194,34 @@ def articles(
                 select(ReadingSource).where(ReadingSource.user_id == user_id)
             ))
             overrides = sport_overrides(db, user_id)
-            rows = db.scalars(statement.execution_options(yield_per=200))
-            stories = grouped(islice(
-                (row for row in rows if sport_article(row, sport_sources, overrides)), 3000,
-            ))
+            # Recognising sport looks at every unread article of the month: read only the few
+            # columns it needs, then load whole articles for the page that is shown.
+            marks = db.execute(
+                select(*(getattr(ReadingArticle, name) for name in SPORT_FIELDS))
+                .where(*filters).order_by(*order, ReadingArticle.id)
+                .execution_options(yield_per=1000)
+            )
+            by_story = {}
+            for mark in islice(
+                (mark for mark in marks if sport_article(mark, sport_sources, overrides)), 3000
+            ):
+                by_story.setdefault(mark.story_key, []).append(mark.id)
+            total = len(by_story)
+            page_keys = list(by_story)[offset : offset + limit]
+            ids = [article_id for key in page_keys for article_id in by_story[key]]
+            loaded = {
+                row.id: row
+                for row in db.scalars(select(ReadingArticle).where(ReadingArticle.id.in_(ids)))
+            } if ids else {}
+            page = [
+                [loaded[article_id] for article_id in by_story[key] if article_id in loaded]
+                for key in page_keys
+            ]
+            page = [story_articles for story_articles in page if story_articles]
         else:
             stories = grouped(db.scalars(statement.limit(3000)))
-        total = len(stories)
-        page = stories[offset : offset + limit]
+            total = len(stories)
+            page = stories[offset : offset + limit]
         keys = [story_articles[0].story_key for story_articles in page]
         members = {}
         if keys:

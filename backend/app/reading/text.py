@@ -4,6 +4,7 @@ import hashlib
 import html
 import re
 import unicodedata
+from functools import lru_cache
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -202,8 +203,20 @@ def url_key(value):
 
 
 def fold(value):
-    value = unicodedata.normalize("NFKD", str(value or "").lower())
+    """Lower case without accents ("Café" -> "cafe"). Plain ASCII, by far the most common, takes
+    a fast route; short other texts (labels, terms) are cached. The result is the same."""
+    value = str(value or "")
+    if value.isascii():
+        return value.lower()
+    return _fold_cached(value) if len(value) <= 200 else _fold(value)
+
+
+def _fold(value):
+    value = unicodedata.normalize("NFKD", value.lower())
     return "".join(c for c in value if not unicodedata.combining(c))
+
+
+_fold_cached = lru_cache(maxsize=16384)(_fold)
 
 
 def words(value):
@@ -407,10 +420,11 @@ CONFLICT_TOPICS = {"burgeroorlog", "staakt-het-vuren", "vredesakkoord"}
 _SOURCE_LABEL_EXCEPTIONS = COMMON_PLACES | {"ai", "economie", "opinie", "politiek", "sport"}
 
 
+@lru_cache(maxsize=4096)
 def _source_labels(name):
     key = fold(name).strip()
     parts = words(name)
-    return {key, " ".join(parts), *(word for word in parts if word not in STOPWORDS)}
+    return frozenset({key, " ".join(parts), *(word for word in parts if word not in STOPWORDS)})
 
 
 _CATALOG_TOPIC_NAMES = frozenset(
@@ -424,10 +438,15 @@ _CATALOG_TOPIC_NAMES = frozenset(
 
 def source_topic_names(names):
     """Skip feed and publisher labels, including words extracted from a longer label."""
-    return _CATALOG_TOPIC_NAMES | {
-        term for name in names for term in _source_labels(name)
+    return _CATALOG_TOPIC_NAMES | _own_topic_names(frozenset(names))
+
+
+@lru_cache(maxsize=1024)
+def _own_topic_names(names):
+    return frozenset(
+        term for name in names for term in _source_labels(str(name or ""))
         if term and term not in _SOURCE_LABEL_EXCEPTIONS
-    }
+    )
 
 
 def topic_choices(title, summary, topics, section, *, blocked=()):
@@ -500,10 +519,17 @@ def is_long_read(section, categories, title):
     return len(first) == 2 and first[0].strip() in LONG_PREFIXES
 
 
-def term_matches(term, haystack):
-    """A user term in folded text: whole words, or a word start for longer terms."""
+@lru_cache(maxsize=8192)
+def _term_pattern(term):
+    """The compiled pattern for one user term (cached: ranking checks the same few terms
+    against hundreds of stories)."""
     term = fold(term).strip()
     if not term:
-        return False
-    pattern = r"\b" + re.escape(term) + (r"" if len(term) >= 5 else r"\b")
-    return re.search(pattern, haystack) is not None
+        return None
+    return re.compile(r"\b" + re.escape(term) + (r"" if len(term) >= 5 else r"\b"))
+
+
+def term_matches(term, haystack):
+    """A user term in folded text: whole words, or a word start for longer terms."""
+    pattern = _term_pattern(str(term))
+    return pattern is not None and pattern.search(haystack) is not None
