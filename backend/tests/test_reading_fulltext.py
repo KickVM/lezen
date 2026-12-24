@@ -1510,3 +1510,30 @@ def test_json_ld_uses_the_article_of_this_page_not_a_related_one():
     soup = extract.BeautifulSoup(unknown, "html.parser")
     assert len(extract.main_items(extract.ld_items(soup), soup, "https://x.nl/a")) == 2
 
+
+def test_long_paragraphs_and_lists_are_split_not_cut_and_short_blocks_stay():
+    """T07: nothing that counts as read is cut away."""
+    sentence = "De gemeente bouwt een nieuwe brug over de rivier bij het centrum. "
+    long_text = sentence * 200  # about 13,000 characters
+    items = "".join(f"<li>Punt nummer {n} van de lijst</li>" for n in range(61))
+    page = html(f"<main><article><p>{long_text}</p><ol>{items}</ol></article></main>")
+    found = extract.extract(page, "https://www.example.nl/a")
+    paragraphs_ = [b["text"] for b in found.blocks if b["type"] == "p"]
+    assert len(paragraphs_) == 3 and all(len(p) <= 6000 for p in paragraphs_)
+    assert " ".join(paragraphs_) == long_text.strip()
+    assert all(p.endswith(".") for p in paragraphs_)
+    lists = [b for b in found.blocks if b["type"] == "list"]
+    assert [len(b["items"]) for b in lists] == [60, 1]
+    assert lists[1]["items"] == ["Punt nummer 60 van de lijst"]
+    assert found.words == extract.words_in(long_text) + sum(
+        extract.words_in(f"Punt nummer {n} van de lijst") for n in range(61)
+    )
+
+    blocks = (
+        f'<div class="artikel-tekst"><p>{words(40, "Begin")}.</p></div>'
+        '<div class="artikel-tekst"><p>Korte slotzin.</p></div>'
+    )
+    found = extract.extract(html(f"<main>{blocks}</main>"), "https://www.example.nl/b",
+                            selectors=(".artikel-tekst",))
+    assert [b["text"] for b in found.blocks if b["type"] == "p"][-1] == "Korte slotzin."
+

@@ -658,8 +658,13 @@ class Builder:
             return
         if self.blocks and self.blocks[-1].get("text") == text:
             return
-        self.blocks.append({"type": kind, "text": text[:6000]})
-        self.words += words_in(text)
+        # A very long paragraph is split, not cut: every word that counts is also shown.
+        for part in split_long(text):
+            if len(self.blocks) >= MAX_BLOCKS:
+                self.stopped = True
+                return
+            self.blocks.append({"type": kind, "text": part})
+            self.words += words_in(part)
 
     def add_image(self, img, caption="", picture=None):
         has_caption = bool(clean(caption))
@@ -732,12 +737,14 @@ class Builder:
                 for li in child.find_all("li", recursive=False):
                     text = text_of(li)
                     if text and link_density(li, text) < 0.5:
-                        items.append(text[:1500])
-                if items:
-                    self.blocks.append(
-                        {"type": "list", "ordered": name == "ol", "items": items[:60]}
-                    )
-                    self.words += sum(words_in(i) for i in items)
+                        items.append(text[:LIST_ITEM_CHARS])
+                # A long list continues in further blocks of 60; words count what is shown.
+                for start in range(0, len(items), LIST_ITEMS):
+                    if self.full():
+                        break
+                    part = items[start : start + LIST_ITEMS]
+                    self.blocks.append({"type": "list", "ordered": name == "ol", "items": part})
+                    self.words += sum(words_in(i) for i in part)
             elif name == "figure":
                 picture = child.find("picture")
                 img = picture.find("img") if picture is not None else child.find("img")
@@ -755,6 +762,27 @@ class Builder:
                     self.add_text("p", text)
             else:
                 self.walk(child)
+
+
+PARAGRAPH_CHARS = 6000
+LIST_ITEMS = 60
+LIST_ITEM_CHARS = 1500
+
+
+def split_long(text, limit=PARAGRAPH_CHARS):
+    """Pieces of at most ``limit`` characters, cut after a sentence or else at a space."""
+    parts = []
+    while len(text) > limit:
+        window = text[:limit]
+        cut = max(window.rfind(". "), window.rfind("? "), window.rfind("! "))
+        cut = cut + 1 if cut >= limit // 2 else window.rfind(" ")
+        if cut <= 0:
+            cut = limit
+        parts.append(text[:cut].strip())
+        text = text[cut:].strip()
+    if text:
+        parts.append(text)
+    return parts
 
 
 def split_body(text):
@@ -789,8 +817,10 @@ def extract(html, base_url="", selectors=()):
             matches = soup.select(selector)
         except Exception:  # noqa: BLE001  (a selector the parser does not understand)
             continue
-        good = [m for m in matches if not negative(m) and len(text_of(m)) >= 80]
-        if good:
+        # At least one real block of text; then short in-between paragraphs (a closing line,
+        # a one-sentence quote) are kept too instead of silently disappearing.
+        good = [m for m in matches if not negative(m) and text_of(m)]
+        if any(len(text_of(m)) >= 80 for m in good):
             if len(good) == 1:
                 container = good[0]
             else:
