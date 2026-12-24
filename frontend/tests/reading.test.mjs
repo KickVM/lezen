@@ -6,6 +6,7 @@ import {
   allReadTargets,
   ALL_READ_LIMIT,
   staleNotice,
+  sizedImage,
   TELETEXT_INDEX,
   ago,
   applyAction,
@@ -739,4 +740,13 @@ test("staleNotice: melding met de stand van de tekst, alleen als bijwerken mislu
     "Bijwerken lukte niet · stand van 5 dec 22:10",
   );
   assert.equal(staleNotice({ stale: true, updated_at: null }, now), "Bijwerken lukte niet");
+});
+
+test("sizedImage vraagt bij de eigen proxy een kleinere kopie, andere adressen blijven", () => {
+  assert.equal(
+    sizedImage("/api/reading/articles/a1/images/cover?v=abc", "thumb"),
+    "/api/reading/articles/a1/images/cover?v=abc&size=thumb",
+  );
+  assert.equal(sizedImage("/api/reading/articles/a1/images/cover", "lead"), "/api/reading/articles/a1/images/cover?size=lead");
+  assert.equal(sizedImage("https://cdn.voorbeeld.nl/foto.jpg", "thumb"), "https://cdn.voorbeeld.nl/foto.jpg");
 });

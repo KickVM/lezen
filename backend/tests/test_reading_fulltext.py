@@ -326,9 +326,10 @@ def test_ad_opening_image_keeps_best_url_and_caption(
     assert detail["body"]["status"] == "full"
     first, second = [b for b in detail["body"]["blocks"] if b["type"] == "img"]
     first_slot = "cover" if cover_width > 1352 else (3 if cached else 0)
-    assert first == {"type": "img", "src": f"{path}/images/{first_slot}", "caption": "Bijschrift"}
+    assert first["src"].split("?v=")[0] == f"{path}/images/{first_slot}"
+    assert first["caption"] == "Bijschrift" and len(first["src"].split("?v=")[1]) == 10
     if cached:
-        assert second["src"] == f"{path}/images/5"
+        assert second["src"].split("?v=")[0] == f"{path}/images/5"
 
     requested = []
 
@@ -366,7 +367,7 @@ def test_opening_article_proxies_cover_and_inline_cdn_images(
     detail = client.post(
         f"/api/reading/articles/{article_id}/fulltext", json={"force": True}, headers=ORIGIN
     ).json()
-    assert detail["image_url"] == f"/api/reading/articles/{article_id}/images/cover"
+    assert detail["image_url"].startswith(f"/api/reading/articles/{article_id}/images/cover?v=")
     imgs = [b for b in detail["body"]["blocks"] if b["type"] == "img"]
     assert len(imgs) == 1 and imgs[0]["caption"] == "Foto bij het artikel"
 
@@ -1414,3 +1415,55 @@ def test_failed_liveblog_refresh_keeps_text_and_says_how_old_it_is(client, login
     ))
     third = client.post(f"{address}/fulltext", json={"force": True}, headers=ORIGIN).json()
     assert third["body"]["stale"] is False and third["body"]["updated_at"] >= saved_at
+
+
+def test_image_addresses_change_with_the_photo_and_list_copies_are_smaller(
+    client, login, sealed, monkeypatch
+):
+    """T09/T10: a replaced photo gets a new address (an old one gives 404); size=thumb and
+    size=lead give a smaller WebP copy, a small original stays as it is."""
+    login()
+    with SessionLocal() as db:
+        article_id, _ = add_article(db, "https://nos.nl/artikel/foto", source_name="NOS")
+        row = db.get(ReadingArticle, article_id)
+        row.image_url = "https://cdn.example.nl/eerste.jpg"
+        db.commit()
+    items = client.get("/api/reading/articles?view=latest").json()["items"]
+    old_src = items[0]["image_url"]
+    assert old_src.startswith(f"/api/reading/articles/{article_id}/images/cover?v=")
+    sizes = {"https://cdn.example.nl/eerste.jpg": (2400, 1600),
+             "https://cdn.example.nl/tweede.jpg": (2000, 1000),
+             "https://cdn.example.nl/klein.jpg": (120, 80)}
+
+    def fake_download(url, **options):
+        buf = BytesIO()
+        Image.new("RGB", sizes[url], (200, 80, 40)).save(buf, format="JPEG", quality=95)
+        return net.Page(url, buf.getvalue(), "image/jpeg", None, None)
+
+    monkeypatch.setattr(net, "download", fake_download)
+    full = client.get(old_src)
+    assert full.status_code == 200 and full.headers["content-type"] == "image/jpeg"
+    thumb = client.get(old_src + "&size=thumb")
+    assert thumb.headers["content-type"] == "image/webp" and len(thumb.content) < len(full.content)
+    with Image.open(BytesIO(thumb.content)) as pic:
+        assert min(pic.size) == 264 and pic.size == (396, 264)
+    lead = client.get(old_src + "&size=lead")
+    with Image.open(BytesIO(lead.content)) as pic:
+        assert pic.size == (1200, 800)
+    assert client.get(old_src + "&size=groot").status_code == 422
+
+    with SessionLocal() as db:
+        db.get(ReadingArticle, article_id).image_url = "https://cdn.example.nl/tweede.jpg"
+        db.commit()
+    new_src = client.get("/api/reading/articles?view=latest").json()["items"][0]["image_url"]
+    assert new_src != old_src
+    assert client.get(old_src).status_code == 404
+    assert client.get(new_src).status_code == 200
+
+    with SessionLocal() as db:
+        db.get(ReadingArticle, article_id).image_url = "https://cdn.example.nl/klein.jpg"
+        db.commit()
+    small_src = client.get("/api/reading/articles?view=latest").json()["items"][0]["image_url"]
+    small = client.get(small_src + "&size=thumb")
+    assert small.status_code == 200 and small.headers["content-type"] == "image/jpeg"
+

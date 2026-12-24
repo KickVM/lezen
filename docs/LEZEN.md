@@ -159,7 +159,12 @@ in de eigen krantenapp of browser:
   Per nieuwsbrief haalt Lezen hooguit de eerste 3 MB op, ook als er grote bijlagen in zitten.
   Een afzender met letters met accenten kan de mailserver niet zoeken; gebruik dan het domein.
 - Afbeeldingen in de leesweergave lopen via de Lezen-backend zonder krantenlogins of
-  sessiecookies mee te sturen.
+  sessiecookies mee te sturen. Het proxyadres bevat `?v=` met een korte vingerafdruk van het
+  originele adres (`image_version`): een nieuwe foto op dezelfde plek (ververst liveblog) krijgt
+  een nieuw adres, een verouderd adres geeft 404. De lijst vraagt met `size=thumb` (kortste
+  zijde 264 px) of `size=lead` (1200 px breed) een kleinere WebP-kopie; een kleiner origineel
+  blijft ongewijzigd (`resized` in `router.py`, `sizedImage` in `lib/reading.ts`). De kopfoto
+  leest alleen het fotoadres, niet de versleutelde tekst.
 - De lezer toont een kopfoto één keer als dezelfde foto aan het begin van de tekst staat.
   Lezen herkent ook formaatvarianten, kiest de grotere versie als de breedtes bekend zijn
   en behoudt het bijschrift. Dit geldt ook voor eerder opgehaalde artikelen.

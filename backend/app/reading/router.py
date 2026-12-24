@@ -788,11 +788,8 @@ def group_output(articles, lead, ranking=None, *, source_names=()):
     sources_list = sorted(
         by_publisher.values(), key=lambda item: (item["opens_externally"], item["liveblog"])
     )
-    cover = (
-        f"/api/reading/articles/{lead.id}/images/cover"
-        if image_url(lead.image_url, lead.url)
-        else None
-    )
+    original = image_url(lead.image_url, lead.url)
+    cover = proxy_src(f"/api/reading/articles/{lead.id}/images", "cover", original)
     return {
         "id": lead.id,
         "version": lead.version,
@@ -1632,6 +1629,17 @@ def article_images(article, blocks):
     return primary, images
 
 
+def image_version(original):
+    """A short fingerprint of the original image address. It is part of the proxy address, so
+    a new photo at the same place (a refreshed liveblog) gets a new address and the browser
+    never shows the old one from its cache."""
+    return hashlib.sha256(original.encode()).hexdigest()[:10]
+
+
+def proxy_src(root, key, original):
+    return f"{root}/{key}?v={image_version(original)}" if original else None
+
+
 def reader_images(root, primary, blocks, images):
     """Compare original URLs before substituting the owner's image proxy addresses."""
     indexed = []
@@ -1649,9 +1657,11 @@ def reader_images(root, primary, blocks, images):
                     continue
             indexed.append((i, current))
 
-    cover = f"{root}/cover" if primary and primary not in images.values() else None
+    cover = (
+        proxy_src(root, "cover", primary) if primary and primary not in images.values() else None
+    )
     display = [
-        {**block, "src": f"{root}/{i}"} if block["type"] == "img" else block
+        {**block, "src": proxy_src(root, i, block["src"])} if block["type"] == "img" else block
         for i, block in indexed
     ]
     if cover:
@@ -1681,22 +1691,59 @@ def article(article_id: UUID, user: User = Depends(current_user), db: Session = 
     return article_detail(db, user.id, row)
 
 
+# Smaller copies for the list: "thumb" for the small square photo (shorter side 264 px, enough
+# for 88 px at 3x), "lead" for the wide photo of the top story (1200 px wide).
+IMAGE_SIZES = {"thumb": ("short", 264), "lead": ("width", 1200)}
+
+
+def resized(pic, size):
+    """A WebP copy no larger than the chosen size; None when the original is already small."""
+    mode, target = IMAGE_SIZES[size]
+    width, height = pic.size
+    scale = target / min(width, height) if mode == "short" else target / width
+    scale = min(scale, 3 * target / max(width, height)) if mode == "short" else scale
+    if scale >= 1:
+        return None
+    pic.draft("RGB", (max(1, int(width * scale)), max(1, int(height * scale))))
+    frame = pic.convert("RGBA" if pic.mode in {"RGBA", "LA", "P"} else "RGB")
+    frame = frame.resize(
+        (max(1, round(width * scale)), max(1, round(height * scale))), Image.Resampling.LANCZOS
+    )
+    out = BytesIO()
+    frame.save(out, format="WEBP", quality=80, method=4)
+    return out.getvalue()
+
+
 @router.get("/articles/{article_id}/images/{image_id}")
 def article_image(
     article_id: UUID,
     image_id: str,
+    v: str | None = Query(None, max_length=16),
+    size: Literal["thumb", "lead"] | None = None,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    row = owned(db, ReadingArticle, article_id, user.id)
     try:
         index = int(image_id) if image_id != "cover" else None
     except ValueError:
         raise HTTPException(404, "Deze afbeelding is niet gevonden.") from None
-    primary, images = article_images(row, fulltext.body_of(row) if index is not None else None)
-    url = primary if index is None else images.get(index)
+    if index is None:
+        # The cover needs only two short columns, not the (sealed) article text.
+        found = db.execute(
+            select(ReadingArticle.image_url, ReadingArticle.url).where(
+                ReadingArticle.id == str(article_id), ReadingArticle.user_id == user.id
+            )
+        ).first()
+        if found is None:
+            raise HTTPException(404, "Dit onderdeel is niet gevonden.")
+        url = image_url(found.image_url, found.url)
+    else:
+        row = owned(db, ReadingArticle, article_id, user.id)
+        _, images = article_images(row, fulltext.body_of(row))
+        url = images.get(index)
     db.rollback()
-    if not url:
+    if not url or (v is not None and v != image_version(url)):
+        # Unknown, or an address of a photo that has since been replaced.
         raise HTTPException(404, "Deze afbeelding is niet gevonden.")
     try:
         page = net.download(url, accept="image/*", limit=IMAGE_MAX_BYTES, https_only=True)
@@ -1706,6 +1753,10 @@ def article_image(
             if min(pic.size) < 32 or pic.width * pic.height > 32_000_000:
                 raise ValueError()
             content_type = Image.MIME[pic.format]
+            body = page.body
+            smaller = resized(pic, size) if size else None
+            if smaller is not None and len(smaller) < len(body):
+                body, content_type = smaller, "image/webp"
     except (
         net.FetchError,
         UnidentifiedImageError,
@@ -1715,7 +1766,7 @@ def article_image(
     ):
         raise HTTPException(404, "Deze afbeelding is niet beschikbaar.") from None
     return Response(
-        page.body,
+        body,
         media_type=content_type,
         headers={
             "Cache-Control": "private, max-age=3600",

@@ -97,6 +97,15 @@ export type ReadingArticle = Story & {
   };
 };
 
+/**
+ * Een kleinere kopie van een foto via de eigen afbeeldingsproxy: "thumb" voor de kleine foto in
+ * de lijst, "lead" voor de brede foto van het hoofdverhaal. Andere adressen blijven gelijk.
+ */
+export function sizedImage(src: string, size: "thumb" | "lead"): string {
+  if (!src.startsWith("/api/reading/articles/")) return src;
+  return `${src}${src.includes("?") ? "&" : "?"}size=${size}`;
+}
+
 export function articleCover(src: string | null, blocks: ArticleBlock[] | null): string | null {
   if (!src || !blocks) return src;
   // Vergelijk alleen de proxyroute. De backend vergelijkt de originele afbeeldingsadressen.

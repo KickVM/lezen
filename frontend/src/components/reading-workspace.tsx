@@ -35,6 +35,7 @@ import {
   allReadTargets,
   staleNotice,
   SEARCH_MAX_LENGTH,
+  sizedImage,
   ago,
   appLabel,
   articleCover,
@@ -1653,7 +1654,7 @@ function CardThumb({ src, lead = false }: { src: string; lead?: boolean }) {
     // eslint-disable-next-line @next/next/no-img-element
     <img
       className="story-thumb"
-      src={src}
+      src={sizedImage(src, lead ? "lead" : "thumb")}
       alt=""
       loading={lead ? "eager" : "lazy"}
       referrerPolicy="no-referrer"
