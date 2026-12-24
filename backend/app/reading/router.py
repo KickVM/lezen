@@ -991,9 +991,40 @@ def ranked(db, user_id, now, query="", limit_rows=2500, *, source_names=None):
             (row for row in rows if not sport_article(row, sport_sources, overrides)), limit_rows,
         ))
 
+    def priority_candidates(present, extra_filters=()):
+        """Stories of an "Altijd tonen" source that did not fit in the newest rows: a busy day
+        on other feeds must not push a still valid priority story out (at most 50 looked at)."""
+        if not priority:
+            return []
+        keys = [
+            key for key in db.scalars(
+                select(ReadingArticle.story_key)
+                .where(
+                    *filters, *extra_filters,
+                    or_(*(source_matches(db, value) for value in sorted(priority))),
+                    ReadingArticle.published_at >= now - FOR_YOU_PRIORITY_WINDOW,
+                )
+                .group_by(ReadingArticle.story_key)
+                .order_by(func.max(ReadingArticle.published_at).desc())
+                .limit(50)
+            )
+            if key not in present
+        ]
+        if not keys:
+            return []
+        rows = db.scalars(
+            select(ReadingArticle)
+            .where(*filters, *extra_filters, ReadingArticle.story_key.in_(keys))
+            .order_by(ReadingArticle.published_at.desc(), ReadingArticle.id)
+        )
+        return grouped(row for row in rows if not sport_article(row, sport_sources, overrides))
+
     profile_row = profile_for(db, user_id)
     subscribed = {source.id for source in sources if source.subscribed}
     stories = candidates(search_filters(query))
+    stories += priority_candidates(
+        {articles[0].story_key for articles in stories}, search_filters(query)
+    )
     corpus = candidates() if query.strip() else stories
     patterns = score.reading_patterns(
         recommendation_history(db, user_id, now), now,

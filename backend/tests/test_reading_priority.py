@@ -177,3 +177,23 @@ def test_read_less_and_sport_take_always_shown_stories_out(client, login):
     ]
     sport = client.get("/api/reading/articles?view=sport").json()
     assert titles(sport) == ["Clubnieuws van het weekend"]
+
+
+def test_always_shown_story_survives_many_newer_articles(client, login, monkeypatch):
+    """R05: more recent articles than the row limit must not push out a valid priority story."""
+    login()
+    with SessionLocal() as db:
+        paper = source(db, "Dagblad Druk")
+        rare = source(db, RARE, always_show=True)
+        for n in range(12):
+            story(db, paper, "Dagblad Druk", f"druk{n}", f"Druk nieuws nummer {n} vandaag",
+                  hours=1 + n / 10)
+        story(db, rare, RARE, "oud-maar-geldig", "Overzicht van de week", hours=96)
+    original = reading_router.ranked
+
+    def small(db, user_id, now, query="", limit_rows=2500, **extra):
+        return original(db, user_id, now, query, 10, **extra)
+
+    monkeypatch.setattr(reading_router, "ranked", small)
+    page = foryou(client)
+    assert "Overzicht van de week" in titles(page)[:2]
