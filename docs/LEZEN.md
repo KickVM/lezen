@@ -629,31 +629,41 @@ Een PWA kan op iOS geen widgets leveren en een eigen iOS-app vereist Xcode en ee
 Apple-ontwikkelaarsaccount. Lezen gebruikt daarom de gratis iOS-app **Scriptable** met een eigen
 script en een alleen-lezen **widgetcode**. De widget toont de bovenste ongelezen verhalen uit
 Voor jou, in dezelfde volgorde als de app (sport eruit, *Altijd tonen*-bronnen mee), met titel en
-"bron · tijd" (plus "Liveblog" en "+N" voor andere kranten). Afbeeldingen zitten er bewust niet in:
-de afbeeldingenproxy werkt alleen met de sessiecookie.
+"bron · tijd" (plus "Liveblog" en "+N" voor andere kranten). Er zijn twee stijlen, met dezelfde
+widgetcode: **Foto's** (`lezen-widget-nos.js`: de twee bovenste artikelen als fotokaarten met witte
+kop over een donkere gradient, bron · tijd als `NOS · 14m`, middel en groot) en **Tekstlijst**
+(`lezen-widget.js`: klein 2, middel 4, groot 6 artikelen zonder foto). De afbeeldingenproxy van de
+app werkt alleen met de sessiecookie; de widget haalt zijn foto's daarom via een eigen route (zie
+*Beveiliging*).
 
 ### Instellen
 
 1. Installeer **Scriptable** uit de App Store.
-2. Ga in Lezen (Safari of de beginschermapp) naar **Instellingen › Widget op beginscherm** en tik
-   op **Script kopiëren**. Het basisadres van je Lezen (`window.location.origin`, bijvoorbeeld
+2. Ga in Lezen (Safari of de beginschermapp) naar **Instellingen › Widget op beginscherm**, kies
+   de stijl (Foto's of Tekstlijst) en tik op **Script kopiëren**. Het basisadres van je Lezen (`window.location.origin`, bijvoorbeeld
    `https://<node>.ts.net`) staat dan al in het script.
 3. Open Scriptable, tik op **+**, plak het script en noem het *Lezen*.
 4. Tik in Lezen op **Widgetcode maken** en daarna op **Code kopiëren**. De code is maar één keer
    zichtbaar. Tik in Scriptable op het script en plak de code; die komt in de iOS-sleutelhanger
    (`Keychain`) van het toestel.
 5. Houd een lege plek op het beginscherm ingedrukt › **Wijzig** › **Voeg widget toe** (of **+**),
-   kies Scriptable en een formaat: klein (2 artikelen), middel (4) of groot (6). Houd de widget
-   ingedrukt › **Wijzig widget** › Script: *Lezen*.
+   kies Scriptable en een formaat: Foto's middel of groot (2 artikelen), Tekstlijst klein (2),
+   middel (4) of groot (6). Houd de widget ingedrukt › **Wijzig widget** › Script: *Lezen*.
 
-Het script staat in `frontend/public/widget/lezen-widget.js` (served op `/widget/lezen-widget.js`)
-met een kopie in `docs/scriptable/lezen-widget.js`; een test bewaakt dat beide gelijk zijn. Het
+De scripts staan in `frontend/public/widget/lezen-widget.js` (served op `/widget/lezen-widget.js`)
+met een kopie in `docs/scriptable/lezen-widget.js` (een test bewaakt dat beide gelijk zijn) en
+`frontend/public/widget/lezen-widget-nos.js` met een direct plakbare kopie in
+`docs/scriptable-lezen-nos.js` (basisadres `https://lezen.bonkbox.nl` al ingevuld; ook bewaakt door
+een test, `tests/widget-nos.test.mjs` draait het script verder tegen een nagemaakte Scriptable). Het
 voorbeeldadres `https://jouw-node.voorbeeld.ts.net` wordt bij kopiëren vervangen
 (`fillWidgetScript` in `frontend/src/lib/widget.ts`).
 
 ### Gedrag en beperkingen
 
-- **Tikken**: in de middelgrote en grote widget opent elke regel het artikel via
+- **Foto's**: een kaart zonder foto, of waarvan de foto niet binnen 8 seconden laadt, krijgt een
+  donkere kaart met rood accent. De foto's krijgen een verloop onderaan zodat de witte kop in licht
+  en donker thema leesbaar blijft. De kop en "bron · tijd" blijven native tekst (scherp, 3 regels).
+- **Tikken**: in de middelgrote en grote widget opent elke regel (bij Foto's elke kaart) het artikel via
   `https://<node>.ts.net/?artikel=<id>`; de kleine widget heeft één tikvlak (het eerste artikel).
   iOS opent zo'n link in Safari, niet in de beginschermapp (die heeft een eigen cookieopslag). Ben
   je in Safari niet ingelogd, dan gaat het artikel na het inloggen alsnog open
@@ -673,8 +683,12 @@ voorbeeldadres `https://jouw-node.voorbeeld.ts.net` wordt bij kopiëren vervange
 
 - De widgetcode is `lzw_` plus 32 willekeurige bytes. Lezen bewaart alleen de SHA-256-hash
   (`widget_tokens.token_hash`); de code zelf wordt één keer getoond.
-- De code werkt alleen voor `GET /api/widget/voor-jou?limit=N` (standaard 5, maximaal 10) met
-  `Authorization: Bearer <code>`. Alle andere endpoints blijven de sessiecookie vereisen; het
+- De code werkt alleen voor `GET /api/widget/voor-jou?limit=N` (standaard 5, maximaal 10) en voor
+  `GET /api/widget/voor-jou/<artikel-id>/foto?v=<vingerafdruk>` met `Authorization: Bearer <code>`.
+  Elk item van de lijst heeft `image_url` (dat adres, of `null` zonder foto). De fotoroute geeft
+  alleen de omslagfoto van een artikel van de eigenaar, verkleind tot maximaal 1200 px breed (WebP)
+  via dezelfde veilige downloader als de app (`image_response`); een onbekend artikel, een artikel
+  zonder foto of een vervangen foto (`v`) geeft 404. Alle andere endpoints blijven de sessiecookie vereisen; het
   widget-endpoint negeert cookies. Een code in het adres (`?token=`) wordt niet geaccepteerd, zodat
   hij niet in toegangslogs belandt. Antwoorden hebben `Cache-Control: no-store`.
 - Maximaal vijf codes per account. Aanmaken en intrekken gaat met sessie, `Origin`-controle en de

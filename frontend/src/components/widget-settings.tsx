@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Copy, LayoutGrid, Plus, Trash2 } from "lucide-react";
 import { api, send } from "@/lib/api";
 import { itemDate } from "@/lib/format";
-import { WIDGET_SCRIPT_PATH, fillWidgetScript } from "@/lib/widget";
+import { WIDGET_PHOTO_SCRIPT_PATH, WIDGET_SCRIPT_PATH, fillWidgetScript } from "@/lib/widget";
 
 type WidgetToken = { id: string; name: string; created_at: string; last_used_at: string | null };
 type TokenList = { tokens: WidgetToken[]; max_tokens: number };
@@ -38,7 +38,8 @@ async function copyText(text: string): Promise<boolean> {
 /** Instellingen: widgetcodes voor de Scriptable-widget op het beginscherm van de iPhone. */
 export function WidgetSettings() {
   const [list, setList] = useState<TokenList | null>(null);
-  const [script, setScript] = useState("");
+  const [scripts, setScripts] = useState({ photos: "", list: "" });
+  const [style, setStyle] = useState<"photos" | "list">("photos");
   const [created, setCreated] = useState<Created | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -54,11 +55,15 @@ export function WidgetSettings() {
 
   useEffect(() => {
     void load();
-    // Het script vooraf laden: iOS staat kopiëren alleen direct na een tik toe.
-    fetch(WIDGET_SCRIPT_PATH, { cache: "no-store" })
-      .then((response) => (response.ok ? response.text() : Promise.reject(new Error())))
-      .then((source) => setScript(fillWidgetScript(source, window.location.origin)))
-      .catch(() => setScript(""));
+    // De scripts vooraf laden: iOS staat kopiëren alleen direct na een tik toe.
+    const fetchScript = (path: string) =>
+      fetch(path, { cache: "no-store" })
+        .then((response) => (response.ok ? response.text() : Promise.reject(new Error())))
+        .then((source) => fillWidgetScript(source, window.location.origin))
+        .catch(() => "");
+    void Promise.all([fetchScript(WIDGET_PHOTO_SCRIPT_PATH), fetchScript(WIDGET_SCRIPT_PATH)]).then(
+      ([photos, list]) => setScripts({ photos, list }),
+    );
   }, [load]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -103,6 +108,7 @@ export function WidgetSettings() {
   }
 
   const full = list ? list.tokens.length >= list.max_tokens : false;
+  const script = scripts[style];
 
   return (
     <section id="widget" className="card settings-card widget-settings" aria-labelledby="widget-titel">
@@ -154,7 +160,7 @@ export function WidgetSettings() {
       <ol className="widget-steps">
         <li>Installeer de gratis app <strong>Scriptable</strong> uit de App Store.</li>
         <li>
-          Tik hieronder op <strong>Script kopiëren</strong>. Open Scriptable, tik op <strong>+</strong>, plak het script
+          Kies hieronder een stijl en tik op <strong>Script kopiëren</strong>. Open Scriptable, tik op <strong>+</strong>, plak het script
           en noem het <em>Lezen</em>.
         </li>
         <li>
@@ -163,7 +169,8 @@ export function WidgetSettings() {
         </li>
         <li>
           Houd een lege plek op het beginscherm ingedrukt, tik op <strong>Wijzig</strong> › <strong>Voeg widget toe</strong>{" "}
-          (of op <strong>+</strong>), kies Scriptable en een formaat (klein: 2, middel: 4, groot: 6 artikelen).
+          (of op <strong>+</strong>), kies Scriptable en een formaat (met foto&apos;s: middel of groot, 2 artikelen; tekstlijst: klein 2, middel 4, groot 6
+          artikelen).
         </li>
         <li>
           Houd de widget ingedrukt, tik op <strong>Wijzig widget</strong> en kies bij Script <em>Lezen</em>.
@@ -174,6 +181,17 @@ export function WidgetSettings() {
         aanvraag). iOS bepaalt zelf wanneer de widget ververst, meestal ongeveer elk kwartier. Tik op een artikel
         om het in Lezen te openen.
       </p>
+      <fieldset className="widget-style">
+        <legend>Stijl van de widget</legend>
+        <label>
+          <input type="radio" name="widget-style" checked={style === "photos"} onChange={() => setStyle("photos")} />{" "}
+          Foto&apos;s: de twee bovenste artikelen als fotokaarten
+        </label>
+        <label>
+          <input type="radio" name="widget-style" checked={style === "list"} onChange={() => setStyle("list")} />{" "}
+          Tekstlijst: meer artikelen zonder foto
+        </label>
+      </fieldset>
       <div className="form-actions">
         <button
           type="button"

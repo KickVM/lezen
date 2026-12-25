@@ -1799,6 +1799,11 @@ def article_image(
     if not url or (v is not None and v != image_version(url)):
         # Unknown, or an address of a photo that has since been replaced.
         raise HTTPException(404, "Deze afbeelding is niet gevonden.")
+    return image_response(url, size)
+
+
+def image_response(url, size=None):
+    """Download one photo through the safe fetcher and serve it, optionally smaller."""
     try:
         page = net.download(url, accept="image/*", limit=IMAGE_MAX_BYTES, https_only=True)
         with Image.open(

@@ -6,8 +6,11 @@
 /** Zoekparameter waarmee een link uit de widget een artikel direct in de lezer opent. */
 export const ARTICLE_PARAM = "artikel";
 
-/** Adres van het Scriptable-script (frontend/public/widget). */
+/** Adres van het Scriptable-script met een tekstlijst (frontend/public/widget). */
 export const WIDGET_SCRIPT_PATH = "/widget/lezen-widget.js";
+
+/** Adres van het Scriptable-script met fotokaarten van de twee bovenste artikelen. */
+export const WIDGET_PHOTO_SCRIPT_PATH = "/widget/lezen-widget-nos.js";
 
 /** Basisadres in het script dat Lezen bij "Script kopiëren" vervangt. */
 export const WIDGET_SCRIPT_PLACEHOLDER = "https://jouw-node.voorbeeld.ts.net";

@@ -1,8 +1,9 @@
 """Homescreen widget: manage read-only tokens (session) and read the top of Voor jou (token).
 
 A widget token is a random 32-byte value with the prefix ``lzw_``. Only its SHA-256 hash is
-stored; the token itself is shown once. The token works only for ``GET /api/widget/voor-jou``:
-every other endpoint keeps requiring the session cookie, and the widget endpoint ignores cookies.
+stored; the token itself is shown once. The token works only for ``GET /api/widget/voor-jou``
+and the cover photos it lists (``GET /api/widget/voor-jou/{id}/foto``): every other endpoint
+keeps requiring the session cookie, and the widget endpoints ignore cookies.
 The token is only accepted in the ``Authorization`` header (never in the address), so it does
 not end up in access logs.
 """
@@ -22,7 +23,15 @@ from app.core.database import aware, get_db, utcnow
 from app.core.http import audit, mutations, owned
 from app.core.rate_limit import limit_widget
 from app.core.schemas import InputModel
-from app.reading.router import account_source_names, group_output, ranked
+from app.reading.extract import image_url
+from app.reading.models import ReadingArticle
+from app.reading.router import (
+    account_source_names,
+    group_output,
+    image_response,
+    image_version,
+    ranked,
+)
 from app.users.models import User
 from app.widget.models import WidgetToken
 
@@ -48,6 +57,13 @@ def new_token() -> str:
 def article_path(article_id: str) -> str:
     """Deep link that opens the article in the reader of Lezen."""
     return f"/?artikel={article_id}"
+
+
+def photo_path(article_id: str, original: str | None) -> str | None:
+    """Address of the cover photo for the widget; None when the article has no photo."""
+    if not original:
+        return None
+    return f"/api/widget/voor-jou/{article_id}/foto?v={image_version(original)}"
 
 
 def unauthorized(detail: str = INVALID) -> HTTPException:
@@ -157,6 +173,7 @@ def for_you(
         lead = story_articles[0]
         item = group_output(story_articles, lead, ranking, source_names=source_names)
         others = {source["name"] for source in item["sources"]} - {item["source_name"]}
+        original = image_url(lead.image_url, lead.url)
         items.append({
             "id": lead.id,
             "title": item["title"],
@@ -165,7 +182,28 @@ def for_you(
             "liveblog": item["liveblog"],
             "others": len(others),
             "path": article_path(lead.id),
+            "image_url": photo_path(lead.id, original),
         })
     db.rollback()
     response.headers.update(NO_STORE)
     return {"items": items, "generated_at": now}
+
+
+@router.get("/voor-jou/{article_id}/foto")
+def cover_photo(
+    article_id: UUID,
+    v: str | None = Query(None, max_length=16),
+    user: User = Depends(widget_user),
+    db: Session = Depends(get_db),
+):
+    """The cover photo of one of the owner's articles, resized for the widget (token only)."""
+    found = db.execute(
+        select(ReadingArticle.image_url, ReadingArticle.url).where(
+            ReadingArticle.id == str(article_id), ReadingArticle.user_id == user.id
+        )
+    ).first()
+    db.rollback()
+    original = image_url(found.image_url, found.url) if found else None
+    if not original or (v is not None and v != image_version(original)):
+        raise HTTPException(404, "Deze afbeelding is niet gevonden.")
+    return image_response(original, "lead")

@@ -5,11 +5,14 @@ Only made-up sources and articles; tokens are generated during the test.
 
 import hashlib
 from datetime import timedelta
+from io import BytesIO
 
+from PIL import Image
 from sqlalchemy import select
 
 from app.core.database import SessionLocal, utcnow
 from app.core.rate_limit import limiter
+from app.reading import net
 from app.reading.models import ReadingArticle, ReadingSource
 from app.users.models import AuditLog
 from app.users.privacy import privacy_export
@@ -212,11 +215,13 @@ def test_widget_follows_voor_jou_order_without_sport_and_with_always_shown(clien
     assert titles[1] == "Nieuwe modellen deze week"
     assert "Club wint de topper" not in titles and "Al gelezen" not in titles
     first = items[0]
-    assert set(first) == {"id", "title", "source", "published_at", "liveblog", "others", "path"}
+    assert set(first) == {
+        "id", "title", "source", "published_at", "liveblog", "others", "path", "image_url",
+    }
     assert first["path"] == f"/?artikel={first['id']}"
     assert first["source"] == app_items[0]["source_name"]
     assert next(item for item in items if item["title"].startswith("Liveblog"))["liveblog"]
-    assert not any(key in str(items) for key in ("summary", "image", "url\""))
+    assert not any(key in str(items) for key in ("summary", "url\""))
 
 
 def test_widget_limit_defaults_to_five_and_is_capped_at_ten(client, login):
@@ -257,4 +262,122 @@ def test_tokens_are_per_owner(client, login):
     login()
     assert client.get("/api/widget/tokens").json()["tokens"] == []
     response = client.delete(f"/api/widget/tokens/{other['item']['id']}", headers=ORIGIN)
+    assert response.status_code == 404
+
+
+def photo(client, article_id, token, query=""):
+    return client.get(f"/api/widget/voor-jou/{article_id}/foto{query}", headers=bearer(token))
+
+
+def png(width=1600, height=900):
+    buffer = BytesIO()
+    Image.new("RGB", (width, height), (30, 90, 160)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def test_widget_lists_a_photo_address_only_for_articles_with_a_photo(client, login):
+    login()
+    with SessionLocal() as db:
+        paper = source(db, "Dagblad Foto")
+        with_photo = story(db, paper, "Dagblad Foto", "met", "Bericht met foto", hours=1,
+                           image_url="https://voorbeeld.nl/media/kop.png")
+        story(db, paper, "Dagblad Foto", "zonder", "Bericht zonder foto", hours=2)
+    token = make_token(client)["token"]
+    items = {i["title"]: i for i in widget(client, token).json()["items"]}
+    photo = items["Bericht met foto"]["image_url"]
+    assert photo.startswith(f"/api/widget/voor-jou/{with_photo}/foto?v=")
+    assert items["Bericht zonder foto"]["image_url"] is None
+
+
+def test_widget_photo_is_served_with_the_token_only(client, login, monkeypatch):
+    login()
+    with SessionLocal() as db:
+        paper = source(db, "Dagblad Foto")
+        article_id = story(db, paper, "Dagblad Foto", "met", "Bericht met foto", hours=1,
+                           image_url="https://voorbeeld.nl/media/kop.png")
+        no_photo = story(db, paper, "Dagblad Foto", "zonder", "Bericht zonder foto", hours=2)
+    calls = []
+
+    def download(url, **options):
+        calls.append(url)
+        assert options["https_only"]
+        return net.Page(url, png(), "image/png", None, None)
+
+    monkeypatch.setattr(net, "download", download)
+    token = make_token(client)["token"]
+    address = widget(client, token).json()["items"][0]["image_url"]
+    assert address.startswith(f"/api/widget/voor-jou/{article_id}/foto")
+
+    client.cookies.clear()
+    served = client.get(address, headers=bearer(token))
+    assert served.status_code == 200, served.text
+    assert served.headers["content-type"] == "image/webp"
+    assert served.headers["x-content-type-options"] == "nosniff"
+    assert calls == ["https://voorbeeld.nl/media/kop.png"]
+    with Image.open(BytesIO(served.content)) as pic:
+        assert pic.width == 1200
+
+    # Without a token (also with a valid session cookie) there is no photo.
+    assert client.get(address).status_code == 401
+    assert client.get(address, headers=bearer("lzw_onzin")).status_code == 401
+    login()
+    assert client.get(address).status_code == 401
+    # A replaced photo, an unknown article and an article without a photo are all 404.
+    client.cookies.clear()
+    assert photo(client, article_id, token, "?v=oud").status_code == 404
+    assert photo(client, article_id, token).status_code == 200
+    missing = "00000000-0000-4000-8000-000000000000"
+    assert photo(client, missing, token).status_code == 404
+    assert photo(client, no_photo, token).status_code == 404
+
+
+def test_widget_photo_stays_inside_the_owner_and_the_token(client, login, monkeypatch):
+    from app.auth.security import hasher
+    from app.users.models import User
+
+    login()
+    with SessionLocal() as db:
+        paper = source(db, "Dagblad Foto")
+        article_id = story(db, paper, "Dagblad Foto", "met", "Bericht met foto", hours=1,
+                           image_url="https://voorbeeld.nl/media/kop.png")
+        db.add(User(id="ander", email="ander@voorbeeld.nl", name="Ander",
+                    password_hash=hasher.hash("ander-wachtwoord-1"), is_active=True))
+        db.commit()
+    monkeypatch.setattr(
+        net, "download", lambda url, **options: net.Page(url, png(), "image/png", None, None)
+    )
+    login("ander@voorbeeld.nl", "ander-wachtwoord-1")
+    other = make_token(client)["token"]
+    client.cookies.clear()
+    assert photo(client, article_id, other).status_code == 404
+
+    login()
+    token = make_token(client)["token"]
+    client.cookies.clear()
+    # The token still does not open the session-only image proxy.
+    proxy = f"/api/reading/articles/{article_id}/images/cover"
+    assert client.get(proxy, headers=bearer(token)).status_code == 401
+    ok = photo(client, article_id, token)
+    assert ok.status_code == 200
+
+    # A revoked token loses the photo too.
+    login()
+    token_id = client.get("/api/widget/tokens").json()["tokens"][0]["id"]
+    assert client.delete(f"/api/widget/tokens/{token_id}", headers=ORIGIN).status_code == 204
+    client.cookies.clear()
+    assert photo(client, article_id, token).status_code == 401
+
+
+def test_widget_photo_failure_is_a_plain_404(client, login, monkeypatch):
+    login()
+    with SessionLocal() as db:
+        paper = source(db, "Dagblad Foto")
+        article_id = story(db, paper, "Dagblad Foto", "kapot", "Bericht met kapotte foto", hours=1,
+                           image_url="https://voorbeeld.nl/media/kapot.png")
+    monkeypatch.setattr(
+        net, "download", lambda url, **o: net.Page(url, b"geen plaatje", "image/png", None, None)
+    )
+    token = make_token(client)["token"]
+    client.cookies.clear()
+    response = photo(client, article_id, token)
     assert response.status_code == 404
